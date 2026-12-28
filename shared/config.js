@@ -154,3 +154,15 @@ export const VEHICLE = {
   enterRadius: 3.6,
   occupantDamage: 0.55,  // Mitfahrer sind teilweise gedeckt
 };
+
+// ---------- Boote (Schlauchboot / RIB) ----------
+export const BOAT = {
+  maxSpeed: 17, maxReverse: 4, accel: 6.5, drag: 0.35, turn: 1.15, hp: 120,
+  halfW: 1.25, halfL: 2.9,
+  // Sitze (lokal: +Z vorne, +X links): Fahrer an der Konsole, Beifahrer, zwei vorne
+  seats: [[0.32, 0.62, -1.15], [-0.36, 0.62, -1.15], [0.38, 0.6, 0.55], [-0.38, 0.6, 0.55]],
+  enterRadius: 4.5,
+  occupantDamage: 0.7,
+};
+/** Daten je Fahrzeugtyp. */
+export const vehicleType = (type) => (type === 'boat' ? BOAT : VEHICLE);

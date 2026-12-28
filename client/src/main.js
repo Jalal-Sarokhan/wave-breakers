@@ -8,7 +8,7 @@ import { loadAssets, assets } from './assets.js';
 import { makeRealSoldier } from './soldier.js';
 import { FirstPersonArms } from './fparms.js';
 import { makeGun } from './guns.js';
-import { VehicleView, driveStep, Engine } from './vehicles.js';
+import { VehicleView, driveStep, boatStep, Engine } from './vehicles.js';
 import { initEffects, updateEffects, tracer, explosion, particles, rocket } from './effects.js';
 import { LocalPlayer } from './player.js';
 import { Weapons } from './weapons.js';
@@ -341,7 +341,7 @@ net.on('snap', (s) => {
     const [id, x, y, z, yaw, pitch, roll, speed, hp, dead, ...seats] = a;
     seenV.add(id);
     let v = game.vehicles.get(id);
-    if (!v) { if (!realAssets) continue; v = new VehicleView(scene, id); game.vehicles.set(id, v); }
+    if (!v) { if (!realAssets) continue; v = new VehicleView(scene, id, layout.vehicleSpots[id - 1]?.type); game.vehicles.set(id, v); }
     v.hp = hp; v.dead = !!dead; v.seats = seats;
     const amDriver = game.myVeh?.id === id && game.myVeh.seat === 0;
     if (!amDriver || v.dead) v.setTarget({ x, y, z, yaw, pitch, roll, speed });
@@ -497,9 +497,10 @@ function setMyVehicle(m) {
   const view = m && game.vehicles.get(m.id);
   if (m && view) {
     if (m.seat === 0) {
-      Object.assign(drive, view.s, { steer: 0 });
+      Object.assign(drive, view.s, { steer: 0, vx: 0, vz: 0 });
       player.yaw = drive.yaw + Math.PI; player.pitch = -0.12;
-      hud.notify('W/S Gas/Bremse · A/D lenken · Leertaste Handbremse · F aussteigen', 3);
+      hud.notify(view.type === 'boat' ? 'W/S Gas/Rückwärts · A/D steuern · Leertaste bremsen · F aussteigen'
+        : 'W/S Gas/Bremse · A/D lenken · Leertaste Handbremse · F aussteigen', 3);
     } else hud.notify('Mitfahrer: du kannst schiessen · F aussteigen', 2.5);
     player.inVehicle = true;
     game.firing = false;
@@ -514,7 +515,7 @@ function setMyVehicle(m) {
 
 function placeBesideVehicle(view, seat) {
   if (!view) return;
-  const [sx, , sz] = C.VEHICLE.seats[Math.max(0, seat)];
+  const [sx, , sz] = view.T.seats[Math.max(0, seat)];
   view.model.root.updateMatrixWorld(true);
   const p = view.model.root.localToWorld(new THREE.Vector3(Math.sign(sx) * 1.9, 0, sz));
   const [x, z] = resolveCircle(layout, p.x, p.z, C.PLAYER_RADIUS, heightAt(p.x, p.z));
@@ -523,11 +524,11 @@ function placeBesideVehicle(view, seat) {
 }
 
 function nearestVehicle() {
-  let best = null, bd = C.VEHICLE.enterRadius;
+  let best = null, bd = Infinity;
   for (const v of game.vehicles.values()) {
     if (v.dead || !v.seats.includes('')) continue;
     const d = Math.hypot(v.s.x - player.pos.x, v.s.z - player.pos.z);
-    if (d < bd && Math.abs(v.s.y - player.pos.y) < 2.5) { bd = d; best = v; }
+    if (d < v.T.enterRadius && d < bd && Math.abs(v.s.y - player.pos.y) < 2.5) { bd = d; best = v; }
   }
   return best;
 }
@@ -551,8 +552,8 @@ function toggleVehicle() {
 
 /** Zu Fuss nicht durch Jeeps laufen. */
 function collideWithVehicles() {
-  const V = C.VEHICLE;
   for (const v of game.vehicles.values()) {
+    const V = v.T;
     if (v.dead || player.pos.y > v.s.y + 1.4) continue;
     const c = Math.cos(v.s.yaw), sn = Math.sin(v.s.yaw);
     const dx = player.pos.x - v.s.x, dz = player.pos.z - v.s.z;
@@ -934,7 +935,8 @@ function frame() {
       steer: (k.has('KeyA') ? 1 : 0) - (k.has('KeyD') ? 1 : 0) || -(st.x || 0),
       handbrake: k.has('Space'),
     } : { throttle: 0, steer: 0, handbrake: true };
-    driveStep(drive, driveInput, dt, layout);
+    if (inVeh.type === 'boat') boatStep(drive, driveInput, dt, performance.now() / 1000);
+    else driveStep(drive, driveInput, dt, layout);
     inVeh.update(dt, drive);
     // Kamera dreht langsam hinter den Jeep zurueck
     if (Math.abs(drive.speed) > 2) {
@@ -946,7 +948,7 @@ function frame() {
   if (inVeh) {
     const seat = inVeh.seatWorld(game.myVeh.seat);
     player.pos.set(seat.x, seat.y - 0.18, seat.z);
-    engine.update(driver ? drive.speed : inVeh.s.speed, driver ? driveInput.throttle : 0);
+    engine.update(driver ? drive.speed : inVeh.s.speed, driver ? driveInput.throttle : 0, inVeh.type === 'boat');
   }
   weapons.update(dt, game.firing && controls && !driver, game.aiming && controls && !driver, alive && !driver);
   const fpVisible = alive && player.view === 'first' && !weapons.scoped && !driver;
@@ -1019,12 +1021,12 @@ function frame() {
       : `<b>E</b> halten: ${esc(name)} wiederbeleben`);
   } else if (inVeh) {
     const kmh = Math.round(Math.abs((driver ? drive.speed : inVeh.s.speed) * 3.6));
-    hud.prompt(`${driver ? 'FAHRER' : 'MITFAHRER'} · <b>${kmh} km/h</b> · <b>F</b> aussteigen · Jeep ${Math.max(0, Math.round((inVeh.hp / C.VEHICLE.hp) * 100))} %`);
+    hud.prompt(`${driver ? (inVeh.type === 'boat' ? 'STEUERMANN' : 'FAHRER') : 'MITFAHRER'} · <b>${kmh} km/h</b> · <b>F</b> aussteigen · ${inVeh.type === 'boat' ? 'Boot' : 'Jeep'} ${Math.max(0, Math.round((inVeh.hp / inVeh.T.hp) * 100))} %`);
   } else {
     const nv = alive && nearestVehicle();
-    hud.prompt(nv ? '<b>F</b>: in den Jeep einsteigen' : '');
+    hud.prompt(nv ? `<b>F</b>: ${nv.type === 'boat' ? 'ins Boot' : 'in den Jeep'} einsteigen` : '');
   }
-  if (touchMode) touch.showVehicle(inVeh ? 'AUSSTEIGEN' : (alive && nearestVehicle()) ? 'JEEP' : '');
+  if (touchMode) { const nv2 = !inVeh && alive && nearestVehicle(); touch.showVehicle(inVeh ? 'AUSSTEIGEN' : nv2 ? (nv2.type === 'boat' ? 'BOOT' : 'JEEP') : ''); }
 
   // Position an den Server
   sendAcc += dt;

@@ -47,6 +47,11 @@ Kurz den Tab wechseln ist in Ordnung, dann läuft die Simulation weiter.
 - Gegner kann man **überfahren**. Mitfahrer sind halb gedeckt, aber Explosionen beschädigen den Jeep –
   wird er zerstört, fliegen alle heraus. Zerstörte Jeeps stehen zur nächsten Welle wieder am Parkplatz.
 
+**Boote**
+- 4 Schlauchboote (RIB) liegen vor den Stränden – ins flache Wasser waten und mit **F** einsteigen.
+- Das Boot gleitet und driftet in Kurven, schaukelt auf den Wellen, hebt bei Tempo den Bug und zieht Kielwasser.
+- Am Strand läuft es auf Grund. 4 Plätze, Mitfahrer können schießen.
+
 **Koop-Regeln**
 - Gegner greifen immer den nächsten Spieler an. Je mehr Spieler, desto mehr Gegner und desto zäher der Boss.
 - Wer kein Leben mehr hat, liegt **am Boden**. Ein Mitspieler stellt sich daneben und hält **E** gedrückt (3 s), um ihn wiederzubeleben.
@@ -68,7 +73,7 @@ Kurz den Tab wechseln ist in Ordnung, dann läuft die Simulation weiter.
 | C | ducken |
 | X | hinlegen |
 | E (halten) | Mitspieler wiederbeleben |
-| F | in den Jeep ein-/aussteigen |
+| F | in Jeep oder Boot ein-/aussteigen |
 | im Jeep: W/S, A/D, Leertaste | Gas/Bremse/rückwärts, lenken, Handbremse (Maus schaut sich um) |
 | V | Ego- / 3rd-Person-Ansicht |
 | Tab | Punktetabelle |

@@ -69,8 +69,10 @@ export class Room {
   // ------------------------------------------------------------ Fahrzeuge
   newVehicle(id, spot) {
     const sp = this.layout.vehicleSpots[spot];
-    return { id, spot, x: sp.x, y: heightAt(sp.x, sp.z), z: sp.z, yaw: sp.yaw, pitch: 0, roll: 0, speed: 0, steer: 0,
-      hp: C.VEHICLE.hp, dead: false, seats: [null, null, null, null] };
+    const T = C.vehicleType(sp.type);
+    const y = sp.type === 'boat' ? C.WATER_LEVEL : heightAt(sp.x, sp.z);
+    return { id, spot, type: sp.type, x: sp.x, y, z: sp.z, yaw: sp.yaw, pitch: 0, roll: 0, speed: 0, steer: 0,
+      hp: T.hp, dead: false, seats: [null, null, null, null] };
   }
 
   vehicleLocal(v, x, z) {
@@ -82,7 +84,7 @@ export class Room {
     const p = this.players.get(id);
     const v = this.vehicles.get(d?.v | 0);
     if (!p || !v || v.dead || p.downed || p.dead || p.vehicle) return;
-    if (Math.hypot(p.x - v.x, p.z - v.z) > C.VEHICLE.enterRadius + 0.5) return;
+    if (Math.hypot(p.x - v.x, p.z - v.z) > C.vehicleType(v.type).enterRadius + 0.5) return;
     const seat = d.seat !== undefined && v.seats[d.seat] === null ? d.seat | 0 : v.seats.indexOf(null);
     if (seat < 0) return;
     v.seats[seat] = id;
@@ -118,7 +120,7 @@ export class Room {
     for (const v of this.vehicles.values()) {
       if (v.dead) continue;
       if (!v.seats[0]) v.speed *= Math.max(0, 1 - dt * 2);          // ohne Fahrer rollt er aus
-      if (Math.abs(v.speed) < V.runOverSpeed) continue;
+      if (v.type === 'boat' || Math.abs(v.speed) < V.runOverSpeed) continue;
       const driver = this.players.get(v.seats[0]);
       if (!driver) continue;
       for (const e of this.enemies.values()) {
@@ -136,6 +138,7 @@ export class Room {
   pushFromVehicles(e) {
     const V = C.VEHICLE;
     for (const v of this.vehicles.values()) {
+      if (v.type === 'boat') continue;
       const [lx, lz] = this.vehicleLocal(v, e.x, e.z);
       const ex = V.halfW + 0.4 - Math.abs(lx), ez = V.halfL + 0.4 - Math.abs(lz);
       if (ex <= 0 || ez <= 0 || Math.abs(e.y - v.y) > 2) continue;
@@ -411,7 +414,7 @@ export class Room {
 
   damagePlayer(p, amount, src) {
     if (p.downed || p.dead) return;
-    if (p.vehicle) amount *= C.VEHICLE.occupantDamage;
+    if (p.vehicle) amount *= C.vehicleType(this.vehicles.get(p.vehicle)?.type).occupantDamage;
     p.hp -= amount * this.difficulty.dmg;
     this.emitTo(p.id, 'hurt', { amt: r2(amount), x: r2(src.x), z: r2(src.z) });
     if (p.hp <= 0) {

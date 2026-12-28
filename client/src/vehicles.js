@@ -116,11 +116,144 @@ export function makeJeep() {
   return { root, body, wheels, steeringWheel: wheel };
 }
 
+
+// ---------------------------------------------------------------- Boot (Schlauchboot / RIB)
+// Rumpf aus Querschnitten "gelofted", Schlauchwulst als Rohr entlang der Bordkante.
+function halfWidth(z) {      // Bordbreite (halbe) entlang der Laenge, z von -2.7 (Heck) bis 2.95 (Bug)
+  if (z < 1.0) return 1.05 + 0.05 * Math.cos(((z + 2.7) / 3.7) * Math.PI);
+  const t = (z - 1.0) / 1.95;
+  return Math.max(0.02, 1.0 * Math.sqrt(Math.max(0, 1 - t * t)) * (1 - 0.15 * t));
+}
+function hullGeometry() {
+  const zs = [];
+  for (let i = 0; i <= 26; i++) zs.push(-2.7 + (i / 26) * 5.65);
+  const ring = (z) => {
+    const w = halfWidth(z), bow = THREE.MathUtils.smoothstep(z, 1.2, 2.95);
+    const keel = -0.42 + bow * 0.3, chine = -0.18 + bow * 0.2;
+    return [[-w, 0.32], [-w * 0.86, chine], [0, keel], [w * 0.86, chine], [w, 0.32]];
+  };
+  const pos = [], idx = [];
+  zs.forEach((z) => ring(z).forEach(([x, y]) => pos.push(x, y, z)));
+  const n = 5;
+  for (let i = 0; i < zs.length - 1; i++) for (let k = 0; k < n - 1; k++) {
+    const a = i * n + k, b = a + 1, c = a + n, d = c + 1;
+    idx.push(a, c, b, b, c, d);
+  }
+  // Heckspiegel
+  const base = 0;
+  idx.push(base + 0, base + 1, base + 4, base + 1, base + 3, base + 4, base + 1, base + 2, base + 3);
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+export function makeBoat() {
+  const m = mats();
+  const root = new THREE.Group();
+  const body = new THREE.Group();
+  root.add(body);
+  const hullMat = new THREE.MeshStandardMaterial({ color: 0x4b5358, roughness: 0.45, metalness: 0.2, side: THREE.DoubleSide });
+  const rubber = new THREE.MeshStandardMaterial({ color: 0x2c3034, roughness: 0.75 });
+  const deckMat = new THREE.MeshStandardMaterial({ color: 0x3a3f42, roughness: 0.9 });
+  body.add(new THREE.Mesh(hullGeometry(), hullMat));
+  // Deck
+  const deckShape = new THREE.Shape();
+  for (let i = 0; i <= 20; i++) { const z = -2.65 + (i / 20) * 5.4; const w = halfWidth(z) * 0.92; i ? deckShape.lineTo(w, z) : deckShape.moveTo(w, z); }
+  for (let i = 20; i >= 0; i--) { const z = -2.65 + (i / 20) * 5.4; deckShape.lineTo(-halfWidth(z) * 0.92, z); }
+  deckMat.side = THREE.DoubleSide;
+  const deck = new THREE.Mesh(new THREE.ShapeGeometry(deckShape).rotateX(Math.PI / 2), deckMat);   // Form-y -> +z (Bug vorne)
+  deck.position.y = 0.12; body.add(deck);
+  // Schlauchwulst rundherum (offen am Heck)
+  const pts = [];
+  for (let i = 0; i <= 30; i++) { const z = -2.75 + (i / 30) * 5.7; pts.push(new THREE.Vector3(halfWidth(z) * 1.02 + 0.02, 0.42, z)); }
+  for (let i = 30; i >= 0; i--) { const z = -2.75 + (i / 30) * 5.7; pts.push(new THREE.Vector3(-(halfWidth(z) * 1.02 + 0.02), 0.42, z)); }
+  const tube = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 90, 0.23, 10, false), rubber);
+  body.add(tube);
+  for (const sx of [-1, 1]) {                        // Endkappen am Heck
+    const cap = new THREE.Mesh(new THREE.SphereGeometry(0.23, 10, 8), rubber);
+    cap.position.set(sx * (halfWidth(-2.75) * 1.02 + 0.02), 0.42, -2.75); body.add(cap);
+  }
+  // Steuerkonsole mit Scheibe, Lenkrad, Sitze
+  box(body, 0.75, 0.75, 0.6, m.paint, 0.05, 0.5, -0.55);
+  const ws = box(body, 0.78, 0.38, 0.02, m.glass, 0.05, 1.05, -0.3); ws.rotation.x = -0.35;
+  const wheel = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.02, 8, 18), m.dark);
+  wheel.position.set(0.3, 0.92, -0.86); wheel.rotation.x = -0.7; body.add(wheel);
+  for (const [x, y, z] of C.BOAT.seats) {
+    box(body, 0.46, 0.32, 0.44, m.seat, x, y - 0.2, z);
+    if (z < 0) box(body, 0.46, 0.4, 0.08, m.seat, x, y + 0.16, z - 0.24);
+  }
+  // Aussenborder
+  const motor = new THREE.Group(); motor.position.set(0, 0.35, -2.9); body.add(motor);
+  box(motor, 0.42, 0.55, 0.5, m.dark, 0, 0.35, -0.05);
+  box(motor, 0.44, 0.06, 0.52, m.paint, 0, 0.6, -0.05);
+  cyl(motor, 0.06, 0.9, m.dark, 0, -0.25, -0.1);
+  const prop = box(motor, 0.36, 0.05, 0.05, m.steel, 0, -0.65, -0.12);
+  // Antenne + Reling vorne
+  cyl(body, 0.008, 1.5, m.dark, -0.3, 1.5, -0.6);
+  cyl(body, 0.02, 1.1, m.steel, 0, 0.85, 2.0, 0, Math.PI / 2);
+  root.traverse((o) => { if (o.isMesh) { o.castShadow = !o.material.transparent; o.receiveShadow = true; } });
+  return { root, body, wheels: [], steeringWheel: wheel, prop, motor };
+}
+
+/** Wellenhoehe (passt grob zum Wasser-Shader). */
+export function waveAt(x, z, t) {
+  return Math.sin(x * 0.35 + t * 1.3) * Math.cos(z * 0.3 - t * 1.1) * 0.09 + Math.sin((x + z) * 0.9 + t * 2.0) * 0.03;
+}
+
+/** Bootsphysik (nur der Fahrer): Schub entlang des Bugs, seitliches Driften, Auflaufen am Strand. */
+export function boatStep(v, input, dt, t) {
+  const B = C.BOAT;
+  v.vx ??= 0; v.vz ??= 0;
+  const fx = Math.sin(v.yaw), fz = Math.cos(v.yaw);
+  let fwd = v.vx * fx + v.vz * fz;
+  const side = v.vx * fz - v.vz * fx;
+  // Schub / Rueckwaerts
+  if (input.throttle > 0) fwd += B.accel * input.throttle * (1 - Math.max(0, fwd) / B.maxSpeed) * dt;
+  else if (input.throttle < 0) fwd += B.accel * 0.55 * input.throttle * dt;
+  fwd -= fwd * B.drag * dt * (input.handbrake ? 4 : 1);
+  fwd = THREE.MathUtils.clamp(fwd, -B.maxReverse, B.maxSpeed);
+  // seitliches Gleiten wird langsam vom Wasser abgebremst -> Driften in Kurven
+  const sideNew = side * Math.max(0, 1 - dt * 1.7);
+  // Ruder: wirkt erst mit Fahrt, rueckwaerts umgekehrt
+  const rudder = Math.min(1, Math.abs(fwd) / 4 + 0.15) * Math.sign(fwd || 1);
+  v.steer += (input.steer * 0.5 - v.steer) * Math.min(1, dt * 5);
+  v.yaw += v.steer * B.turn * rudder * dt * 2;
+  const nfx = Math.sin(v.yaw), nfz = Math.cos(v.yaw);
+  v.vx = nfx * fwd + nfz * sideNew;
+  v.vz = nfz * fwd - nfx * sideNew;
+  let nx = v.x + v.vx * dt, nz = v.z + v.vz * dt;
+  // Strand / Untiefe: nicht an Land fahren; aeusserer Rand vor dem Gebirge
+  const shallow = (x, z) => heightAt(x, z) > C.WATER_LEVEL - 0.55;
+  if (shallow(nx + nfx * 2.6, nz + nfz * 2.6) || shallow(nx, nz) || Math.hypot(nx, nz) > C.ISLAND_RADIUS + 75) {
+    if (Math.abs(fwd) > 4) audio.play('land', Math.min(0.8, Math.abs(fwd) / 15));
+    v.vx *= -0.25; v.vz *= -0.25;
+    nx = v.x; nz = v.z;
+  }
+  v.x = nx; v.z = nz;
+  v.speed = v.vx * nfx + v.vz * nfz;
+  // Schwimmen: Wellen + Bug hebt sich bei Tempo + in die Kurve legen
+  const w0 = waveAt(v.x + nfx * 1.8, v.z + nfz * 1.8, t), w1 = waveAt(v.x - nfx * 1.8, v.z - nfz * 1.8, t);
+  const wl = waveAt(v.x + nfz * 0.9, v.z - nfx * 0.9, t), wr = waveAt(v.x - nfz * 0.9, v.z + nfx * 0.9, t);
+  const plane = THREE.MathUtils.clamp(v.speed / B.maxSpeed, 0, 1);
+  v.y += (C.WATER_LEVEL + (w0 + w1) / 2 + 0.02 + plane * 0.12 - v.y) * Math.min(1, dt * 6);
+  v.pitch += (Math.atan2(w0 - w1, 3.6) + plane * 0.11 * (1 - plane * 0.4) - v.pitch) * Math.min(1, dt * 4);
+  v.roll += (Math.atan2(wl - wr, 1.8) - v.steer * plane * 0.35 - v.roll) * Math.min(1, dt * 4);
+  return v;
+}
+
+const WAKE_GEO = new THREE.CircleGeometry(0.9, 12);
+
 // ---------------------------------------------------------------- Darstellung
 export class VehicleView {
-  constructor(scene, id) {
+  constructor(scene, id, type = 'jeep') {
     this.id = id;
-    this.model = makeJeep();
+    this.type = type;
+    this.T = C.vehicleType(type);
+    this.model = type === 'boat' ? makeBoat() : makeJeep();
+    this.wake = [];
+    this.wakeT = 0;
     scene.add(this.model.root);
     this.scene = scene;
     this.s = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, speed: 0 };
@@ -155,15 +288,49 @@ export class VehicleView {
       w.pivot.position.y = 0.42;
     }
     this.model.steeringWheel.rotation.z = -(local ? local.steer : this.steer) * 2.5;
+    if (this.type === 'boat') this.updateBoat(dt, local);
+  }
+
+  updateBoat(dt, local) {
+    const s = this.s, t = performance.now() / 1000;
+    if (!local) {
+      // fremde / leere Boote schaukeln auf den Wellen
+      const fx = Math.sin(s.yaw), fz = Math.cos(s.yaw);
+      const w0 = waveAt(s.x + fx * 1.8, s.z + fz * 1.8, t), w1 = waveAt(s.x - fx * 1.8, s.z - fz * 1.8, t);
+      this.model.body.position.y = (w0 + w1) / 2;
+      this.model.body.rotation.x = -(Math.atan2(w0 - w1, 3.6) + s.pitch);
+    } else this.model.body.position.y = 0;
+    if (this.model.prop) this.model.prop.rotation.z += s.speed * dt * 3;
+    if (this.model.motor) this.model.motor.rotation.y = -(local ? local.steer : this.steer) * 0.8;
+    // Kielwasser / Gischt
+    this.wakeT -= dt;
+    if (Math.abs(s.speed) > 2.5 && this.wakeT <= 0 && !this.dead) {
+      this.wakeT = 0.06;
+      const fx = Math.sin(s.yaw), fz = Math.cos(s.yaw);
+      const foam = new THREE.Mesh(WAKE_GEO, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55, depthWrite: false }));
+      foam.position.set(s.x - fx * 3.1, C.WATER_LEVEL + 0.03, s.z - fz * 3.1);
+      foam.rotation.set(-Math.PI / 2, 0, Math.random() * 6);
+      foam.userData = { t: 0, life: 1.6, grow: 1.5 + Math.abs(s.speed) * 0.08 };
+      this.scene.add(foam);
+      this.wake.push(foam);
+    }
+    for (let i = this.wake.length - 1; i >= 0; i--) {
+      const f = this.wake[i], u = f.userData;
+      u.t += dt;
+      const k = u.t / u.life;
+      f.scale.setScalar(0.6 + k * u.grow);
+      f.material.opacity = 0.55 * (1 - k);
+      if (k >= 1) { this.scene.remove(f); f.material.dispose(); this.wake.splice(i, 1); }
+    }
   }
 
   seatWorld(i, out = new THREE.Vector3()) {
-    const [x, y, z] = C.VEHICLE.seats[i];
+    const [x, y, z] = this.T.seats[i];
     this.model.root.updateMatrixWorld(true);
     return this.model.body.localToWorld(out.set(x, y, z));
   }
 
-  dispose() { this.scene.remove(this.model.root); }
+  dispose() { this.scene.remove(this.model.root); for (const f of this.wake) this.scene.remove(f); this.wake = []; }
 }
 
 // ---------------------------------------------------------------- Fahrphysik (nur der Fahrer)
@@ -223,12 +390,13 @@ export class Engine {
     o1.start(); o2.start();
     Object.assign(this, { ctx, o1, o2, f, g });
   }
-  update(speed, throttle) {
+  update(speed, throttle, boat = false) {
     if (!this.ctx) return;
-    const rpm = 0.25 + Math.min(1, Math.abs(speed) / 21) * 0.75 + Math.abs(throttle) * 0.12;
+    const rpm = 0.25 + Math.min(1, Math.abs(speed) / (boat ? 17 : 21)) * 0.75 + Math.abs(throttle) * 0.12;
     const t = this.ctx.currentTime;
-    this.o1.frequency.setTargetAtTime(38 + rpm * 85, t, 0.08);
-    this.o2.frequency.setTargetAtTime(19 + rpm * 42, t, 0.08);
+    const k = boat ? 1.7 : 1;                    // Aussenborder dreht hoeher
+    this.o1.frequency.setTargetAtTime((38 + rpm * 85) * k, t, 0.08);
+    this.o2.frequency.setTargetAtTime((19 + rpm * 42) * k, t, 0.08);
     this.f.frequency.setTargetAtTime(300 + rpm * 900, t, 0.1);
     this.g.gain.setTargetAtTime(audio.enabled ? 0.05 + rpm * 0.07 : 0, t, 0.1);
   }

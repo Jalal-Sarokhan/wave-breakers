@@ -568,8 +568,15 @@ function buildVehicleSpots(layout) {
       if (Math.hypot(rx - x, rz - z) > 0.01) continue;
       const slope = Math.abs(heightAt(x + 2, z) - heightAt(x - 2, z)) + Math.abs(heightAt(x, z + 2) - heightAt(x, z - 2));
       if (slope > 1.0 || spots.some((s) => Math.hypot(s.x - x, s.z - z) < 12)) continue;
-      spots.push({ x, z, yaw: rng() * Math.PI * 2 });
+      spots.push({ x, z, yaw: rng() * Math.PI * 2, type: 'jeep' });
       break;
+    }
+  }
+  // Boote: im Meer vor vier Straenden, Bug parallel zum Ufer
+  for (const a0 of [0.35, 1.95, 3.55, 5.15]) {
+    for (let r = C.ISLAND_RADIUS + 1; r < C.ISLAND_RADIUS + 25; r += 0.5) {
+      const x = Math.cos(a0) * r, z = Math.sin(a0) * r;
+      if (heightAt(x, z) < C.WATER_LEVEL - 0.9) { spots.push({ x, z, yaw: a0 + Math.PI / 2, type: 'boat' }); break; }
     }
   }
   return spots;
@@ -864,7 +871,7 @@ export function resolveCircle(layout, x, z, r, feetY) {
       z = o.z + lx * sn + lz * cs;
     }
   }
-  const rr = Math.hypot(x, z), lim = C.ISLAND_RADIUS - 1;
+  const rr = Math.hypot(x, z), lim = C.ISLAND_RADIUS + 2.5;   // etwas ins flache Wasser waten (Boote)
   if (rr > lim) { x *= lim / rr; z *= lim / rr; }
   return [x, z];
 }
