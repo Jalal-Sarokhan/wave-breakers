@@ -285,13 +285,20 @@ export function makeRealSoldier(opts = {}) {
       else if (sit) { body.rotation.x = seat.lean || 0; body.position.set(0, 0, 0); }
       else { body.rotation.x = 0; body.position.set(0, 0, 0); }
       // Haltung: geduckt -> Huefte runter, Beine per IK auf den Boden
-      B.hips.position.y = hipsRestY * (crouch ? 0.66 : 1);
-      if (sit) {
-        // Huefte auf die Sitzflaeche setzen (Achsen des Skeletts sind gedreht -> ueber Weltkoordinaten)
+      B.hips.position.y = hipsRestY;
+      if (sit || (crouch && !dead)) {
+        // Huefte absenken: Sitzflaeche bzw. Hocke (Achsen des Skeletts sind gedreht -> ueber Weltkoordinaten)
         char.updateMatrixWorld(true);
         const hp = body.worldToLocal(B.hips.getWorldPosition(new THREE.Vector3()));
-        hp.y = seat.sitH; hp.z -= 0.08;
+        hp.y = sit ? seat.sitH : 0.6; hp.z -= sit ? 0.08 : 0.14;
         B.hips.position.copy(B.hips.parent.worldToLocal(body.localToWorld(hp)));
+        if (crouch && !sit) {
+          // Oberkoerper leicht nach vorne (Schwerpunkt ueber den Fuessen)
+          char.updateMatrixWorld(true);
+          const rt = new THREE.Vector3(1, 0, 0).applyQuaternion(body.getWorldQuaternion(new THREE.Quaternion()));
+          rotateBoneWorld(B.spine0, rt, 0.18);
+          rotateBoneWorld(B.spine, rt, 0.12);
+        }
       }
       // Gewehr-Kolben in der RECHTEN Schulter (Blick +Z -> rechts = -X), Richtung Ziel geneigt.
       // Beim Rennen: Gewehr gesenkt und schraeg vor dem Koerper ("low ready").
@@ -368,9 +375,15 @@ export function makeRealSoldier(opts = {}) {
         }
       }
       if (crouch) {
-        for (const [up, leg, foot, sx] of [[B.rUp, B.rLeg, B.rFoot, -1], [B.lUp, B.lLeg, B.lFoot, 1]]) {
-          body.localToWorld(tmpT.set(sx * 0.13, 0.1, sx > 0 ? 0.15 : -0.25));
-          body.localToWorld(tmpP.set(sx * 0.15, 0.5, 1.5));
+        // Hocke: linker Fuss vorne, rechter hinten; beim Gehen schreiten die Fuesse abwechselnd
+        const mv = Math.min(1, state.speed / 1.2);
+        state.crouchT = (state.crouchT || 0) + dt * (2 + state.speed * 3) * mv;
+        for (const [up, leg, foot, sx, ph] of [[B.rUp, B.rLeg, B.rFoot, -1, Math.PI], [B.lUp, B.lLeg, B.lFoot, 1, 0]]) {
+          const st = Math.sin(state.crouchT + ph) * mv;
+          const lift = Math.max(0, Math.cos(state.crouchT + ph)) * 0.12 * mv;
+          const baseZ = sx > 0 ? 0.22 : -0.22;
+          body.localToWorld(tmpT.set(sx * 0.14, 0.09 + lift, baseZ * (1 - mv * 0.7) + st * 0.28));
+          body.localToWorld(tmpP.set(sx * 0.22, 0.6, 1.5));
           solveIK(up, leg, foot, tmpT.clone(), tmpP.clone());
         }
       }
