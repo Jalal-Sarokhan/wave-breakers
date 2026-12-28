@@ -302,6 +302,58 @@ export class VehicleView {
     this.dead = false;
   }
 
+  /** Strahl gegen den Karosserie-Kasten (nur Gierwinkel), Rueckgabe Abstand oder Infinity */
+  rayBody(o, d, maxT) {
+    const s = this.s, T = this.T, c = Math.cos(s.yaw), sn = Math.sin(s.yaw);
+    const [y0, y1] = this.type === 'boat' ? [-0.3, 0.9] : this.type === 'bike' ? [0.3, 1.15] : [0.35, 1.7];
+    // in lokale Koordinaten (x seitlich, z vorne)
+    const rx = o.x - s.x, rz = o.z - s.z;
+    const ox = rx * c - rz * sn, oz = rx * sn + rz * c, oy = o.y - s.y;
+    const dx = d.x * c - d.z * sn, dz = d.x * sn + d.z * c, dy = d.y;
+    let t0 = 0, t1 = maxT;
+    for (const [p, q, lo, hi] of [[ox, dx, -T.halfW, T.halfW], [oz, dz, -T.halfL, T.halfL], [oy, dy, y0, y1]]) {
+      if (Math.abs(q) < 1e-8) { if (p < lo || p > hi) return Infinity; continue; }
+      let a = (lo - p) / q, b = (hi - p) / q;
+      if (a > b) [a, b] = [b, a];
+      t0 = Math.max(t0, a); t1 = Math.min(t1, b);
+      if (t0 > t1) return Infinity;
+    }
+    return t0 > 0 ? t0 : Infinity;
+  }
+
+  /** Wrack: verkohlt (eigene, dunkle Materialien), Boote sinken */
+  setWreck() {
+    if (this.wrecked) return;
+    this.wrecked = true;
+    this.model.root.traverse((m) => {
+      if (!m.isMesh || !m.material) return;
+      m.material = m.material.clone();
+      m.material.color?.multiplyScalar(0.12);
+      if (m.material.emissive) m.material.emissiveIntensity = 0;
+      m.material.roughness = 1; m.material.metalness = 0.2;
+    });
+  }
+
+  /** Rauch und Feuer bei starkem Schaden */
+  updateDamageFx(dt) {
+    if (!FX || this.hp === undefined) return;
+    const k = this.dead ? 0 : this.hp / this.T.hp;
+    const burning = this.dead || k < 0.25, smoking = k < 0.55;
+    if (!smoking) return;
+    this.dmgT = (this.dmgT || 0) - dt;
+    if (this.dmgT > 0) return;
+    this.dmgT = burning ? 0.05 : 0.12;
+    const s = this.s, fx = Math.sin(s.yaw), fz = Math.cos(s.yaw);
+    const front = this.type === 'boat' ? -2.4 : this.type === 'bike' ? 0.1 : 1.2;   // Motor
+    const p = new THREE.Vector3(s.x + fx * front + (Math.random() - 0.5) * 0.4, s.y + (this.type === 'boat' ? 0.9 : 1.2), s.z + fz * front + (Math.random() - 0.5) * 0.4);
+    FX.spawn(p, new THREE.Vector3((Math.random() - 0.5) * 0.5, 1.4 + Math.random(), (Math.random() - 0.5) * 0.5),
+      { size: 0.5, grow: 5, life: 2.6, color: burning ? 0x1c1c1c : 0x777777, opacity: burning ? 0.55 : 0.35, drag: 0.5 });
+    if (burning && (!this.dead || (this.deadT || 0) < 25)) {
+      FX.spawn(p.clone().add(new THREE.Vector3(0, -0.3, 0)), new THREE.Vector3((Math.random() - 0.5) * 0.4, 1.8, (Math.random() - 0.5) * 0.4),
+        { size: 0.35, grow: 1.2, life: 0.5, color: Math.random() < 0.5 ? 0xff7a1c : 0xffc040, opacity: 0.85, drag: 0.5 });
+    }
+  }
+
   /** Trefferzonen fuer Schuesse: Reifen bzw. Aussenborder (Weltposition + Radius) */
   hitTargets() {
     this.model.root.updateMatrixWorld(true);
@@ -324,7 +376,9 @@ export class VehicleView {
       this.steer += (THREE.MathUtils.clamp(dy * 8, -0.5, 0.5) - this.steer) * Math.min(1, dt * 5);
     }
     const r = this.model.root;
-    r.visible = !this.dead;
+    if (this.dead) { this.setWreck(); this.deadT = (this.deadT || 0) + dt; }
+    r.visible = !(this.dead && this.type === 'boat' && this.deadT > 12);
+    this.updateDamageFx(dt);
     r.position.set(s.x, s.y, s.z);
     r.rotation.set(0, s.yaw, 0);
     // Traegheit: Nicken beim Gasgeben/Bremsen, Neigen in Kurven, Nachfedern
@@ -365,6 +419,7 @@ export class VehicleView {
     if (this.model.steerAxis === 'y') this.model.steeringWheel.rotation.y = steerNow;
     else this.model.steeringWheel.rotation.z = -(local ? local.steer : this.steer) * 2.5;
     if (this.type === 'boat') this.updateBoat(dt, local);
+    if (this.dead && this.type === 'boat') this.model.body.position.y -= Math.min(2.5, this.deadT * 0.2);   // Wrack sinkt
   }
 
   updateJeepFx(dt, local) {

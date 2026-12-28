@@ -52,6 +52,7 @@ export class Room {
       case 'shotobj': return this.onShotObj(id, data || {});
       case 'glass': return this.onGlass(data?.w);
       case 'tyre': return this.onTyre(id, data || {});
+      case 'vhit': return this.onVehicleHit(id, data || {});
       default: return undefined;
     }
   }
@@ -219,20 +220,60 @@ export class Room {
     p.vehicle = null; p.seat = -1;
   }
 
-  damageVehicle(v, amount) {
+  onVehicleHit(id, d) {
+    const p = this.players.get(id), v = this.vehicles.get(d.v | 0);
+    if (!p || p.dead || p.downed || !v || v.dead || this.state !== 'PLAYING' || p.vehicle === v.id) return;
+    if (Math.hypot(v.x - p.x, v.z - p.z) > 320) return;
+    this.damageVehicle(v, Math.min(6, Math.max(0.5, +d.dmg || 1)) * C.VEHICLE_HIT, p);
+  }
+
+  damageVehicle(v, amount, by = null) {
     if (v.dead) return;
     v.hp -= amount;
     if (v.hp > 0) return;
     v.dead = true; v.speed = 0;
+    const B = C.VEHICLE_BLAST, y = v.y + 0.8;
     this.emit('vboom', { v: v.id, x: r2(v.x), y: r2(v.y + 1), z: r2(v.z) });
+    // Insassen: entweder sofort tot oder fast alles Blut weg
+    const inside = new Set();
     for (const pid of v.seats) {
       const p = pid && this.players.get(pid);
       if (!p) continue;
+      inside.add(p);
       this.leaveVehicle(p);
       this.emitTo(p.id, 'ejected', { v: v.id });
-      this.damagePlayer(p, 45 / this.difficulty.dmg, v);
+      if (p.downed || p.dead) continue;
+      if (Math.random() < B.killChance) {
+        this.damagePlayer(p, 9999, v);
+        if (p.downed) { p.downed = false; p.dead = true; this.emit('died', { id: p.id, name: p.name }); this.checkAllDown(); }
+      } else {
+        const left = 5 + Math.random() * 12;              // 5-17 Leben bleiben
+        if (p.hp > left) this.damagePlayer(p, (p.hp - left) / this.difficulty.dmg, v);
+      }
     }
     v.seats = v.seats.map(() => null);
+    // Druckwelle: Spieler, Gegner, Dinge und andere Fahrzeuge in der Naehe
+    for (const q of this.players.values()) {
+      if (inside.has(q) || q.dead) continue;
+      const dd = Math.hypot(q.x - v.x, q.y + 1 - y, q.z - v.z);
+      if (dd < B.radius) this.damagePlayer(q, (B.playerDamage * (1 - dd / B.radius)) / this.difficulty.dmg, { x: v.x, z: v.z });
+    }
+    const credit = by || [...this.players.values()][0];
+    if (credit) for (const e of [...this.enemies.values()]) {
+      if (e.dying) continue;
+      const dd = Math.hypot(e.x - v.x, e.y + e.scale - y, e.z - v.z);
+      if (dd < B.radius) this.damageEnemy(e, B.enemyDamage * Math.max(0.3, 1 - dd / B.radius), credit, false);
+    }
+    this.blastObjects(v.x, y, v.z, B.radius * 0.7, credit);
+    this.blastGlass(v.x, y, v.z, B.radius);
+    setTimeout(() => {                                     // Kettenreaktion bei anderen Fahrzeugen
+      if (this.state !== 'PLAYING') return;
+      for (const o of this.vehicles.values()) {
+        if (o === v || o.dead) continue;
+        const dd = Math.hypot(o.x - v.x, o.z - v.z);
+        if (dd < B.radius - 1.5) this.damageVehicle(o, B.chain * (1 - dd / B.radius), by);
+      }
+    }, 250);
   }
 
   updateVehicles(dt) {
@@ -400,6 +441,10 @@ export class Room {
     this.blastObjects(b.x, b.y, b.z, spec.splash * 0.8, p);       // Rakete zerlegt Kisten, Faesser, Baeume
     this.blastTyres(b.x, b.z, spec.splash * 0.6);
     this.blastGlass(b.x, b.y, b.z, spec.splash);
+    for (const v of [...this.vehicles.values()]) {          // Rakete trifft Fahrzeug
+      const dd = Math.hypot(v.x - b.x, v.y + 0.8 - b.y, v.z - b.z);
+      if (!v.dead && dd < spec.splash) this.damageVehicle(v, C.ROCKET_VEHICLE * Math.max(0.25, 1 - dd / spec.splash), p);
+    }
   }
 
   onChat(id, text) {
@@ -861,6 +906,7 @@ export class Room {
       const ey = e.y + 1.5 * e.scale, ty = p.y + 1.3, dx = p.x - e.x, dy = ty - ey, dz = p.z - e.z, L = Math.hypot(dx, dy, dz) || 1;
       for (const { w } of rayWindows(e.x, ey, e.z, dx / L, dy / L, dz / L, L)) this.onGlass(w.id);
     }
+    if (p.vehicle && hit) { const v = this.vehicles.get(p.vehicle); if (v) this.damageVehicle(v, spec.damage * 0.6); }
     if (p.vehicle && !hit && Math.random() < 0.12) {
       const v = this.vehicles.get(p.vehicle);
       if (v) this.hitTyre(v, Math.floor(Math.random() * v.tyres.length), 1);

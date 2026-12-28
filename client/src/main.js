@@ -358,6 +358,7 @@ net.on('snap', (s) => {
     const [id, x, y, z, yaw, pitch, roll, speed, hp, dead, flat, ...seats] = a;
     seenV.add(id);
     let v = game.vehicles.get(id);
+    if (v && v.wrecked && !dead) { v.dispose(); game.vehicles.delete(id); v = null; }   // neues Fahrzeug zur Welle
     if (!v) { if (!realAssets) continue; v = new VehicleView(scene, id, layout.vehicleSpots[id - 1]?.type); game.vehicles.set(id, v); }
     v.hp = hp; v.dead = !!dead; v.seats = seats; v.flat = flat | 0;
     const amDriver = game.myVeh?.id === id && game.myVeh.seat === 0;
@@ -585,7 +586,7 @@ function toggleVehicle() {
 function collideWithVehicles() {
   for (const v of game.vehicles.values()) {
     const V = v.T;
-    if (v.dead || player.pos.y > v.s.y + 1.4) continue;
+    if ((v.dead && v.type === 'boat') || player.pos.y > v.s.y + 1.4) continue;      // Wracks bleiben im Weg
     const c = Math.cos(v.s.yaw), sn = Math.sin(v.s.yaw);
     const dx = player.pos.x - v.s.x, dz = player.pos.z - v.s.z;
     const lx = dx * c - dz * sn, lz = dx * sn + dz * c;
@@ -852,8 +853,8 @@ let sendAcc = 0, hudAcc = 0, spectate = null;
 // ---------------------------------------------------------------- Sitzhaltung im Fahrzeug
 const SEAT_FEET = {
   jeep: [[0.16, -0.2, 0.5], [-0.16, -0.2, 0.5]],
-  bike: [[0.21, -0.38, 0.14], [-0.21, -0.38, 0.14]],
-  bike1: [[0.2, -0.3, 0.14], [-0.2, -0.3, 0.14]],
+  bike: [[0.21, -0.38, 0.02], [-0.21, -0.38, 0.02]],
+  bike1: [[0.2, -0.3, 0.08], [-0.2, -0.3, 0.08]],
   boat: [[0.16, -0.3, 0.45], [-0.16, -0.3, 0.45]],
 };
 const _q = new THREE.Quaternion(), _v = new THREE.Vector3();
@@ -862,7 +863,7 @@ function seatPose(view, seat) {
   const type = view.type, drive = seat === 0, M = view.model;
   const pos = view.seatWorld(seat).add(_v.set(0, -0.18, 0));
   const opts = { drive, sitH: 0.26, lean: 0.05, feet: SEAT_FEET[type === 'bike' && seat === 1 ? 'bike1' : type] || SEAT_FEET.jeep, kneeOut: type === 'bike' ? 0.35 : 0.2 };
-  if (type === 'bike') opts.lean = drive ? 0.3 : 0.15;
+  if (type === 'bike') opts.lean = drive ? 0.5 : 0.2;
   if (drive && M.steeringWheel) {
     M.root.updateMatrixWorld(true);
     if (type === 'bike') opts.hands = [M.steeringWheel.localToWorld(new THREE.Vector3(0.36, 0.2, -0.12)), M.steeringWheel.localToWorld(new THREE.Vector3(-0.36, 0.2, -0.12))];

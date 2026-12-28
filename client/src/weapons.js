@@ -189,11 +189,23 @@ export class Weapons {
           if (th < bestT) { bestT = th; best = null; tyreHit = { v: v.id, k: tg.k }; }
         }
       }
+      // Karosserie getroffen? (Kasten um das Fahrzeug, eigenes Fahrzeug ausgenommen)
+      let bodyHit = null;
+      for (const v of g.vehicles.values()) {
+        if (v.dead || g.myVeh?.id === v.id || Math.hypot(v.s.x - origin.x, v.s.z - origin.z) > spec.range + 5) continue;
+        const th = v.rayBody(origin, d, bestT);
+        if (th < bestT) { bestT = th; best = null; tyreHit = null; bodyHit = v.id; }
+      }
       // Glasscheiben auf dem Weg zersplittern
       for (const { w } of rayWindows(origin.x, origin.y, origin.z, d.x, d.y, d.z, bestT)) {
         if (glassIntact(w.id)) { shatterGlass(w.id); g.net.emit('glass', { w: w.id }); }
       }
       const hitPoint = origin.clone().addScaledVector(d, bestT);
+      if (bodyHit && spec.splash === 0) {
+        g.net.emit('vhit', { v: bodyHit, dmg: spec.damage });
+        particles(hitPoint, 0xffd27a, 6, 4, 0.04);                 // Funken am Blech
+        audio.playAt('hit', hitPoint.x, hitPoint.y, hitPoint.z, { volume: 0.35 });
+      }
       if (tyreHit && spec.splash === 0) {
         g.net.emit('tyre', { ...tyreHit, dmg: spec.damage });
         particles(hitPoint, 0x1a1a1a, 8, 3, 0.06);
@@ -221,7 +233,7 @@ export class Weapons {
         particles(hitPoint, 0xb81c1c, 6, 3.5, 0.07);
         anyHit = true;
         head = head || isHead;
-      } else if (!tyreHit && worldT < spec.range) {
+      } else if (!tyreHit && !bodyHit && worldT < spec.range) {
         const o = objI >= 0 ? g.layout.obstacles[objI] : null;
         if (o?.brk) {
           objHits.set(objI, (objHits.get(objI) || 0) + spec.damage);

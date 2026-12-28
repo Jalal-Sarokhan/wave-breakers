@@ -45,6 +45,10 @@ export const DROWN_DPS = 12;             // Schaden pro Sekunde beim Ertrinken
 export const BREAK_SPEED = 5;
 // Treffer-Schaden bis zum Zerbrechen (Gewehrkugel = 1, Scharfschuetze = 5)
 export const BREAK_HP = { crate: 4, barrel: 3, tree: 10 };
+// Fahrzeuge: Schaden je Kugel = Waffenschaden * VEHICLE_HIT; Explosion beim Zerstoeren
+export const VEHICLE_HIT = 6;
+export const VEHICLE_BLAST = { radius: 7, playerDamage: 60, enemyDamage: 8, chain: 70, killChance: 0.45 };
+export const ROCKET_VEHICLE = 140;
 export const BARREL_BLAST = { radius: 5, damage: 6, playerDamage: 40 };            // ab diesem Tempo faehrt der Jeep kleine Dinge um
 export const BLEEDOUT_TIME = 40;         // so lange kann man liegend gerettet werden
 
@@ -175,7 +179,7 @@ export const BIKE = {
   maxSpeed: 26, maxReverse: 2.5, accel: 11, brake: 20, drag: 2.4,
   wheelbase: 1.44, maxSteer: 0.5, hp: 70, runOverSpeed: 5,
   halfW: 0.45, halfL: 1.15,
-  seats: [[0, 0.92, -0.18], [0, 1.0, -0.68]],
+  seats: [[0, 0.92, -0.04], [0, 1.0, -0.62]],
   enterRadius: 2.6,
   occupantDamage: 1.0,   // keine Deckung
 };
