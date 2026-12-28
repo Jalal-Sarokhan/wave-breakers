@@ -1,0 +1,528 @@
+// Ein Spielraum: Lobby, Wellen, Gegner-KI, Drops, Punkte.
+// Der Server ist "Chef" ueber Gegner, Leben und Punkte -> alle sehen dasselbe.
+import * as C from '../shared/config.js';
+import { heightAt, rayObstacles, lineOfSight, resolveCircle } from '../shared/world.js';
+
+const rnd = (a, b) => a + Math.random() * (b - a);
+const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
+const r2 = (v) => Math.round(v * 100) / 100;
+
+function rotY(x, z, deg) {
+  const r = (deg * Math.PI) / 180, c = Math.cos(r), s = Math.sin(r);
+  return [x * c - z * s, x * s + z * c];
+}
+
+export class Room {
+  constructor(io, code, layout) {
+    this.io = io;
+    this.code = code;
+    this.layout = layout;
+    this.players = new Map();
+    this.host = null;
+    this.state = 'LOBBY';               // LOBBY | PLAYING | GAMEOVER | WIN
+    this.difficultyName = C.DEFAULT_DIFFICULTY;
+    this.nextEnemyId = 1;
+    this.nextPickupId = 1;
+    this.colorsUsed = new Set();
+    this.resetGame();
+    this.lastTick = Date.now();
+    this.snapAcc = 0;
+    this.timer = setInterval(() => this.tick(), 1000 / C.TICK_RATE);
+  }
+
+  get difficulty() { return C.DIFFICULTIES[this.difficultyName]; }
+  emit(ev, data) { this.io.to(this.code).emit(ev, data); }
+
+  resetGame() {
+    this.wave = 0;
+    this.enemies = new Map();
+    this.pickups = new Map();
+    this.spawnQueue = 0;
+    this.spawnTimer = 0;
+    this.breakTimer = 0;
+    this.teamScore = 0;
+    this.time = 0;
+    this.lastCount = null;
+  }
+
+  // ------------------------------------------------------------ Spieler
+  addPlayer(socket, name) {
+    let colorIdx = 0;
+    while (this.colorsUsed.has(colorIdx)) colorIdx++;
+    this.colorsUsed.add(colorIdx);
+    const p = {
+      id: socket.id, name, colorIdx, color: C.PLAYER_COLORS[colorIdx % C.PLAYER_COLORS.length],
+      x: 0, y: heightAt(0, 0), z: 0, yaw: 0, pitch: 0, stance: 'stand', sprint: false, weapon: 0,
+      use: false, hp: C.PLAYER_MAX_HEALTH, downed: false, downedT: 0, dead: false, revive: 0,
+      kills: 0, headshots: 0, score: 0, combo: 0, lastKill: -99, bestCombo: 0, shots: 0, hits: 0,
+      revives: 0, downs: 0,
+    };
+    this.players.set(socket.id, p);
+    if (!this.host) this.host = socket.id;
+    socket.join(this.code);
+    if (this.state === 'PLAYING') this.spawnPlayer(p, true);
+    this.broadcastRoom();
+    return p;
+  }
+
+  removePlayer(id) {
+    const p = this.players.get(id);
+    if (!p) return;
+    this.colorsUsed.delete(p.colorIdx);
+    this.players.delete(id);
+    if (this.host === id) this.host = this.players.keys().next().value || null;
+    this.emit('left', { id, name: p.name });
+    this.broadcastRoom();
+    if (this.state === 'PLAYING') this.checkAllDown();
+  }
+
+  isEmpty() { return this.players.size === 0; }
+  destroy() { clearInterval(this.timer); }
+
+  roomInfo() {
+    return {
+      code: this.code, host: this.host, state: this.state, difficulty: this.difficultyName,
+      wave: this.wave,
+      players: [...this.players.values()].map((p) => ({ id: p.id, name: p.name, color: p.color })),
+    };
+  }
+  broadcastRoom() { this.emit('room', this.roomInfo()); }
+
+  spawnPlayer(p, midGame) {
+    // Neben einem lebenden Mitspieler erscheinen (oder in der Mitte)
+    const mate = [...this.players.values()].find((o) => o !== p && !o.downed && !o.dead);
+    const base = midGame && mate ? [mate.x, mate.z] : [0, 0];
+    const a = Math.random() * Math.PI * 2;
+    const x = base[0] + Math.cos(a) * 2.5, z = base[1] + Math.sin(a) * 2.5;
+    Object.assign(p, { x, z, y: heightAt(x, z), hp: C.PLAYER_MAX_HEALTH, downed: false, dead: false, revive: 0 });
+    this.io.to(p.id).emit('respawn', { x, y: p.y, z });
+  }
+
+  setDifficulty(id, name) {
+    if (id !== this.host || this.state === 'PLAYING' || !C.DIFFICULTIES[name]) return;
+    this.difficultyName = name;
+    this.broadcastRoom();
+  }
+
+  start(id) {
+    if (id !== this.host || this.state === 'PLAYING') return;
+    this.resetGame();
+    this.state = 'PLAYING';
+    for (const p of this.players.values()) {
+      Object.assign(p, { kills: 0, headshots: 0, score: 0, combo: 0, lastKill: -99, bestCombo: 0,
+        shots: 0, hits: 0, revives: 0, downs: 0 });
+      this.spawnPlayer(p, false);
+    }
+    this.emit('started', { difficulty: this.difficultyName });
+    this.broadcastRoom();
+    this.startNextWave();
+  }
+
+  onState(id, s) {
+    const p = this.players.get(id);
+    if (!p || !s || this.state !== 'PLAYING') return;
+    if (!Array.isArray(s.p) || s.p.length !== 3 || !s.p.every(Number.isFinite)) return;
+    if (p.downed || p.dead) { p.yaw = +s.yaw || 0; p.pitch = +s.pitch || 0; return; }
+    p.x = s.p[0]; p.y = s.p[1]; p.z = s.p[2];
+    p.yaw = +s.yaw || 0; p.pitch = +s.pitch || 0;
+    p.stance = ['stand', 'crouch', 'prone'].includes(s.st) ? s.st : 'stand';
+    p.sprint = !!s.sp;
+    p.weapon = Math.max(0, Math.min(C.WEAPONS.length - 1, s.w | 0));
+    p.use = !!s.u;
+  }
+
+  onShot(id, s) {
+    const p = this.players.get(id);
+    if (!p || p.downed || p.dead || this.state !== 'PLAYING') return;
+    p.shots++;
+    this.io.to(this.code).except(id).emit('pshot', { id, w: s.w | 0, o: s.o, e: s.e });
+  }
+
+  onHit(id, h) {
+    const p = this.players.get(id);
+    if (!p || p.downed || p.dead || this.state !== 'PLAYING') return;
+    const e = this.enemies.get(h.e);
+    if (!e || e.dying) return;
+    const spec = C.WEAPONS[h.w | 0] || C.WEAPONS[0];
+    const head = !!h.head;
+    const dmg = Math.min(Number(h.dmg) || 0, spec.damage) * (head ? C.HEADSHOT_MULTIPLIER : 1);
+    p.hits++;
+    this.damageEnemy(e, dmg, p, head);
+  }
+
+  onBoom(id, b) {
+    const p = this.players.get(id);
+    if (!p || this.state !== 'PLAYING' || !b || ![b.x, b.y, b.z].every(Number.isFinite)) return;
+    const spec = C.WEAPONS.find((w) => w.splash > 0);
+    this.io.to(this.code).except(id).emit('boom', { x: b.x, y: b.y, z: b.z });
+    let any = false;
+    for (const e of this.enemies.values()) {
+      if (e.dying) continue;
+      const d = Math.hypot(e.x - b.x, e.y + 1 * e.scale - b.y, e.z - b.z);
+      if (d > spec.splash + 0.5 * e.scale) continue;
+      const dmg = spec.damage * Math.max(0.35, 1 - d / spec.splash);
+      any = true;
+      this.damageEnemy(e, dmg, p, false);
+    }
+    if (any) p.hits++;
+  }
+
+  onChat(id, text) {
+    const p = this.players.get(id);
+    if (!p) return;
+    const t = String(text || '').slice(0, 120).trim();
+    if (t) this.emit('chat', { name: p.name, color: p.color, text: t });
+  }
+
+  // ------------------------------------------------------------ Wellen
+  alivePlayers() { return [...this.players.values()].filter((p) => !p.downed && !p.dead); }
+
+  startNextWave() {
+    this.wave++;
+    if (this.wave > C.WIN_WAVE) return this.finish('WIN');
+    // tote Mitspieler kommen zur neuen Welle zurueck
+    for (const p of this.players.values()) if (p.dead) this.spawnPlayer(p, true);
+    const n = Math.max(1, this.players.size);
+    const base = C.BASE_ENEMIES + (this.wave - 1) * C.ENEMIES_PER_WAVE;
+    this.spawnQueue = Math.round(base * (1 + C.EXTRA_ENEMIES_PER_PLAYER * (n - 1)));
+    this.waveOffset = (this.wave - 1) % C.ENEMY_WEAPONS.length;
+    this.waveSpawned = 0;
+    this.waveTotal = this.spawnQueue;
+    const boss = C.BOSS_WAVES.includes(this.wave);
+    if (boss) { this.spawnEnemy(true); this.waveTotal++; }
+    this.spawnTimer = 0;
+    this.emit('wave', { wave: this.wave, total: this.waveTotal, boss, final: this.wave >= C.WIN_WAVE });
+  }
+
+  edgePosition() {
+    const players = this.alivePlayers();
+    let x = 0, z = 0;
+    for (let k = 0; k < 14; k++) {
+      const a = Math.random() * Math.PI * 2;
+      const r = C.ISLAND_RADIUS - 4;
+      x = r * Math.cos(a); z = r * Math.sin(a);
+      if (players.every((p) => (p.x - x) ** 2 + (p.z - z) ** 2 > 30 * 30)) break;
+    }
+    return [x, z];
+  }
+
+  spawnEnemy(boss) {
+    const diff = this.difficulty;
+    const [x, z] = this.edgePosition();
+    const n = Math.max(1, this.players.size);
+    let e;
+    if (boss) {
+      const b = this.wave >= C.WIN_WAVE ? { ...C.BOSS, ...C.BOSS_FINAL } : C.BOSS;
+      const hp = Math.round(b.hp * diff.hp * (1 + C.EXTRA_BOSS_HP_PER_PLAYER * (n - 1)));
+      e = { boss: true, name: b.name, spec: b.weapon, w: -1, maxHp: hp, scoreValue: b.score, scale: b.scale };
+    } else {
+      const w = (this.waveSpawned + this.waveOffset) % C.ENEMY_WEAPONS.length;
+      this.waveSpawned++;
+      e = { boss: false, name: '', spec: C.ENEMY_WEAPONS[w], w, maxHp: Math.round(C.ENEMY_HITS * diff.hp),
+        scoreValue: C.ENEMY_SCORE, scale: 1 };
+    }
+    const speed = (C.ENEMY_SPEED + (this.wave - 1) * 0.3) * diff.speed * (boss ? C.BOSS.speedFactor : 1);
+    Object.assign(e, {
+      id: this.nextEnemyId++, x, z, y: heightAt(x, z), yaw: 0, hp: e.maxHp, speed,
+      shootTimer: rnd(0.8, e.spec.interval + 0.8), attackTimer: 0, strafeDir: pick([-1, 1]),
+      strafeTimer: rnd(1, 3), los: false, losTimer: rnd(0, 0.2), steerTimer: 0, steerKey: null,
+      steerAngle: 0, target: null, targetTimer: 0, moving: false, aim: 0, stepAcc: 0,
+    });
+    this.enemies.set(e.id, e);
+    return e;
+  }
+
+  damageEnemy(e, dmg, p, head) {
+    e.hp -= dmg;
+    if (e.hp > 0) return;
+    e.dying = true;
+    this.enemies.delete(e.id);
+    const now = this.time;
+    p.combo = now - p.lastKill <= C.COMBO_WINDOW ? Math.min(C.COMBO_MAX, p.combo + 1) : 1;
+    p.lastKill = now;
+    p.bestCombo = Math.max(p.bestCombo, p.combo);
+    p.kills++;
+    if (head) p.headshots++;
+    const pts = Math.round((e.scoreValue + (head ? C.HEADSHOT_BONUS : 0)) * p.combo * this.difficulty.score);
+    p.score += pts;
+    this.teamScore += pts;
+    if (!p.downed && !p.dead) p.hp = Math.min(C.PLAYER_MAX_HEALTH, p.hp + C.PLAYER_MAX_HEALTH * C.HEAL_PER_KILL_FRACTION);
+    this.emit('ekill', { e: e.id, by: p.id, byName: p.name, head, pts, combo: p.combo, boss: e.boss, name: e.name,
+      score: this.teamScore });
+    this.dropLoot(e);
+    if (this.enemies.size === 0 && this.spawnQueue === 0) {
+      const last = this.wave >= C.WIN_WAVE;
+      this.breakTimer = last ? 2.5 : C.WAVE_BREAK;
+      this.emit('waveclear', { wave: this.wave, last, break: this.breakTimer });
+    }
+  }
+
+  dropLoot(e) {
+    const add = (kind, dx, dz) => {
+      const x = e.x + dx, z = e.z + dz;
+      const pk = { id: this.nextPickupId++, kind, x, z, y: heightAt(x, z), age: 0 };
+      this.pickups.set(pk.id, pk);
+      this.emit('pickup', pk);
+    };
+    if (e.boss) { add('health', 1.2, 0); add('ammo', -1.2, 0); add('ammo', 0, 1.2); add('health', 0, -1.2); return; }
+    const roll = Math.random();
+    if (roll < C.DROP_HEALTH_CHANCE) add('health', 0, 0);
+    else if (roll < C.DROP_HEALTH_CHANCE + C.DROP_AMMO_CHANCE) add('ammo', 0, 0);
+  }
+
+  damagePlayer(p, amount, src) {
+    if (p.downed || p.dead) return;
+    p.hp -= amount * this.difficulty.dmg;
+    this.io.to(p.id).emit('hurt', { amt: r2(amount), x: r2(src.x), z: r2(src.z) });
+    if (p.hp <= 0) {
+      p.hp = 0;
+      p.downed = true;
+      p.downs++;
+      p.downedT = C.BLEEDOUT_TIME;
+      p.revive = 0;
+      this.emit('downed', { id: p.id, name: p.name });
+      this.checkAllDown();
+    }
+  }
+
+  checkAllDown() {
+    if (this.state !== 'PLAYING') return;
+    if (this.players.size > 0 && this.alivePlayers().length === 0) this.finish('GAMEOVER');
+  }
+
+  finish(result) {
+    this.state = result;
+    const stats = [...this.players.values()].map((p) => ({
+      name: p.name, color: p.color, score: p.score, kills: p.kills, headshots: p.headshots,
+      bestCombo: p.bestCombo, acc: p.shots ? Math.round((100 * p.hits) / p.shots) : 0, revives: p.revives,
+      downs: p.downs,
+    }));
+    this.emit('finish', { result, wave: Math.min(this.wave, C.WIN_WAVE), score: this.teamScore,
+      time: Math.round(this.time), difficulty: this.difficultyName, stats });
+    this.enemies.clear();
+    this.pickups.clear();
+    this.state = 'LOBBY';
+    this.broadcastRoom();
+  }
+
+  // ------------------------------------------------------------ Simulation
+  tick() {
+    const now = Date.now();
+    const dt = Math.min(0.1, (now - this.lastTick) / 1000);
+    this.lastTick = now;
+    if (this.state !== 'PLAYING') return;
+    this.time += dt;
+
+    // Gegner nachschieben (nicht zu viele gleichzeitig)
+    if (this.spawnQueue > 0) {
+      this.spawnTimer -= dt;
+      if (this.spawnTimer <= 0 && this.enemies.size < C.MAX_ALIVE_ENEMIES) {
+        const burst = Math.min(this.spawnQueue, this.enemies.size === 0 ? 6 : 2);
+        for (let i = 0; i < burst; i++) this.spawnEnemy(false);
+        this.spawnQueue -= burst;
+        this.spawnTimer = 1.2;
+      }
+    }
+
+    for (const e of this.enemies.values()) this.updateEnemy(e, dt);
+    this.updatePlayers(dt);
+    this.updatePickups(dt);
+
+    if (this.breakTimer > 0) {
+      this.breakTimer -= dt;
+      const left = Math.max(0, Math.ceil(this.breakTimer));
+      if (left !== this.lastCount) { this.lastCount = left; this.emit('countdown', { left }); }
+      if (this.breakTimer <= 0) { this.lastCount = null; this.startNextWave(); }
+    }
+
+    this.snapAcc += dt;
+    if (this.snapAcc >= 1 / C.SNAPSHOT_RATE) {
+      this.snapAcc = 0;
+      this.sendSnapshot();
+    }
+  }
+
+  updatePlayers(dt) {
+    const players = [...this.players.values()];
+    for (const p of players) {
+      if (p.combo > 0 && this.time - p.lastKill > C.COMBO_WINDOW) p.combo = 0;
+      if (!p.downed) continue;
+      p.downedT -= dt;
+      // Wiederbeleben: ein Mitspieler steht daneben und haelt E
+      const helper = players.find((o) => o !== p && !o.downed && !o.dead && o.use &&
+        Math.hypot(o.x - p.x, o.z - p.z) <= C.REVIVE_RADIUS);
+      if (helper) {
+        p.revive += dt;
+        if (p.revive >= C.REVIVE_TIME) {
+          p.downed = false; p.revive = 0; p.hp = C.REVIVE_HEALTH;
+          helper.revives++;
+          this.emit('revived', { id: p.id, name: p.name, by: helper.name });
+        }
+      } else {
+        p.revive = Math.max(0, p.revive - dt * 2);
+      }
+      if (p.downed && p.downedT <= 0) {
+        p.downed = false; p.dead = true;
+        this.emit('died', { id: p.id, name: p.name });
+      }
+    }
+  }
+
+  updatePickups(dt) {
+    for (const pk of this.pickups.values()) {
+      pk.age += dt;
+      if (pk.age >= C.PICKUP_LIFETIME) { this.pickups.delete(pk.id); this.emit('pickupgone', { id: pk.id }); continue; }
+      for (const p of this.players.values()) {
+        if (p.downed || p.dead) continue;
+        if ((p.x - pk.x) ** 2 + (p.z - pk.z) ** 2 > C.PICKUP_RADIUS ** 2) continue;
+        if (pk.kind === 'health') {
+          if (p.hp >= C.PLAYER_MAX_HEALTH) continue;
+          p.hp = Math.min(C.PLAYER_MAX_HEALTH, p.hp + C.HEALTH_PACK_AMOUNT);
+        }
+        this.pickups.delete(pk.id);
+        this.emit('pickupgone', { id: pk.id, by: p.id, kind: pk.kind });
+        break;
+      }
+    }
+  }
+
+  aimPoint(p) {
+    return [p.x, p.y + C.PLAYER_EYE[p.stance] - 0.15, p.z];
+  }
+
+  chooseTarget(e) {
+    let best = null, bd = Infinity;
+    for (const p of this.alivePlayers()) {
+      const d = Math.hypot(p.x - e.x, p.z - e.z);
+      if (d < bd) { bd = d; best = p; }
+    }
+    return best;
+  }
+
+  steered(e, dx, dz) {
+    const L = C.ENEMY_AVOID_DISTANCE * e.scale;
+    for (const ang of [0, 35, -35, 70, -70, 110, -110]) {
+      const [x, z] = rotY(dx, dz, ang);
+      if (rayObstacles(this.layout, e.x, e.y + 0.8, e.z, x, 0, z, L) === Infinity) return ang;
+    }
+    return 0;
+  }
+
+  updateEnemy(e, dt) {
+    e.targetTimer -= dt;
+    if (!e.target || e.targetTimer <= 0 || !this.players.has(e.target.id) || e.target.downed || e.target.dead) {
+      e.target = this.chooseTarget(e);
+      e.targetTimer = rnd(0.6, 1.2);
+    }
+    const p = e.target;
+    e.y = heightAt(e.x, e.z);
+    if (!p) { e.moving = false; return; }
+
+    const tx = p.x - e.x, tz = p.z - e.z;
+    const dist = Math.hypot(tx, tz);
+    const fx = dist > 1e-3 ? tx / dist : 0, fz = dist > 1e-3 ? tz / dist : 1;
+    e.yaw = Math.atan2(fx, fz);
+
+    let mx = 0, mz = 0;
+    const steer = (dx, dz, key) => {
+      e.steerTimer -= dt;
+      if (e.steerTimer <= 0 || e.steerKey !== key) {
+        e.steerAngle = this.steered(e, dx, dz);
+        e.steerTimer = rnd(0.15, 0.3);
+        e.steerKey = key;
+      }
+      return rotY(dx, dz, e.steerAngle);
+    };
+    if (dist > e.spec.stop) {
+      const [sx, sz] = steer(fx, fz, 'chase');
+      mx = sx * e.speed; mz = sz * e.speed;
+    } else {
+      e.strafeTimer -= dt;
+      if (e.strafeTimer <= 0) { e.strafeDir = pick([-1, 0, 1]); e.strafeTimer = rnd(1, 2.6); }
+      if (e.strafeDir) {
+        const [sx, sz] = steer(fz * e.strafeDir, -fx * e.strafeDir, 'strafe' + e.strafeDir);
+        mx = sx * e.speed * 0.45; mz = sz * e.speed * 0.45;
+      }
+    }
+    // Abstand zu anderen Gegnern
+    for (const o of this.enemies.values()) {
+      if (o === e) continue;
+      const dx = e.x - o.x, dz = e.z - o.z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 > 1e-4 && d2 < 4) {
+        const d = Math.sqrt(d2);
+        mx += (dx / d) * (2 - d); mz += (dz / d) * (2 - d);
+      }
+    }
+    e.x += mx * dt; e.z += mz * dt;
+    [e.x, e.z] = resolveCircle(this.layout, e.x, e.z, 0.4 * e.scale, e.y + 0.1);
+    const lim = C.ISLAND_RADIUS - 2, rr = Math.hypot(e.x, e.z);
+    if (rr > lim) { e.x *= lim / rr; e.z *= lim / rr; }
+    e.y = heightAt(e.x, e.z);
+    e.moving = Math.hypot(mx, mz) > 0.4;
+
+    const chestY = e.y + 1.2 * e.scale;
+    const [ax, ay, az] = this.aimPoint(p);
+    e.aim = Math.atan2(ay - chestY, Math.max(0.5, dist));
+
+    // Sicht pruefen (nicht jeden Tick)
+    e.losTimer -= dt;
+    if (e.losTimer <= 0) {
+      e.los = dist <= e.spec.range && lineOfSight(this.layout, e.x, chestY, e.z, ax, ay, az);
+      e.losTimer = rnd(0.15, 0.25);
+    }
+    if (dist <= e.spec.range && e.los) {
+      e.shootTimer -= dt;
+      if (e.shootTimer <= 0) {
+        this.enemyShoot(e, p, dist);
+        e.shootTimer = e.spec.interval * rnd(0.85, 1.2);
+      }
+    }
+    if (dist <= C.ENEMY_ATTACK_RANGE * e.scale) {
+      e.attackTimer -= dt;
+      if (e.attackTimer <= 0) {
+        this.damagePlayer(p, C.ENEMY_DAMAGE, e);
+        e.attackTimer = C.ENEMY_ATTACK_COOLDOWN;
+      }
+    }
+  }
+
+  enemyShoot(e, p, dist) {
+    const spec = e.spec;
+    let acc = spec.accuracy * this.difficulty.acc * (1 - (0.3 * dist) / Math.max(1, spec.range));
+    if (p.sprint) acc *= 0.65;
+    if (p.stance === 'prone') acc *= 0.8;
+    const hit = Math.random() < acc;
+    let boom = null;
+    if (spec.explosive) {
+      const a = Math.random() * Math.PI * 2, r = rnd(1.8, 3.5);
+      const bx = p.x + Math.cos(a) * r, bz = p.z + Math.sin(a) * r;
+      boom = [r2(bx), r2(heightAt(bx, bz) + 0.3), r2(bz)];
+    }
+    this.emit('eshot', { e: e.id, t: p.id, hit, n: spec.pellets || 1, boom, seed: Math.floor(Math.random() * 1e6) });
+    if (hit) this.damagePlayer(p, spec.damage, e);
+  }
+
+  sendSnapshot() {
+    const players = [...this.players.values()].map((p) => [
+      p.id, r2(p.x), r2(p.y), r2(p.z), r2(p.yaw), r2(p.pitch), p.stance, p.weapon,
+      Math.ceil(p.hp), p.downed ? 1 : 0, p.dead ? 1 : 0, r2(p.revive / C.REVIVE_TIME), p.sprint ? 1 : 0,
+      p.score, p.kills, p.combo, r2(Math.max(0, p.downedT)),
+    ]);
+    const enemies = [];
+    for (const e of this.enemies.values()) {
+      enemies.push([e.id, r2(e.x), r2(e.y), r2(e.z), r2(e.yaw), Math.ceil(e.hp * 10) / 10, e.moving ? 1 : 0,
+        e.w, e.maxHp, e.scale, r2(e.aim)]);
+    }
+    const pickups = [...this.pickups.values()].map((k) => [k.id, k.kind, r2(k.x), r2(k.y), r2(k.z), r2(k.age)]);
+    this.emit('snap', {
+      t: Date.now(), wave: this.wave, left: this.enemies.size + this.spawnQueue, score: this.teamScore,
+      players, enemies, pickups, boss: this.bossInfo(),
+    });
+  }
+
+  bossInfo() {
+    for (const e of this.enemies.values()) if (e.boss) return { name: e.name, hp: e.hp, max: e.maxHp };
+    return null;
+  }
+}

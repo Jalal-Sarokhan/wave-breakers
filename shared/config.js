@@ -1,0 +1,131 @@
+// Zentrale Einstellungen - von Client UND Server benutzt.
+// Werte uebernommen aus dem Python-Original (settings.py).
+
+export const TITLE = 'Wave Breakers';
+export const CREDIT_TEXT = 'developed by Hüseyin';
+export const MAX_PLAYERS = 4;
+
+// ---------- Netzwerk ----------
+export const TICK_RATE = 30;          // Server-Simulation pro Sekunde
+export const SNAPSHOT_RATE = 15;      // Zustands-Updates an die Clients pro Sekunde
+export const CLIENT_SEND_RATE = 20;   // Spieler-Position an den Server pro Sekunde
+
+// ---------- Insel / Welt ----------
+export const ISLAND_RADIUS = 70;
+export const WATER_LEVEL = -0.35;
+export const WORLD_SEED = 7;
+export const NUM_TREES = 115;
+export const TREE_MIN_SPACING = 7.0;
+export const SPAWN_CLEAR_RADIUS = 9.0;
+
+// ---------- Spieler ----------
+export const PLAYER_MAX_HEALTH = 100;
+export const PLAYER_SPEED = 6;
+export const HEAL_PER_KILL_FRACTION = 0.05;
+export const PLAYER_SPRINT_FACTOR = 1.65;
+export const STAMINA_MAX = 100;
+export const STAMINA_DRAIN = 28;
+export const STAMINA_REGEN = 18;
+export const STAMINA_MIN_TO_SPRINT = 15;
+export const FOV_NORMAL = 80;
+export const FOV_AIM = 55;
+export const FOV_SCOPE = 20;
+export const PLAYER_EYE = { stand: 1.75, crouch: 1.0, prone: 0.45 };
+export const STANCE_SPEED = { stand: 1.0, crouch: 0.5, prone: 0.3 };
+export const PLAYER_RADIUS = 0.4;
+export const JUMP_SPEED = 6.5;
+export const GRAVITY = 18;
+
+// Wiederbeleben
+export const REVIVE_RADIUS = 2.6;
+export const REVIVE_TIME = 3.0;          // Sekunden "E" halten
+export const REVIVE_HEALTH = 35;
+export const BLEEDOUT_TIME = 40;         // so lange kann man liegend gerettet werden
+
+// ---------- Gegner ----------
+export const ENEMY_HITS = 3;
+export const ENEMY_SPEED = 2.6;
+export const ENEMY_DAMAGE = 12;
+export const ENEMY_ATTACK_RANGE = 2.2;
+export const ENEMY_ATTACK_COOLDOWN = 1.0;
+export const ENEMY_SCORE = 10;
+export const HEADSHOT_MULTIPLIER = 2;
+export const HEADSHOT_BONUS = 5;
+export const COMBO_WINDOW = 3.5;
+export const COMBO_MAX = 5;
+export const ENEMY_AVOID_DISTANCE = 2.2;
+export const ENEMY_HEAD_HEIGHT = 1.55;   // ab dieser Hoehe (lokal) = Kopfschuss
+export const ENEMY_HEIGHT = 2.0;
+
+// ---------- Waffen (Spieler) ----------
+export const WEAPONS = [
+  { name: 'GEWEHR', image: 'weapon_gewehr', sound: 'shot_rifle', color: 0x2d2d34,
+    mag: 12, fireRate: 0.16, reload: 1.2, range: 120, damage: 1, pellets: 1, spread: 0,
+    splash: 0, auto: true, reserve: null, crate: 0, recoil: 0.7 },
+  { name: 'SMG', image: 'weapon_smg', sound: 'shot_smg', color: 0x28373c,
+    mag: 30, fireRate: 0.08, reload: 1.4, range: 90, damage: 1, pellets: 1, spread: 2.5,
+    splash: 0, auto: true, reserve: 150, crate: 60, recoil: 0.4 },
+  { name: 'SCHROTFLINTE', image: 'weapon_schrotflinte', sound: 'shot_shotgun', color: 0x463223,
+    mag: 6, fireRate: 0.75, reload: 1.8, range: 45, damage: 1, pellets: 8, spread: 8,
+    splash: 0, auto: false, reserve: 30, crate: 12, recoil: 3.5 },
+  { name: 'SCHARFSCHÜTZE', image: 'weapon_scharfschuetze', sound: 'shot_sniper', color: 0x1e281e,
+    mag: 5, fireRate: 1.1, reload: 2.0, range: 300, damage: 5, pellets: 1, spread: 0,
+    splash: 0, auto: false, reserve: 20, crate: 8, recoil: 3.0, scope: true },
+  { name: 'RAKETE', image: 'weapon_rakete', sound: 'shot_rocket', color: 0x3c3c1e,
+    mag: 2, fireRate: 1.4, reload: 2.4, range: 200, damage: 6, pellets: 1, spread: 0,
+    splash: 6, auto: false, reserve: 6, crate: 2, recoil: 4.0 },
+];
+
+// ---------- Gegner-Waffen (Uniformfarbe = Waffentyp) ----------
+export const ENEMY_WEAPONS = [
+  { name: 'GEWEHR', damage: 8, range: 26, interval: 2.6, accuracy: 0.5, stop: 13,
+    gun: 0x19191e, gunLen: 0.75, tracer: 0xffc850, body: 0xb42d2d },
+  { name: 'SMG', damage: 4, range: 18, interval: 1.1, accuracy: 0.45, stop: 9,
+    gun: 0x28373c, gunLen: 0.6, tracer: 0xffeb82, body: 0xc86e28 },
+  { name: 'SCHROTFLINTE', damage: 15, range: 12, interval: 2.0, accuracy: 0.65, stop: 6,
+    gun: 0x4b3423, gunLen: 0.55, tracer: 0xffa03c, body: 0x824628, pellets: 5 },
+  { name: 'SCHARFSCHÜTZE', damage: 26, range: 60, interval: 3.6, accuracy: 0.7, stop: 40,
+    gun: 0x1e2a1e, gunLen: 1.1, tracer: 0x82dcff, body: 0x3c5f37 },
+  { name: 'RAKETE', damage: 22, range: 32, interval: 3.9, accuracy: 0.42, stop: 20,
+    gun: 0x3c3c1e, gunLen: 0.9, tracer: 0xff7828, body: 0x464650, explosive: true },
+];
+
+// ---------- Boss ----------
+export const BOSS = {
+  name: 'BOSS', hp: 30, scale: 1.7, speedFactor: 0.7, score: 150,
+  weapon: { name: 'BOSS-KANONE', damage: 12, range: 40, interval: 1.5, accuracy: 0.5, stop: 12,
+    gun: 0x141414, gunLen: 1.0, tracer: 0xff50c8, pellets: 3, explosive: true, body: 0x5a1e78 },
+};
+export const BOSS_FINAL = {
+  name: 'FINAL BOSS', hp: 48, score: 300, scale: 2.0,
+  weapon: { ...BOSS.weapon, damage: 14, interval: 1.15, pellets: 4, accuracy: 0.55 },
+};
+
+// ---------- Wellen ----------
+export const WIN_WAVE = 10;
+export const BASE_ENEMIES = 3;
+export const ENEMIES_PER_WAVE = 2;
+export const WAVE_BREAK = 8.0;
+export const BOSS_WAVES = [5, 10];
+// Mehr Spieler = mehr Gegner: Faktor pro zusaetzlichem Spieler
+export const EXTRA_ENEMIES_PER_PLAYER = 0.6;
+export const EXTRA_BOSS_HP_PER_PLAYER = 0.6;
+export const MAX_ALIVE_ENEMIES = 40;     // Rest kommt nach, wenn Platz frei wird
+
+// ---------- Drops ----------
+export const DROP_AMMO_CHANCE = 0.4;
+export const DROP_HEALTH_CHANCE = 0.2;
+export const HEALTH_PACK_AMOUNT = 25;
+export const PICKUP_RADIUS = 1.8;
+export const PICKUP_LIFETIME = 30;
+
+// ---------- Schwierigkeit ----------
+export const DIFFICULTIES = {
+  LEICHT: { dmg: 0.6, acc: 0.8, hp: 1.0, score: 0.75, speed: 0.9 },
+  NORMAL: { dmg: 1.0, acc: 1.0, hp: 1.0, score: 1.0, speed: 1.0 },
+  SCHWER: { dmg: 1.35, acc: 1.15, hp: 1.34, score: 1.5, speed: 1.12 },
+};
+export const DEFAULT_DIFFICULTY = 'NORMAL';
+
+// Farben der Spieler (fuer Figur, Namensschild, Teamliste)
+export const PLAYER_COLORS = [0x3fa9f5, 0x7ed957, 0xffc93c, 0xff6fb5];

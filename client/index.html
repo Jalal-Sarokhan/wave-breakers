@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Wave Breakers</title>
+  <meta name="description" content="Koop-Shooter im Browser: Haltet zusammen die Insel gegen Wellen von Soldaten." />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Ccircle cx=%2216%22 cy=%2216%22 r=%2214%22 fill=%22%23ffb22e%22/%3E%3Cpath d=%22M4 20q6-6 12 0t12 0%22 stroke=%22%230a0e14%22 stroke-width=%223%22 fill=%22none%22/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@500;600;700&family=Black+Ops+One&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/src/style.css" />
+</head>
+<body>
+  <div id="game"></div>
+
+  <!-- ============ HUD ============ -->
+  <div id="hud" class="hidden">
+    <div id="crosshair"><i></i><i></i><i></i><i></i></div>
+    <div id="hitmarker"></div>
+    <div id="scope" class="hidden"></div>
+    <div id="vignette"></div>
+    <div id="dmg-dir"></div>
+
+    <div id="top-center">
+      <div id="wave-label">WELLE 1 / 10</div>
+      <div id="enemies-label">Gegner: 0</div>
+      <div id="boss-box" class="hidden">
+        <div id="boss-name">BOSS</div>
+        <div class="bar"><div id="boss-fill"></div></div>
+      </div>
+    </div>
+    <div id="top-right">
+      <div id="team-score">TEAM 0</div>
+      <div id="my-score">Du: 0</div>
+      <div id="combo" class="hidden">x2 COMBO</div>
+      <div id="killfeed"></div>
+    </div>
+    <div id="team-panel"></div>
+    <canvas id="radar" width="180" height="180"></canvas>
+
+    <div id="banner"></div>
+    <div id="countdown"></div>
+    <div id="notify"></div>
+    <div id="prompt" class="hidden"></div>
+    <div id="downed" class="hidden">
+      <div class="big">DU BIST AM BODEN</div>
+      <div id="downed-text">Ein Mitspieler kann dich mit E wiederbeleben</div>
+      <div class="bar"><div id="revive-fill"></div></div>
+    </div>
+
+    <div id="bottom-left">
+      <div class="row"><span class="lbl">LEBEN</span><div class="bar hp"><div id="hp-fill"></div></div><span id="hp-num">100</span></div>
+      <div class="row"><span class="lbl">AUSDAUER</span><div class="bar st"><div id="st-fill"></div></div></div>
+      <div id="stance">STEHEN</div>
+    </div>
+    <div id="bottom-right">
+      <div id="weapon-name">GEWEHR</div>
+      <div id="ammo"><span id="ammo-mag">12</span><span id="ammo-res">/ ∞</span></div>
+      <div id="reload-hint" class="hidden">NACHLADEN [R]</div>
+      <div id="slots"></div>
+    </div>
+
+    <div id="chat">
+      <div id="chat-log"></div>
+      <input id="chat-input" class="hidden" maxlength="120" placeholder="Nachricht… (Enter senden, Esc abbrechen)" />
+    </div>
+    <div id="scoreboard" class="hidden"></div>
+  </div>
+
+  <!-- ============ Klick zum Spielen ============ -->
+  <div id="click-to-play" class="overlay hidden">
+    <div class="panel small">
+      <h2>PAUSE-MENÜ</h2>
+      <p class="muted">Das Spiel läuft weiter, deine Mitspieler kämpfen!</p>
+      <button id="btn-resume" class="primary">WEITERSPIELEN</button>
+      <div class="row-btns">
+        <button id="btn-sound">TON: AN</button>
+        <button id="btn-music">MUSIK: AN</button>
+      </div>
+      <button id="btn-leave" class="danger">RAUM VERLASSEN</button>
+      <p class="muted tiny">Raum-Code: <b id="pause-code"></b></p>
+    </div>
+  </div>
+
+  <!-- ============ Hauptmenü ============ -->
+  <div id="menu" class="overlay">
+    <div class="panel">
+      <h1>WAVE<br /><span>BREAKERS</span></h1>
+      <p class="tag">Haltet zusammen die Insel. 10 Wellen. 2 Bosse. Keiner bleibt zurück.</p>
+      <label>Dein Name<input id="name-input" maxlength="16" placeholder="z. B. Hiro" /></label>
+      <button id="btn-create" class="primary">NEUEN RAUM ERSTELLEN</button>
+      <div class="join-row">
+        <input id="code-input" maxlength="4" placeholder="CODE" />
+        <button id="btn-join">BEITRETEN</button>
+      </div>
+      <div id="menu-error" class="error"></div>
+      <details>
+        <summary>Steuerung</summary>
+        <div class="controls">
+          <span>WASD</span>laufen · <span>Shift</span>sprinten · <span>Leertaste</span>springen<br />
+          <span>Maus</span>zielen · <span>Linksklick</span>schießen · <span>Rechtsklick</span>anvisieren<br />
+          <span>R</span>nachladen · <span>1–5 / Q / Mausrad</span>Waffe<br />
+          <span>C</span>ducken · <span>X</span>hinlegen · <span>E</span>(halten) Mitspieler wiederbeleben<br />
+          <span>V</span>Ansicht · <span>Tab</span>Punkte · <span>T</span>Chat · <span>M/N</span>Ton/Musik · <span>Esc</span>Menü
+        </div>
+      </details>
+      <p class="muted tiny" id="highscore-label"></p>
+      <p class="credit">developed by Hüseyin</p>
+    </div>
+  </div>
+
+  <!-- ============ Lobby ============ -->
+  <div id="lobby" class="overlay hidden">
+    <div class="panel">
+      <div id="results" class="hidden"></div>
+      <h2>RAUM <span id="lobby-code" class="code">----</span></h2>
+      <button id="btn-copy" class="link">Einladungslink kopieren</button>
+      <div id="lobby-players"></div>
+      <div id="diff-row">
+        <span>Schwierigkeit:</span>
+        <div id="diff-buttons"></div>
+      </div>
+      <button id="btn-start" class="primary">SPIEL STARTEN</button>
+      <p id="lobby-wait" class="muted hidden">Warte, bis der Host das Spiel startet …</p>
+      <button id="btn-lobby-leave" class="link">Raum verlassen</button>
+    </div>
+  </div>
+
+  <div id="loading" class="overlay hidden"><div class="panel small"><h2>Verbinde …</h2></div></div>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

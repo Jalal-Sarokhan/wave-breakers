@@ -1,0 +1,215 @@
+// HUD: Leben, Ausdauer, Munition, Welle, Punkte, Team-Liste, Radar, Meldungen.
+import * as C from '../../shared/config.js';
+
+const $ = (id) => document.getElementById(id);
+const hex = (c) => '#' + c.toString(16).padStart(6, '0');
+const esc = (s) => String(s).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+
+export class HUD {
+  constructor() {
+    this.el = $('hud');
+    this.timers = {};
+    const slots = $('slots');
+    slots.innerHTML = C.WEAPONS.map((w, i) =>
+      `<div class="slot" id="slot${i}" style="background-image:url(/img/${w.image}.png)"><b>${i + 1}</b></div>`).join('');
+    this.radar = $('radar').getContext('2d');
+  }
+
+  show(v) { this.el.classList.toggle('hidden', !v); }
+
+  setHealth(hp) {
+    $('hp-fill').style.width = `${Math.max(0, hp)}%`;
+    $('hp-num').textContent = Math.max(0, Math.ceil(hp));
+  }
+  setStamina(s) { $('st-fill').style.width = `${(100 * s) / C.STAMINA_MAX}%`; }
+  setStance(st, sprint) {
+    $('stance').textContent = sprint ? 'SPRINTEN' : { stand: 'STEHEN', crouch: 'GEDUCKT', prone: 'LIEGEND' }[st];
+  }
+
+  setWeapon(w) {
+    const i = w.index;
+    $('weapon-name').textContent = w.spec.name;
+    $('ammo-mag').textContent = w.reloading > 0 ? '…' : w.mags[i];
+    $('ammo-res').textContent = w.reserves[i] === null ? '/ ∞' : `/ ${w.reserves[i]}`;
+    $('reload-hint').classList.toggle('hidden', !(w.mags[i] === 0 && w.reserves[i] !== 0 && w.reloading <= 0));
+    C.WEAPONS.forEach((_, k) => {
+      const s = $(`slot${k}`);
+      s.classList.toggle('on', k === i);
+      s.classList.toggle('empty', w.totalLeft(k) <= 0);
+    });
+    $('crosshair').style.opacity = w.scoped ? 0 : 1 - w.aim * 0.7;
+    $('scope').classList.toggle('hidden', !w.scoped);
+  }
+
+  setWave(wave, left) {
+    $('wave-label').textContent = `WELLE ${Math.min(wave, C.WIN_WAVE)} / ${C.WIN_WAVE}`;
+    $('enemies-label').textContent = `Gegner: ${left}`;
+  }
+
+  setScores(team, mine, combo) {
+    $('team-score').textContent = `TEAM ${team}`;
+    $('my-score').textContent = `Du: ${mine}`;
+    const c = $('combo');
+    c.classList.toggle('hidden', combo < 2);
+    c.textContent = `x${combo} COMBO`;
+  }
+
+  setBoss(info) {
+    $('boss-box').classList.toggle('hidden', !info);
+    if (!info) return;
+    $('boss-name').textContent = info.name;
+    $('boss-fill').style.width = `${(100 * Math.max(0, info.hp)) / info.max}%`;
+  }
+
+  banner(text, color = '#fff', dur = 2.2) {
+    const b = $('banner');
+    b.textContent = text;
+    b.style.color = color;
+    b.style.opacity = 1;
+    clearTimeout(this.timers.banner);
+    this.timers.banner = setTimeout(() => (b.style.opacity = 0), dur * 1000);
+  }
+
+  notify(text, dur = 1.6) {
+    const n = $('notify');
+    n.textContent = text;
+    n.style.opacity = 1;
+    clearTimeout(this.timers.notify);
+    this.timers.notify = setTimeout(() => (n.style.opacity = 0), dur * 1000);
+  }
+
+  countdown(text) { $('countdown').textContent = text; }
+
+  feed(html) {
+    const f = $('killfeed');
+    const d = document.createElement('div');
+    d.innerHTML = html;
+    f.prepend(d);
+    while (f.children.length > 6) f.lastChild.remove();
+    setTimeout(() => d.remove(), 4200);
+  }
+
+  hitmarker(head, kill) {
+    const h = $('hitmarker');
+    h.className = head ? 'head' : '';
+    if (kill) h.classList.add('kill');
+    h.style.opacity = 1;
+    h.style.filter = head ? 'drop-shadow(0 0 3px #ff2020)' : '';
+    h.style.transition = 'none';
+    requestAnimationFrame(() => { h.style.transition = 'opacity .25s'; h.style.opacity = 0; });
+  }
+
+  damage(angleRad) {
+    const v = $('vignette');
+    v.classList.remove('heal');
+    v.style.opacity = 1;
+    clearTimeout(this.timers.vig);
+    this.timers.vig = setTimeout(() => (v.style.opacity = 0), 220);
+    if (angleRad !== null) {
+      const d = $('dmg-dir');
+      d.style.transform = `rotate(${angleRad}rad)`;
+      d.style.transition = 'none';
+      d.style.opacity = 1;
+      requestAnimationFrame(() => { d.style.transition = 'opacity .8s'; d.style.opacity = 0; });
+    }
+  }
+
+  heal() {
+    const v = $('vignette');
+    v.classList.add('heal');
+    v.style.opacity = 0.8;
+    clearTimeout(this.timers.vig);
+    this.timers.vig = setTimeout(() => { v.style.opacity = 0; }, 300);
+  }
+
+  prompt(html) {
+    const p = $('prompt');
+    p.classList.toggle('hidden', !html);
+    if (html && p.innerHTML !== html) p.innerHTML = html;
+  }
+
+  downed(show, text, frac) {
+    $('downed').classList.toggle('hidden', !show);
+    if (!show) return;
+    $('downed-text').textContent = text;
+    $('revive-fill').style.width = `${Math.round(frac * 100)}%`;
+  }
+
+  team(players, myId) {
+    const html = players.map((p) => {
+      const cls = p.dead ? 'tm dead' : p.downed ? 'tm down' : 'tm';
+      const st = p.dead ? 'GEFALLEN' : p.downed ? 'AM BODEN' : Math.ceil(p.hp);
+      return `<div class="${cls}" style="border-color:${hex(p.color)}"><div class="n"><span>${esc(p.name)}${p.id === myId ? ' (du)' : ''}</span><span>${st}</span></div>` +
+        `<div class="bar"><div style="width:${p.dead || p.downed ? 0 : p.hp}%"></div></div></div>`;
+    }).join('');
+    const tp = $('team-panel');
+    if (tp.innerHTML !== html) tp.innerHTML = html;
+  }
+
+  scoreboard(show, players) {
+    const s = $('scoreboard');
+    s.classList.toggle('hidden', !show);
+    if (!show) return;
+    const rows = [...players].sort((a, b) => b.score - a.score).map((p) =>
+      `<tr><td style="color:${hex(p.color)}">${esc(p.name)}</td><td>${p.score}</td><td>${p.kills}</td><td>${p.dead ? 'gefallen' : p.downed ? 'am Boden' : Math.ceil(p.hp)}</td></tr>`).join('');
+    s.innerHTML = `<table><tr><th>Spieler</th><th>Punkte</th><th>Kills</th><th>Leben</th></tr>${rows}</table>`;
+  }
+
+  drawRadar(me, yaw, players, enemies, pickups) {
+    const g = this.radar, W = 180, R = 90, range = 45;
+    g.clearRect(0, 0, W, W);
+    g.save();
+    g.translate(R, R);
+    g.beginPath(); g.arc(0, 0, R - 1, 0, Math.PI * 2); g.clip();
+    const toR = (x, z) => {
+      const dx = x - me.x, dz = z - me.z;
+      // so drehen, dass Blickrichtung oben ist
+      const c = Math.cos(yaw), s = Math.sin(yaw);
+      const rx = dx * c - dz * s, rz = dx * s + dz * c;
+      return [(rx / range) * R, (rz / range) * R];
+    };
+    // Inselrand
+    g.strokeStyle = 'rgba(227,207,152,0.5)';
+    g.lineWidth = 2;
+    g.beginPath();
+    for (let a = 0; a <= 64; a++) {
+      const [x, y] = toR(Math.cos((a / 64) * Math.PI * 2) * C.ISLAND_RADIUS, Math.sin((a / 64) * Math.PI * 2) * C.ISLAND_RADIUS);
+      a ? g.lineTo(x, y) : g.moveTo(x, y);
+    }
+    g.stroke();
+    g.strokeStyle = 'rgba(255,255,255,0.08)';
+    g.beginPath(); g.arc(0, 0, R / 2, 0, Math.PI * 2); g.stroke();
+    for (const k of pickups) {
+      const [x, y] = toR(k.x, k.z);
+      g.fillStyle = k.kind === 'ammo' ? '#ffd24a' : '#5aff7a';
+      g.fillRect(x - 2.5, y - 2.5, 5, 5);
+    }
+    for (const e of enemies) {
+      if (e.dying) continue;
+      const [x, y] = toR(e.x, e.z);
+      g.fillStyle = e.w === -1 ? '#ff50c8' : '#ff3b30';
+      g.beginPath(); g.arc(x, y, e.w === -1 ? 5 : 3, 0, Math.PI * 2); g.fill();
+    }
+    for (const p of players) {
+      if (p.dead) continue;
+      const [x, y] = toR(p.x, p.z);
+      g.fillStyle = hex(p.color);
+      g.beginPath(); g.arc(x, y, 4, 0, Math.PI * 2); g.fill();
+      if (p.downed) { g.strokeStyle = '#ff3b30'; g.lineWidth = 2; g.beginPath(); g.arc(x, y, 7, 0, Math.PI * 2); g.stroke(); }
+    }
+    g.fillStyle = '#fff';
+    g.beginPath(); g.moveTo(0, -7); g.lineTo(5, 5); g.lineTo(-5, 5); g.closePath(); g.fill();
+    g.restore();
+  }
+
+  chat(name, color, text) {
+    const log = $('chat-log');
+    const d = document.createElement('div');
+    d.innerHTML = `<b style="color:${hex(color)}">${esc(name)}:</b> ${esc(text)}`;
+    log.append(d);
+    while (log.children.length > 7) log.firstChild.remove();
+    setTimeout(() => d.remove(), 9000);
+  }
+}
+
+export { esc, hex };

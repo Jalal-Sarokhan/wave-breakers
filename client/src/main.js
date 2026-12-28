@@ -1,0 +1,768 @@
+// Wave Breakers - Client: Menues, Netzwerk, Spielschleife.
+import * as THREE from 'three';
+import { io } from 'socket.io-client';
+import * as C from '../../shared/config.js';
+import { buildLayout, heightAt } from '../../shared/world.js';
+import { createRenderer, buildWorld } from './scene.js';
+import { makeSoldier, makeHpBar, makeNameTag } from './models.js';
+import { initEffects, updateEffects, tracer, explosion, particles, rocket } from './effects.js';
+import { LocalPlayer } from './player.js';
+import { Weapons } from './weapons.js';
+import { HUD, esc, hex } from './hud.js';
+import { audio } from './audio.js';
+
+const $ = (id) => document.getElementById(id);
+const store = {
+  get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch { /* egal */ } },
+};
+
+// ================================================================ Grundgeruest
+const layout = buildLayout(C.WORLD_SEED);
+const renderer = createRenderer($('game'));
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(C.FOV_NORMAL, window.innerWidth / window.innerHeight, 0.05, 1500);
+scene.add(camera);
+const world = buildWorld(scene, layout);
+initEffects(scene);
+const hud = new HUD();
+const net = io({ transports: ['websocket', 'polling'] });
+
+const game = {
+  camera, scene, layout, hud, net,
+  myId: null, room: null, state: 'MENU',     // MENU | LOBBY | PLAYING
+  enemies: new Map(), dying: [], remotes: new Map(), pickups: new Map(),
+  me: { hp: 100, downed: false, dead: false, revive: 0, score: 0, kills: 0, combo: 0, downedT: 0 },
+  wave: 0, left: 0, teamScore: 0, boss: null, playersInfo: [],
+  firing: false, aiming: false, showScores: false, chatting: false,
+};
+const player = new LocalPlayer(camera, layout);
+game.player = player;
+const weapons = new Weapons(game);
+game.weapons = weapons;
+if (new URLSearchParams(location.search).has('debug')) window.wb = game;
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+// Menue-Kamera kreist ueber der Insel
+let menuAngle = 0;
+
+// ================================================================ Menue / Lobby
+const nameInput = $('name-input');
+nameInput.value = store.get('wb_name', '');
+const urlRoom = new URLSearchParams(location.search).get('room');
+if (urlRoom) $('code-input').value = urlRoom.toUpperCase().slice(0, 4);
+$('highscore-label').textContent = `Team-Highscore: ${store.get('wb_highscore', '0')}`;
+
+function showScreen(id) {
+  for (const s of ['menu', 'lobby', 'click-to-play', 'loading']) $(s).classList.toggle('hidden', s !== id);
+}
+
+function playerName() {
+  const n = nameInput.value.trim() || 'Spieler';
+  store.set('wb_name', n);
+  return n;
+}
+
+async function firstGesture() {
+  await audio.init();
+  if (game.state !== 'PLAYING') audio.setMusic('music_menu');
+}
+
+$('btn-create').onclick = async () => {
+  await firstGesture();
+  audio.play('ui_click', 0.6);
+  net.emit('create', { name: playerName() }, (res) => {
+    if (!res.ok) return ($('menu-error').textContent = res.error);
+    enterLobby(res);
+  });
+};
+const doJoin = async () => {
+  await firstGesture();
+  audio.play('ui_click', 0.6);
+  const code = $('code-input').value.trim().toUpperCase();
+  if (code.length !== 4) return ($('menu-error').textContent = 'Bitte den 4-stelligen Raum-Code eingeben.');
+  net.emit('join', { code, name: playerName() }, (res) => {
+    if (!res.ok) return ($('menu-error').textContent = res.error);
+    enterLobby(res);
+    if (res.state === 'PLAYING') startPlaying();
+  });
+};
+$('btn-join').onclick = doJoin;
+$('code-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') doJoin(); });
+
+function enterLobby(res) {
+  game.myId = res.id;
+  $('menu-error').textContent = '';
+  history.replaceState(null, '', `?room=${res.code}`);
+  if (game.state !== 'PLAYING') { game.state = 'LOBBY'; showScreen('lobby'); }
+}
+
+$('btn-copy').onclick = () => {
+  const url = `${location.origin}${location.pathname}?room=${game.room?.code}`;
+  navigator.clipboard?.writeText(url).then(() => ($('btn-copy').textContent = 'Link kopiert!'),
+    () => ($('btn-copy').textContent = url));
+  setTimeout(() => ($('btn-copy').textContent = 'Einladungslink kopieren'), 2000);
+};
+$('btn-start').onclick = () => { audio.play('ui_click', 0.6); net.emit('start'); };
+const leaveRoom = () => {
+  net.emit('leave');
+  exitPlaying();
+  game.room = null;
+  game.state = 'MENU';
+  history.replaceState(null, '', location.pathname);
+  $('results').classList.add('hidden');
+  showScreen('menu');
+  audio.setMusic('music_menu');
+};
+$('btn-lobby-leave').onclick = leaveRoom;
+$('btn-leave').onclick = leaveRoom;
+$('btn-resume').onclick = () => lockPointer();
+const updateSoundButtons = () => {
+  $('btn-sound').textContent = `TON: ${audio.enabled ? 'AN' : 'AUS'}`;
+  $('btn-music').textContent = `MUSIK: ${audio.musicEnabled ? 'AN' : 'AUS'}`;
+};
+$('btn-sound').onclick = () => { audio.toggle(); updateSoundButtons(); };
+$('btn-music').onclick = () => { audio.toggleMusic(); updateSoundButtons(); };
+updateSoundButtons();
+
+function renderLobby(r) {
+  $('lobby-code').textContent = r.code;
+  $('pause-code').textContent = r.code;
+  const isHost = r.host === game.myId;
+  $('lobby-players').innerHTML = r.players.map((p) =>
+    `<div class="lp"><i style="background:${hex(p.color)}"></i>${esc(p.name)}${p.id === game.myId ? ' (du)' : ''}` +
+    `${p.id === r.host ? '<span class="host">HOST</span>' : ''}</div>`).join('') +
+    `<p class="muted tiny">${r.players.length} / ${C.MAX_PLAYERS} Spieler</p>`;
+  $('diff-buttons').innerHTML = Object.keys(C.DIFFICULTIES).map((d) =>
+    `<button data-d="${d}" class="${d === r.difficulty ? 'sel' : ''}" ${isHost ? '' : 'disabled'}>${d}</button>`).join('');
+  $('diff-buttons').querySelectorAll('button').forEach((b) => (b.onclick = () => net.emit('difficulty', b.dataset.d)));
+  $('btn-start').classList.toggle('hidden', !isHost);
+  $('lobby-wait').classList.toggle('hidden', isHost);
+}
+
+function showResults(f) {
+  const win = f.result === 'WIN';
+  const best = Math.max(Number(store.get('wb_highscore', '0')), f.score);
+  store.set('wb_highscore', String(best));
+  $('highscore-label').textContent = `Team-Highscore: ${best}`;
+  const rows = f.stats.sort((a, b) => b.score - a.score).map((s) =>
+    `<tr><td style="color:${hex(s.color)}">${esc(s.name)}</td><td>${s.score}</td><td>${s.kills}</td><td>${s.headshots}</td>` +
+    `<td>${s.acc}%</td><td>${s.revives}</td></tr>`).join('');
+  const r = $('results');
+  r.innerHTML = `<h2 class="${win ? 'win' : 'lose'}">${win ? 'INSEL GEHALTEN!' : 'GAME OVER'}</h2>` +
+    `<p class="muted tiny">Welle ${f.wave} · ${f.difficulty} · ${Math.floor(f.time / 60)}:${String(f.time % 60).padStart(2, '0')} min · ` +
+    `Team-Score <b style="color:var(--accent)">${f.score}</b>${f.score >= best && f.score > 0 ? ' · NEUER REKORD!' : ''}</p>` +
+    `<table><tr><th>Spieler</th><th>Punkte</th><th>Kills</th><th>Kopf</th><th>Treffer</th><th>Rettungen</th></tr>${rows}</table>` +
+    (win ? `<p class="credit">developed by Hüseyin</p>` : '');
+  r.classList.remove('hidden');
+}
+
+// ================================================================ Netzwerk-Ereignisse
+net.on('connect', () => { game.myId = net.id; });
+net.on('disconnect', () => {
+  if (game.state !== 'MENU') {
+    exitPlaying();
+    game.state = 'MENU';
+    showScreen('menu');
+    $('menu-error').textContent = 'Verbindung zum Server verloren.';
+  }
+});
+
+net.on('room', (r) => {
+  const prev = game.room;
+  game.room = r;
+  renderLobby(r);
+  if (prev && game.state === 'PLAYING') {
+    for (const p of r.players) if (!prev.players.some((q) => q.id === p.id)) hud.feed(`<span style="color:${hex(p.color)}">${esc(p.name)}</span> ist beigetreten`);
+  }
+});
+net.on('left', ({ id, name }) => {
+  removeRemote(id);
+  if (game.state === 'PLAYING') hud.feed(`${esc(name)} hat den Raum verlassen`);
+});
+net.on('started', () => {
+  $('results').classList.add('hidden');
+  startPlaying();
+});
+net.on('respawn', ({ x, y, z }) => {
+  player.reset(x, y, z);
+  weapons.reset();
+  weapons.buildGun();
+  if (game.state === 'PLAYING' && game.me.dead) hud.banner('ZURÜCK IM KAMPF!', '#7ed957', 1.8);
+});
+net.on('wave', ({ wave, boss, final }) => {
+  game.wave = wave;
+  hud.countdown('');
+  if (boss) {
+    hud.banner(final ? 'FINALE – DER BOSS IST ZURÜCK!' : `WELLE ${wave} – BOSS!`, '#ff5a5a', 2.6);
+    audio.play('boss', 0.9, 0);
+    audio.setMusic('music_boss', 1);
+  } else {
+    hud.banner(wave === 1 ? 'WELLE 1 – LOS!' : `WELLE ${wave}`, '#8fd3ff');
+    audio.play('wave_start', 0.7, 0);
+    audio.setMusic('music_battle');
+  }
+});
+net.on('waveclear', ({ last }) => {
+  hud.banner(last ? 'LETZTE WELLE GESCHAFFT!' : 'WELLE GESCHAFFT!', last ? '#ffd24a' : '#7ed957');
+  audio.play('wave_clear', 0.7, 0);
+  audio.setMusic('music_battle', 2);
+});
+net.on('countdown', ({ left }) => {
+  if (game.wave >= C.WIN_WAVE) return hud.countdown('');
+  hud.countdown(left > 0 ? `Nächste Welle in ${left} – Drops einsammeln!` : '');
+  if (left > 0 && left <= 3) audio.play('countdown', 0.6, 0);
+});
+net.on('finish', (f) => {
+  audio.setMusic(null, 0.8);
+  audio.play(f.result === 'WIN' ? 'win' : 'gameover', 0.8, 0);
+  exitPlaying();
+  game.state = 'LOBBY';
+  showResults(f);
+  showScreen('lobby');
+  setTimeout(() => { if (game.state === 'LOBBY') audio.setMusic('music_menu'); }, 4000);
+});
+
+net.on('snap', (s) => {
+  if (game.state !== 'PLAYING') return;
+  game.wave = s.wave;
+  game.left = s.left;
+  game.teamScore = s.score;
+  game.boss = s.boss;
+  const seenP = new Set();
+  game.playersInfo = [];
+  const info = new Map((game.room?.players || []).map((p) => [p.id, p]));
+  for (const a of s.players) {
+    const [id, x, y, z, yaw, pitch, stance, w, hp, downed, dead, revive, sprint, score, kills, combo, downedT] = a;
+    const meta = info.get(id) || { name: '?', color: 0xffffff };
+    game.playersInfo.push({ id, x, y, z, hp, downed: !!downed, dead: !!dead, score, kills, name: meta.name, color: meta.color, revive });
+    if (id === game.myId) {
+      const m = game.me;
+      if (hp > m.hp + 0.5 && !m.downed && !downed) hud.heal();
+      m.hp = hp; m.revive = revive; m.score = score; m.kills = kills; m.combo = combo; m.downedT = downedT;
+      if (!m.downed && downed) { game.firing = false; }
+      m.downed = !!downed; m.dead = !!dead;
+      continue;
+    }
+    seenP.add(id);
+    let r = game.remotes.get(id);
+    if (!r) r = addRemote(id, meta);
+    Object.assign(r.target, { x, y, z, yaw, pitch });
+    Object.assign(r, { stance, w, hp, downed: !!downed, dead: !!dead, revive, sprint: !!sprint });
+  }
+  for (const id of [...game.remotes.keys()]) if (!seenP.has(id)) removeRemote(id);
+
+  const seenE = new Set();
+  for (const a of s.enemies) {
+    const [id, x, y, z, yaw, hp, moving, w, maxHp, scale, aim] = a;
+    seenE.add(id);
+    let e = game.enemies.get(id);
+    if (!e) e = addEnemy(id, x, y, z, w, maxHp, scale);
+    Object.assign(e.target, { x, y, z, yaw });
+    e.hp = hp; e.moving = !!moving; e.aim = aim;
+    e.hpBar.set(hp / maxHp);
+  }
+  for (const [id, e] of game.enemies) if (!seenE.has(id)) { scene.remove(e.model.root); game.enemies.delete(id); }
+
+  const seenK = new Set();
+  for (const [id, kind, x, y, z, age] of s.pickups) {
+    seenK.add(id);
+    if (!game.pickups.has(id)) addPickup({ id, kind, x, y, z, age });
+    else game.pickups.get(id).age = age;
+  }
+  for (const id of [...game.pickups.keys()]) if (!seenK.has(id)) removePickup(id);
+});
+
+net.on('ekill', (k) => {
+  const e = game.enemies.get(k.e);
+  if (e) {
+    game.enemies.delete(k.e);
+    e.dying = true;
+    e.dieT = 0;
+    e.hpBar.set(1);
+    game.dying.push(e);
+    particles(new THREE.Vector3(e.x, e.y + 1, e.z), 0xff7828, 10, 4, 0.08);
+    audio.playAt('kill', e.x, e.y, e.z, { volume: 0.6 });
+  }
+  if (k.by === game.myId) {
+    hud.hitmarker(k.head, true);
+    let msg = `+${k.pts}${k.head ? '  KOPFSCHUSS!' : ''}${k.combo > 1 ? `  x${k.combo}` : ''}`;
+    if (k.boss) msg = `${k.name} BESIEGT!  +${k.pts}`;
+    hud.notify(msg, 1.2);
+  }
+  const who = game.room?.players.find((p) => p.id === k.by);
+  hud.feed(`<span style="color:${who ? hex(who.color) : '#fff'}">${esc(k.byName)}</span> ` +
+    `${k.boss ? `besiegt den <b style="color:#ff50c8">${esc(k.name)}</b>` : `erledigt einen Soldaten${k.head ? ' (Kopfschuss)' : ''}`}`);
+  if (k.boss) audio.setMusic('music_battle', 2);
+});
+
+net.on('eshot', (s) => {
+  const e = game.enemies.get(s.e);
+  if (!e) return;
+  const spec = e.w === -1 ? C.BOSS.weapon : C.ENEMY_WEAPONS[e.w];
+  e.model.shootFlash(spec.tracer);
+  e.model.root.updateMatrixWorld(true);
+  const from = e.model.muzzle.getWorldPosition(new THREE.Vector3());
+  let target;
+  if (s.t === game.myId) target = player.aimPoint().add(new THREE.Vector3(0, -0.2, 0));
+  else {
+    const r = game.remotes.get(s.t);
+    target = r ? new THREE.Vector3(r.pos.x, r.pos.y + 1.4, r.pos.z) : from.clone().add(new THREE.Vector3(0, 0, 5));
+  }
+  for (let i = 0; i < s.n; i++) {
+    const miss = new THREE.Vector3(Math.random() * 2 - 1, Math.random() - 0.5, Math.random() * 2 - 1);
+    let end = target.clone().add(s.n > 1 || !s.hit ? miss.multiplyScalar(0.8) : new THREE.Vector3(0, -0.25, 0));
+    if (!s.hit && s.n === 1) end = target.clone().add(miss.normalize().multiplyScalar(1.4));
+    const seg = end.clone().sub(from), L = seg.length();
+    if (s.t === game.myId && L > 2.5) end = from.clone().addScaledVector(seg, (L - 1.8) / L);
+    tracer(from, end, spec.tracer, 0.03, 0.08);
+  }
+  audio.playAt('enemy_shot', from.x, from.y, from.z, { volume: 0.7 });
+  if (s.boom) {
+    const b = new THREE.Vector3(...s.boom);
+    explosion(b, true);
+    audio.playAt('explosion', b.x, b.y, b.z, { volume: 0.5 });
+  }
+});
+
+net.on('hurt', ({ amt, x, z }) => {
+  if (game.state !== 'PLAYING') return;
+  const ang = Math.atan2(x - player.pos.x, z - player.pos.z);
+  // Winkel relativ zur Blickrichtung (0 = vorne -> Markierung oben)
+  const rel = -(ang - Math.atan2(-Math.sin(player.yaw), -Math.cos(player.yaw)));
+  hud.damage(rel);
+  audio.play('hurt', Math.min(0.9, 0.4 + amt / 30));
+});
+
+net.on('pshot', ({ id, w, o, e }) => {
+  const r = game.remotes.get(id);
+  const spec = C.WEAPONS[w] || C.WEAPONS[0];
+  if (!Array.isArray(o) || !Array.isArray(e)) return;
+  const from = new THREE.Vector3(...o);
+  if (r) { r.model.shootFlash(); }
+  for (const end of e.slice(0, 10)) {
+    if (spec.splash > 0) continue;
+    tracer(from, new THREE.Vector3(...end), 0xffd27a, 0.03, 0.07);
+  }
+  audio.playAt(spec.sound, from.x, from.y, from.z, { volume: 0.5, maxDist: 90 });
+  if (spec.splash > 0 && e[0]) {
+    rocket(from, new THREE.Vector3(...e[0]), () => {});
+  }
+});
+net.on('boom', ({ x, y, z }) => {
+  const p = new THREE.Vector3(x, y, z);
+  explosion(p, false);
+  audio.playAt('explosion', x, y, z, { volume: 0.9, maxDist: 120 });
+});
+
+net.on('pickup', (pk) => { if (game.state === 'PLAYING') addPickup(pk); });
+net.on('pickupgone', ({ id, by, kind }) => {
+  const pk = game.pickups.get(id);
+  removePickup(id);
+  if (by === game.myId) {
+    if (kind === 'ammo') { weapons.addCrate(); hud.notify('+ MUNITION'); audio.play('pickup_ammo', 0.7); }
+    else { hud.notify('+ LEBEN'); hud.heal(); audio.play('pickup_health', 0.7); }
+  } else if (pk) audio.playAt(kind === 'ammo' ? 'pickup_ammo' : 'pickup_health', pk.x, pk.y, pk.z, { volume: 0.4, maxDist: 25 });
+});
+
+net.on('downed', ({ id, name }) => {
+  if (id === game.myId) { hud.banner('DU BIST AM BODEN!', '#ff4b3e'); game.firing = false; }
+  else hud.feed(`<b style="color:#ff4b3e">${esc(name)}</b> ist am Boden – hilf mit E!`);
+});
+net.on('revived', ({ id, name, by }) => {
+  if (id === game.myId) hud.banner(`${by} hat dich gerettet!`, '#7ed957', 1.8);
+  else hud.feed(`${esc(by)} hat ${esc(name)} wiederbelebt`);
+});
+net.on('died', ({ id, name }) => {
+  if (id === game.myId) hud.banner('GEFALLEN – du kommst zur nächsten Welle zurück', '#ff4b3e', 3);
+  else hud.feed(`${esc(name)} ist gefallen`);
+});
+net.on('chat', ({ name, color, text }) => hud.chat(name, color, text));
+
+// ================================================================ Objekte
+function addRemote(id, meta) {
+  const model = makeSoldier({ body: meta.color, gun: 0x222226, player: true, gunLen: 0.7 });
+  const tag = makeNameTag(meta.name, meta.color);
+  tag.position.y = 2.25;
+  model.root.add(tag);
+  scene.add(model.root);
+  const r = { id, model, tag, pos: new THREE.Vector3(), yaw: 0, pitch: 0, target: { x: 0, y: 0, z: 0, yaw: 0, pitch: 0 },
+    first: true, stance: 'stand', downed: false, dead: false, speed: 0 };
+  game.remotes.set(id, r);
+  return r;
+}
+function removeRemote(id) {
+  const r = game.remotes.get(id);
+  if (!r) return;
+  scene.remove(r.model.root);
+  game.remotes.delete(id);
+}
+
+function addEnemy(id, x, y, z, w, maxHp, scale) {
+  const boss = w === -1;
+  const spec = boss ? C.BOSS.weapon : C.ENEMY_WEAPONS[w];
+  const model = makeSoldier({ body: spec.body, gun: spec.gun, gunLen: spec.gunLen, boss, scale });
+  const bar = makeHpBar(boss ? 1.1 : 0.9);
+  bar.group.position.y = 2.35;
+  model.root.add(bar.group);
+  model.root.position.set(x, y, z);
+  scene.add(model.root);
+  const e = { id, x, y, z, yaw: 0, w, maxHp, hp: maxHp, scale, model, hpBar: bar, target: { x, y, z, yaw: 0 },
+    moving: false, aim: 0, dying: false, stepT: Math.random() };
+  game.enemies.set(id, e);
+  return e;
+}
+
+const pickupGeo = { box: new THREE.BoxGeometry(1, 1, 1), ring: new THREE.RingGeometry(0.6, 0.8, 32).rotateX(-Math.PI / 2) };
+function addPickup(pk) {
+  if (game.pickups.has(pk.id)) return;
+  const g = new THREE.Group();
+  const inner = new THREE.Group();
+  inner.position.y = 0.6;
+  g.add(inner);
+  const box = (c, sx, sy, sz, x = 0, y = 0, z = 0) => {
+    const m = new THREE.Mesh(pickupGeo.box, new THREE.MeshLambertMaterial({ color: c, emissive: c, emissiveIntensity: 0.15 }));
+    m.scale.set(sx, sy, sz); m.position.set(x, y, z); m.castShadow = true;
+    inner.add(m);
+  };
+  if (pk.kind === 'ammo') {
+    box(0x5f6937, 0.8, 0.45, 0.5); box(0xebc83c, 0.82, 0.12, 0.52, 0, 0.08);
+    for (const dx of [-0.2, 0, 0.2]) box(0xdcaa3c, 0.08, 0.25, 0.08, dx, 0.3);
+  } else {
+    box(0xf0f0f0, 0.7, 0.45, 0.45); box(0xdc1e1e, 0.46, 0.13, 0.47); box(0xdc1e1e, 0.13, 0.46, 0.47);
+  }
+  const ring = new THREE.Mesh(pickupGeo.ring, new THREE.MeshBasicMaterial({
+    color: pk.kind === 'ammo' ? 0xffdc50 : 0x5aff78, transparent: true, opacity: 0.5, depthWrite: false }));
+  ring.position.y = 0.06;
+  g.add(ring);
+  g.position.set(pk.x, heightAt(pk.x, pk.z), pk.z);
+  scene.add(g);
+  game.pickups.set(pk.id, { ...pk, obj: g, inner });
+}
+function removePickup(id) {
+  const pk = game.pickups.get(id);
+  if (!pk) return;
+  scene.remove(pk.obj);
+  game.pickups.delete(id);
+}
+
+function clearWorldObjects() {
+  for (const e of game.enemies.values()) scene.remove(e.model.root);
+  for (const e of game.dying) scene.remove(e.model.root);
+  for (const id of [...game.remotes.keys()]) removeRemote(id);
+  for (const id of [...game.pickups.keys()]) removePickup(id);
+  game.enemies.clear();
+  game.dying = [];
+}
+
+// ================================================================ Spielstart / -ende
+let localModel = null;
+function startPlaying() {
+  clearWorldObjects();
+  game.state = 'PLAYING';
+  Object.assign(game.me, { hp: 100, downed: false, dead: false, revive: 0, score: 0, kills: 0, combo: 0 });
+  weapons.reset();
+  weapons.index = 0;
+  weapons.buildGun();
+  if (localModel) scene.remove(localModel.root);
+  const mine = game.room?.players.find((p) => p.id === game.myId);
+  localModel = makeSoldier({ body: mine?.color ?? 0x3fa9f5, player: true, gunLen: 0.7 });
+  scene.add(localModel.root);
+  hud.show(true);
+  hud.countdown('');
+  showScreen(null);
+  lockPointer();
+}
+
+function exitPlaying() {
+  game.state = game.state === 'PLAYING' ? 'LOBBY' : game.state;
+  game.firing = false;
+  hud.show(false);
+  clearWorldObjects();
+  if (document.pointerLockElement) document.exitPointerLock();
+  camera.fov = C.FOV_NORMAL;
+  camera.updateProjectionMatrix();
+}
+
+// ================================================================ Eingabe
+function lockPointer() {
+  const el = renderer.domElement;
+  try {
+    const p = el.requestPointerLock({ unadjustedMovement: true });
+    if (p && p.catch) p.catch(() => el.requestPointerLock());
+  } catch { el.requestPointerLock(); }
+}
+const locked = () => document.pointerLockElement === renderer.domElement;
+
+document.addEventListener('pointerlockchange', () => {
+  if (game.state !== 'PLAYING') return;
+  if (locked()) showScreen(null);
+  else if (!game.chatting) { showScreen('click-to-play'); game.firing = false; game.aiming = false; player.keys.clear(); }
+});
+renderer.domElement.addEventListener('click', () => { if (game.state === 'PLAYING' && !locked()) lockPointer(); });
+
+document.addEventListener('mousemove', (e) => {
+  if (!locked() || game.state !== 'PLAYING') return;
+  // Grosse Spruenge (Browser-Fehler beim Sperren) ignorieren
+  if (Math.abs(e.movementX) > 400 || Math.abs(e.movementY) > 400) return;
+  const k = weapons.scoped ? 0.3 : 1 - weapons.aim * 0.4;
+  player.onMouse(e.movementX * k, e.movementY * k);
+});
+document.addEventListener('mousedown', (e) => {
+  if (!locked() || game.state !== 'PLAYING') return;
+  if (e.button === 0) { game.firing = true; if (canAct()) weapons.tryShoot(); }
+  if (e.button === 2) game.aiming = true;
+});
+document.addEventListener('mouseup', (e) => {
+  if (e.button === 0) game.firing = false;
+  if (e.button === 2) game.aiming = false;
+});
+document.addEventListener('contextmenu', (e) => e.preventDefault());
+document.addEventListener('wheel', (e) => {
+  if (!locked() || game.state !== 'PLAYING') return;
+  weapons.cycle(e.deltaY > 0 ? 1 : -1);
+}, { passive: true });
+
+const chatInput = $('chat-input');
+function openChat() {
+  game.chatting = true;
+  player.keys.clear();
+  chatInput.classList.remove('hidden');
+  document.exitPointerLock();
+  setTimeout(() => chatInput.focus(), 0);
+}
+function closeChat(send) {
+  if (send && chatInput.value.trim()) net.emit('chat', chatInput.value);
+  chatInput.value = '';
+  chatInput.classList.add('hidden');
+  chatInput.blur();
+  game.chatting = false;
+  lockPointer();
+}
+chatInput.addEventListener('keydown', (e) => {
+  e.stopPropagation();
+  if (e.key === 'Enter') closeChat(true);
+  if (e.key === 'Escape') closeChat(false);
+});
+
+document.addEventListener('keydown', (e) => {
+  if (game.state !== 'PLAYING' || game.chatting) return;
+  if (e.code === 'Tab') { e.preventDefault(); game.showScores = true; return; }
+  if (!locked()) return;
+  if (e.code === 'KeyT' || e.code === 'Enter') { e.preventDefault(); openChat(); return; }
+  player.keys.add(e.code);
+  if (e.repeat) return;
+  const act = canAct();
+  switch (e.code) {
+    case 'Digit1': case 'Digit2': case 'Digit3': case 'Digit4': case 'Digit5':
+      weapons.switchTo(Number(e.code.slice(5)) - 1); break;
+    case 'KeyQ': weapons.cycle(1); break;
+    case 'KeyR': if (act) weapons.reload(); break;
+    case 'KeyC': case 'ControlLeft': if (act) player.toggleStance('crouch'); break;
+    case 'KeyX': case 'KeyZ': if (act) player.toggleStance('prone'); break;
+    case 'Space': e.preventDefault(); if (act) player.jump(); break;
+    case 'KeyV':
+      player.view = player.view === 'first' ? 'third' : 'first';
+      hud.notify(player.view === 'first' ? 'EGO-ANSICHT' : '3RD-PERSON', 1); break;
+    case 'KeyM': hud.notify(`TON ${audio.toggle() ? 'AN' : 'AUS'}`); updateSoundButtons(); break;
+    case 'KeyN': hud.notify(`MUSIK ${audio.toggleMusic() ? 'AN' : 'AUS'}`); updateSoundButtons(); break;
+    default: break;
+  }
+});
+document.addEventListener('keyup', (e) => {
+  player.keys.delete(e.code);
+  if (e.code === 'Tab') game.showScores = false;
+});
+window.addEventListener('blur', () => { player.keys.clear(); game.firing = false; });
+
+const canAct = () => game.state === 'PLAYING' && !game.me.downed && !game.me.dead;
+
+// ================================================================ Spielschleife
+let lastNow = performance.now(), elapsed = 0;
+let sendAcc = 0, hudAcc = 0, spectate = null;
+
+function updateRemotes(dt) {
+  const t = Math.min(1, dt * 12);
+  for (const r of game.remotes.values()) {
+    const tg = r.target;
+    if (r.first) { r.pos.set(tg.x, tg.y, tg.z); r.yaw = tg.yaw; r.first = false; }
+    const before = r.pos.clone();
+    r.pos.x += (tg.x - r.pos.x) * t; r.pos.y += (tg.y - r.pos.y) * t; r.pos.z += (tg.z - r.pos.z) * t;
+    let dy = tg.yaw - r.yaw;
+    dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+    r.yaw += dy * t;
+    r.pitch += (tg.pitch - r.pitch) * t;
+    const sp = Math.hypot(r.pos.x - before.x, r.pos.z - before.z) / Math.max(dt, 1e-3);
+    r.speed += (sp - r.speed) * Math.min(1, dt * 8);
+    const root = r.model.root;
+    root.visible = !r.dead;
+    root.position.copy(r.pos);
+    root.rotation.set(0, r.yaw + Math.PI, 0);
+    if (r.downed) {
+      r.model.animate(dt, 0, 0, 'prone');
+      r.model.body.rotation.x = -Math.PI / 2 + 0.1;
+      r.model.body.position.set(0, 0.3, 0.8);
+    } else {
+      r.model.animate(dt, r.speed, r.pitch, r.stance);
+    }
+    r.tag.position.y = r.downed ? 0.9 : r.stance === 'prone' ? 0.9 : r.stance === 'crouch' ? 1.6 : 2.25;
+    r.tag.material.color.setHex(r.downed ? 0xff6655 : 0xffffff);
+  }
+}
+
+function updateEnemies(dt) {
+  const t = Math.min(1, dt * 10);
+  for (const e of game.enemies.values()) {
+    const tg = e.target;
+    const px = e.x, pz = e.z;
+    e.x += (tg.x - e.x) * t; e.y += (tg.y - e.y) * t; e.z += (tg.z - e.z) * t;
+    let dy = tg.yaw - e.yaw;
+    dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+    e.yaw += dy * Math.min(1, dt * 8);
+    const sp = Math.hypot(e.x - px, e.z - pz) / Math.max(dt, 1e-3);
+    e.model.root.position.set(e.x, e.y, e.z);
+    e.model.root.rotation.y = e.yaw;
+    e.model.animate(dt, e.moving ? Math.max(sp, 1.5) : sp, e.aim);
+    // Schritte naher Gegner hoeren
+    if (e.moving) {
+      e.stepT -= dt;
+      if (e.stepT <= 0) {
+        e.stepT = e.w === -1 ? 0.62 : 0.45;
+        audio.playAt(`step${1 + Math.floor(Math.random() * 4)}`, e.x, e.y, e.z, { maxDist: 22, volume: e.w === -1 ? 0.75 : 0.4 });
+      }
+    }
+  }
+  for (let i = game.dying.length - 1; i >= 0; i--) {
+    const e = game.dying[i];
+    e.dieT += dt;
+    const k = Math.min(1, e.dieT / 0.45);
+    const bounce = k < 1 ? 1 - Math.pow(1 - k, 3) : 1;
+    e.model.animate(dt, 0, 0);
+    e.model.body.rotation.x = -bounce * Math.PI / 2;
+    if (e.dieT > 1.6) e.model.root.position.y = e.y - (e.dieT - 1.6) * 2.2 * e.scale;
+    if (e.dieT > 2.7) { scene.remove(e.model.root); e.model.dispose(); game.dying.splice(i, 1); }
+  }
+}
+
+function updatePickups(dt, t) {
+  for (const pk of game.pickups.values()) {
+    pk.age = (pk.age || 0) + dt;
+    pk.inner.rotation.y += dt * 1.6;
+    pk.inner.position.y = 0.6 + Math.sin(t * 3 + pk.id) * 0.12;
+    const left = C.PICKUP_LIFETIME - pk.age;
+    pk.inner.visible = left > 5 || Math.floor(pk.age * 8) % 2 === 0;
+  }
+}
+
+function frame() {
+  requestAnimationFrame(frame);
+  const now = performance.now();
+  const dt = Math.min(0.05, (now - lastNow) / 1000);
+  lastNow = now;
+  elapsed += dt;
+  const t = elapsed;
+  updateEffects(dt);
+
+  if (game.state !== 'PLAYING') {
+    menuAngle += dt * 0.05;
+    camera.position.set(Math.cos(menuAngle) * 95, 38, Math.sin(menuAngle) * 95);
+    camera.lookAt(0, 2, 0);
+    world.update(t, { x: 0, y: 0, z: 0 });
+    if (localModel) localModel.root.visible = false;
+    weapons.holder.visible = false;
+    renderer.render(scene, camera);
+    return;
+  }
+
+  const me = game.me;
+  const alive = !me.downed && !me.dead;
+  const controls = locked() && !game.chatting;
+  player.aiming = game.aiming && alive;
+  player.update(dt, controls && alive);
+  weapons.update(dt, game.firing && controls, game.aiming && controls, alive);
+
+  let focus;
+  if (me.dead) {
+    // Zuschauer: einem lebenden Mitspieler folgen
+    const mates = [...game.remotes.values()].filter((r) => !r.dead && !r.downed);
+    if (!spectate || !mates.includes(spectate)) spectate = mates[0] || null;
+    if (spectate) {
+      const a = t * 0.3;
+      camera.position.set(spectate.pos.x + Math.cos(a) * 6, spectate.pos.y + 4, spectate.pos.z + Math.sin(a) * 6);
+      camera.lookAt(spectate.pos.x, spectate.pos.y + 1.2, spectate.pos.z);
+      focus = spectate.pos;
+    } else {
+      focus = player.placeCamera('downed');
+    }
+  } else {
+    focus = player.placeCamera(me.downed ? 'downed' : 'normal');
+  }
+  // Sichtfeld beim Zielen
+  const spec = weapons.spec;
+  const fov = THREE.MathUtils.lerp(C.FOV_NORMAL, spec.scope ? C.FOV_SCOPE : C.FOV_AIM, weapons.aim) + (player.sprinting ? 6 : 0);
+  if (Math.abs(camera.fov - fov) > 0.05) { camera.fov += (fov - camera.fov) * Math.min(1, dt * 14); camera.updateProjectionMatrix(); }
+
+  // eigene Figur (nur in 3rd-Person sichtbar)
+  if (localModel) {
+    localModel.root.visible = player.view === 'third' && !me.dead;
+    localModel.root.position.copy(player.pos);
+    localModel.root.rotation.set(0, player.yaw + Math.PI, 0);
+    localModel.animate(dt, player.speedNow, player.pitch, me.downed ? 'prone' : player.stance);
+  }
+
+  audio.listener = { x: camera.position.x, y: camera.position.y, z: camera.position.z };
+  updateRemotes(dt);
+  updateEnemies(dt);
+  updatePickups(dt, t);
+  world.update(t, focus);
+
+  // Wiederbeleben-Hinweis
+  let near = null;
+  if (alive) {
+    for (const r of game.remotes.values()) {
+      if (r.downed && Math.hypot(r.pos.x - player.pos.x, r.pos.z - player.pos.z) <= C.REVIVE_RADIUS) { near = r; break; }
+    }
+  }
+  const using = !!near && player.keys.has('KeyE');
+  if (near) {
+    const name = game.room?.players.find((p) => p.id === near.id)?.name || 'Mitspieler';
+    hud.prompt(using ? `Belebe ${esc(name)} wieder …<div class="bar"><div style="width:${Math.round(near.revive * 100)}%"></div></div>`
+      : `<b>E</b> halten: ${esc(name)} wiederbeleben`);
+  } else hud.prompt('');
+
+  // Position an den Server
+  sendAcc += dt;
+  if (sendAcc >= 1 / C.CLIENT_SEND_RATE) {
+    sendAcc = 0;
+    net.emit('state', {
+      p: [+player.pos.x.toFixed(2), +player.pos.y.toFixed(2), +player.pos.z.toFixed(2)],
+      yaw: +player.yaw.toFixed(3), pitch: +player.pitch.toFixed(3), st: player.stance,
+      sp: player.sprinting, w: weapons.index, u: using,
+    });
+  }
+
+  // HUD
+  hud.setWeapon(weapons);
+  hudAcc += dt;
+  if (hudAcc > 0.1) {
+    hudAcc = 0;
+    hud.setHealth(me.hp);
+    hud.setStamina(player.stamina);
+    hud.setStance(player.stance, player.sprinting);
+    hud.setWave(game.wave, game.left);
+    hud.setScores(game.teamScore, me.score, me.combo);
+    hud.setBoss(game.boss);
+    hud.team(game.playersInfo, game.myId);
+    hud.scoreboard(game.showScores, game.playersInfo);
+    hud.downed(me.downed, me.revive > 0 ? 'Du wirst wiederbelebt …' : `Ein Mitspieler kann dich mit E wiederbeleben (${Math.ceil(me.downedT)} s)`, me.revive);
+    hud.drawRadar(player.pos, player.yaw, game.playersInfo.filter((p) => p.id !== game.myId), [...game.enemies.values()], [...game.pickups.values()]);
+  }
+
+  renderer.render(scene, camera);
+}
+frame();

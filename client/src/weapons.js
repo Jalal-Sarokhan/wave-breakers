@@ -1,0 +1,264 @@
+// Waffen des lokalen Spielers: Magazin, Reserve, Nachladen, Streuung, Treffer-Erkennung, Waffe in der Hand.
+import * as THREE from 'three';
+import * as C from '../../shared/config.js';
+import { rayWorld } from '../../shared/world.js';
+import { audio } from './audio.js';
+import { tracer, particles, explosion, rocket } from './effects.js';
+
+/** Strahl gegen einen stehenden Zylinder (Gegner-Trefferzone). Gibt Abstand oder Infinity. */
+function rayEnemy(o, d, e) {
+  const s = e.scale;
+  const r = 0.42 * s, y0 = e.y, y1 = e.y + C.ENEMY_HEIGHT * s;
+  const px = o.x - e.x, pz = o.z - e.z;
+  const a = d.x * d.x + d.z * d.z;
+  if (a < 1e-9) return Infinity;
+  const b = 2 * (px * d.x + pz * d.z);
+  const c = px * px + pz * pz - r * r;
+  const disc = b * b - 4 * a * c;
+  if (disc < 0) return Infinity;
+  const sq = Math.sqrt(disc);
+  for (const t of [(-b - sq) / (2 * a), (-b + sq) / (2 * a)]) {
+    if (t < 0) continue;
+    const y = o.y + d.y * t;
+    if (y >= y0 && y <= y1) return t;
+  }
+  return Infinity;
+}
+
+export class Weapons {
+  constructor(game) {
+    this.game = game;
+    this.index = 0;
+    this.cooldown = 0;
+    this.reloading = 0;
+    this.aim = 0;            // 0..1 wie stark angelegt
+    this.kick = 0;
+    this.switchAnim = 0;
+    this.reset();
+    this.view = this.makeViewModel();
+  }
+
+  get spec() { return C.WEAPONS[this.index]; }
+
+  reset() {
+    this.mags = C.WEAPONS.map((w) => w.mag);
+    this.reserves = C.WEAPONS.map((w) => w.reserve);
+    this.reloading = 0;
+    this.cooldown = 0;
+  }
+
+  totalLeft(i) {
+    return this.reserves[i] === null ? Infinity : this.mags[i] + this.reserves[i];
+  }
+
+  switchTo(i) {
+    if (i === this.index || i < 0 || i >= C.WEAPONS.length) return;
+    this.index = i;
+    this.reloading = 0;
+    this.cooldown = Math.max(this.cooldown, 0.25);
+    this.switchAnim = 1;
+    audio.play('switch', 0.5);
+    this.buildGun();
+  }
+
+  cycle(step) {
+    const n = C.WEAPONS.length;
+    for (let k = 1; k <= n; k++) {
+      const i = (this.index + step * k + n * 10) % n;
+      if (this.totalLeft(i) > 0) return this.switchTo(i);
+    }
+  }
+
+  addCrate() {
+    C.WEAPONS.forEach((w, i) => {
+      if (this.reserves[i] === null) return;
+      this.reserves[i] = Math.min((w.reserve || 0) * 2, this.reserves[i] + (w.crate || w.mag));
+    });
+  }
+
+  reload() {
+    const i = this.index;
+    if (this.reloading > 0 || this.mags[i] >= this.spec.mag) return;
+    if (this.reserves[i] === 0) return;
+    this.reloading = this.spec.reload;
+    audio.play('reload', 0.6);
+  }
+
+  finishReload() {
+    const i = this.index, need = this.spec.mag - this.mags[i];
+    if (this.reserves[i] === null) this.mags[i] = this.spec.mag;
+    else {
+      const take = Math.min(need, this.reserves[i]);
+      this.reserves[i] -= take;
+      this.mags[i] += take;
+    }
+  }
+
+  get scoped() { return !!this.spec.scope && this.aim > 0.85; }
+
+  update(dt, firing, aiming, canAct) {
+    this.cooldown -= dt;
+    this.aim += ((aiming && canAct && this.reloading <= 0 ? 1 : 0) - this.aim) * Math.min(1, dt * 12);
+    this.kick = Math.max(0, this.kick - dt * 8);
+    this.switchAnim = Math.max(0, this.switchAnim - dt * 4);
+    if (this.reloading > 0) {
+      this.reloading -= dt;
+      if (this.reloading <= 0) this.finishReload();
+    }
+    if (canAct && firing && this.spec.auto) this.tryShoot();
+    this.animateView(dt);
+  }
+
+  tryShoot() {
+    const g = this.game, i = this.index, spec = this.spec;
+    if (this.cooldown > 0 || this.reloading > 0) return;
+    if (this.mags[i] <= 0) {
+      if (this.reserves[i] !== 0) this.reload();
+      else { audio.play('empty', 0.5); this.cooldown = 0.25; this.cycle(1); }
+      return;
+    }
+    this.mags[i]--;
+    this.cooldown = spec.fireRate;
+    this.kick = 1;
+    g.player.recoil += THREE.MathUtils.degToRad(spec.recoil) * (1 - 0.4 * this.aim);
+    audio.play(spec.sound, 0.55);
+
+    const cam = g.camera;
+    const origin = cam.getWorldPosition(new THREE.Vector3());
+    const fwd = cam.getWorldDirection(new THREE.Vector3());
+    const muzzle = this.muzzleWorld();
+    const ends = [];
+    let spread = spec.spread * (1 - 0.6 * this.aim);
+    if (g.player.moving) spread += 2 * (1 - 0.5 * this.aim);
+    if (g.player.sprinting) spread += 3;
+    if (spec.spread === 0 && this.aim > 0.8 && !g.player.moving) spread = 0;
+    const right = new THREE.Vector3().crossVectors(fwd, cam.up).normalize();
+    const up = new THREE.Vector3().crossVectors(right, fwd).normalize();
+
+    let anyHit = false, head = false;
+    for (let p = 0; p < spec.pellets; p++) {
+      const d = fwd.clone();
+      if (spread > 0) {
+        const t = Math.tan(THREE.MathUtils.degToRad(spread));
+        const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * t;
+        d.addScaledVector(right, Math.cos(a) * r).addScaledVector(up, Math.sin(a) * r).normalize();
+      }
+      const worldT = rayWorld(g.layout, origin.x, origin.y, origin.z, d.x, d.y, d.z, spec.range);
+      let best = null, bestT = Math.min(worldT, spec.range);
+      for (const e of g.enemies.values()) {
+        if (e.dying) continue;
+        const t = rayEnemy(origin, d, e);
+        if (t < bestT) { bestT = t; best = e; }
+      }
+      const hitPoint = origin.clone().addScaledVector(d, bestT);
+      ends.push([+hitPoint.x.toFixed(2), +hitPoint.y.toFixed(2), +hitPoint.z.toFixed(2)]);
+
+      if (spec.splash > 0) {
+        rocket(muzzle, hitPoint, () => {
+          explosion(hitPoint, false);
+          audio.playAt('explosion', hitPoint.x, hitPoint.y, hitPoint.z, { volume: 0.9, maxDist: 120 });
+          g.net.emit('boom', { x: hitPoint.x, y: hitPoint.y, z: hitPoint.z });
+          const near = [...g.enemies.values()].some((e) => !e.dying &&
+            Math.hypot(e.x - hitPoint.x, e.y + 1 - hitPoint.y, e.z - hitPoint.z) < spec.splash);
+          if (near) g.hud.hitmarker(false, false);
+        });
+        continue;
+      }
+      tracer(muzzle, hitPoint, 0xffd27a, spec.scope ? 0.05 : 0.03, spec.scope ? 0.16 : 0.07);
+      if (best) {
+        const localH = (hitPoint.y - best.y) / best.scale;
+        const isHead = localH >= C.ENEMY_HEAD_HEIGHT;
+        g.net.emit('hit', { e: best.id, dmg: spec.damage, head: isHead, w: i });
+        best.model.hitFlash();
+        particles(hitPoint, 0xb81c1c, 6, 3.5, 0.07);
+        anyHit = true;
+        head = head || isHead;
+      } else if (worldT < spec.range) {
+        particles(hitPoint, 0x9a8a6a, 4, 2.5, 0.06);
+      }
+    }
+    if (anyHit) {
+      g.hud.hitmarker(head, false);
+      audio.play(head ? 'headshot' : 'hit', head ? 0.55 : 0.4, 0);
+    }
+    g.net.emit('shot', { w: i, o: [+muzzle.x.toFixed(2), +muzzle.y.toFixed(2), +muzzle.z.toFixed(2)], e: ends });
+    if (this.mags[i] === 0 && this.reserves[i] !== 0) setTimeout(() => this.reload(), 150);
+  }
+
+  // ------------------------------------------------------------ Waffe in der Hand
+  makeViewModel() {
+    const holder = new THREE.Group();
+    holder.scale.setScalar(0.6);
+    this.game.camera.add(holder);
+    this.holder = holder;
+    this.buildGun();
+    return holder;
+  }
+
+  buildGun() {
+    const h = this.holder;
+    while (h.children.length) h.remove(h.children[0]);
+    const spec = this.spec;
+    // etwas heller + Eigenleuchten, sonst wirkt die Waffe vor der Kamera fast schwarz
+    const mat = (c) => new THREE.MeshLambertMaterial({ color: c, emissive: c, emissiveIntensity: 0.35 });
+    const body = mat(new THREE.Color(spec.color).lerp(new THREE.Color(0x8a8f98), 0.45).getHex());
+    const dark = mat(0x33363c), wood = mat(0x8a5a32);
+    const box = (m, x, y, z, sx, sy, sz) => {
+      const b = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), m);
+      b.position.set(x, y, z);
+      h.add(b);
+      return b;
+    };
+    const len = { GEWEHR: 0.75, SMG: 0.5, SCHROTFLINTE: 0.8, 'SCHARFSCHÜTZE': 1.0, RAKETE: 0.95 }[spec.name] || 0.7;
+    if (spec.name === 'RAKETE') {
+      const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, len, 12).rotateX(Math.PI / 2), body);
+      tube.position.set(0, 0.02, -len / 2);
+      h.add(tube);
+      box(dark, 0, -0.08, -0.25, 0.05, 0.12, 0.06);
+      box(dark, 0, 0.1, -0.35, 0.03, 0.06, 0.12);
+    } else {
+      box(body, 0, 0, -len / 2, 0.06, 0.09, len);
+      box(spec.name === 'SCHROTFLINTE' || spec.name === 'SCHARFSCHÜTZE' ? wood : body, 0, -0.03, 0.08, 0.055, 0.1, 0.28);
+      box(dark, 0, -0.1, -len * 0.4, 0.04, spec.name === 'SMG' ? 0.2 : 0.12, 0.06);
+      box(dark, 0, 0.012, -len - 0.08, 0.025, 0.025, 0.18);
+      if (spec.scope) {
+        const sc = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.32, 10).rotateX(Math.PI / 2), dark);
+        sc.position.set(0, 0.08, -len * 0.45);
+        h.add(sc);
+      } else {
+        box(dark, 0, 0.06, -len * 0.75, 0.015, 0.03, 0.015);
+      }
+    }
+    h.traverse((o) => { if (o.isMesh) { o.castShadow = false; o.renderOrder = 10; o.material.depthTest = true; } });
+    this.muzzleLocal = new THREE.Vector3(0, 0.012, -len - 0.18);
+    const flash = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 6),
+      new THREE.MeshBasicMaterial({ color: 0xffd27a, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
+    flash.position.copy(this.muzzleLocal);
+    h.add(flash);
+    this.flash = flash;
+  }
+
+  muzzleWorld() {
+    return this.holder.localToWorld(this.muzzleLocal.clone());
+  }
+
+  animateView(dt) {
+    const p = this.game.player;
+    const h = this.holder;
+    const hip = new THREE.Vector3(0.17, -0.16, -0.55), ads = new THREE.Vector3(0, -0.075 - (this.spec.scope ? 0.04 : 0), -0.45);
+    const pos = hip.lerp(ads, this.aim);
+    const t = performance.now() / 1000;
+    const bob = p.moving && p.onGround ? 1 : 0;
+    pos.x += Math.sin(p.bob) * 0.012 * bob * (1 - this.aim);
+    pos.y += Math.abs(Math.cos(p.bob)) * 0.012 * bob * (1 - this.aim) + Math.sin(t * 1.6) * 0.003;
+    pos.z += this.kick * 0.03;
+    pos.y -= this.switchAnim * 0.15;
+    if (this.reloading > 0) pos.y -= 0.07 * Math.sin(Math.PI * Math.min(1, 1 - this.reloading / this.spec.reload));
+    if (p.sprinting) { pos.x += 0.05; pos.y -= 0.05; }
+    h.position.copy(pos);
+    h.rotation.set(this.kick * 0.12 + (p.sprinting ? -0.3 : 0), p.sprinting ? 0.5 : 0, 0);
+    h.visible = !this.scoped && p.view === 'first';
+    this.flash.material.opacity = this.kick > 0.6 ? 1 : 0;
+    this.flash.scale.setScalar(0.7 + Math.random() * 0.8);
+  }
+}
