@@ -157,6 +157,8 @@ export class Weapons {
     const up = new THREE.Vector3().crossVectors(right, fwd).normalize();
 
     let anyHit = false, head = false;
+    const objHits = new Map();          // zerstoerbare Dinge, die getroffen wurden
+    const rayOut = { i: -1 };
     for (let p = 0; p < spec.pellets; p++) {
       const d = fwd.clone();
       if (spread > 0) {
@@ -164,7 +166,8 @@ export class Weapons {
         const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * t;
         d.addScaledVector(right, Math.cos(a) * r).addScaledVector(up, Math.sin(a) * r).normalize();
       }
-      const worldT = rayWorld(g.layout, origin.x, origin.y, origin.z, d.x, d.y, d.z, spec.range);
+      const worldT = rayWorld(g.layout, origin.x, origin.y, origin.z, d.x, d.y, d.z, spec.range, rayOut);
+      const objI = rayOut.i;
       let best = null, bestT = Math.min(worldT, spec.range);
       for (const e of g.enemies.values()) {
         if (e.dying) continue;
@@ -195,9 +198,14 @@ export class Weapons {
         anyHit = true;
         head = head || isHead;
       } else if (worldT < spec.range) {
-        particles(hitPoint, 0x9a8a6a, 4, 2.5, 0.06);
+        const o = objI >= 0 ? g.layout.obstacles[objI] : null;
+        if (o?.brk) {
+          objHits.set(objI, (objHits.get(objI) || 0) + spec.damage);
+          particles(hitPoint, o.brk === 'barrel' ? 0xffd080 : 0xb08a58, 7, 3.5, 0.06);   // Funken bzw. Splitter
+        } else particles(hitPoint, 0x9a8a6a, 4, 2.5, 0.06);
       }
     }
+    if (objHits.size) g.net.emit('shotobj', { h: [...objHits].map(([k, v]) => [k, +v.toFixed(2)]) });
     if (anyHit) {
       g.hud.hitmarker(head, false);
       audio.play(head ? 'headshot' : 'hit', head ? 0.55 : 0.4, 0);

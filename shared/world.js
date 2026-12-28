@@ -802,7 +802,7 @@ function rayBox(o, ox, oy, oz, dx, dy, dz, maxT) {
   return tmin;
 }
 
-export function rayObstacles(layout, ox, oy, oz, dx, dy, dz, maxT) {
+export function rayObstacles(layout, ox, oy, oz, dx, dy, dz, maxT, out = null) {
   // grobe Kandidaten entlang des Strahls sammeln
   let best = Infinity;
   const steps = Math.max(1, Math.ceil(maxT / CELL));
@@ -817,7 +817,7 @@ export function rayObstacles(layout, ox, oy, oz, dx, dy, dz, maxT) {
       const hit = o.t === 'cyl' ? rayCyl(o, ox, oy, oz, dx, dy, dz, maxT)
         : o.t === 'sph' ? raySph(o, ox, oy, oz, dx, dy, dz, maxT)
           : rayBox(o, ox, oy, oz, dx, dy, dz, maxT);
-      if (hit < best) best = hit;
+      if (hit < best) { best = hit; if (out) out.i = i; }
     }
     if (best < t) break;
   }
@@ -844,9 +844,11 @@ export function rayTerrain(ox, oy, oz, dx, dy, dz, maxT, step = 1.0) {
 }
 
 /** Erster Treffer mit Gelaende oder Hindernis (Abstand) oder Infinity. */
-export function rayWorld(layout, ox, oy, oz, dx, dy, dz, maxT) {
-  const a = rayObstacles(layout, ox, oy, oz, dx, dy, dz, maxT);
+export function rayWorld(layout, ox, oy, oz, dx, dy, dz, maxT, out = null) {
+  if (out) out.i = -1;
+  const a = rayObstacles(layout, ox, oy, oz, dx, dy, dz, maxT, out);
   const b = rayTerrain(ox, oy, oz, dx, dy, dz, Math.min(maxT, a));
+  if (out && b < a) out.i = -1;
   return Math.min(a, b);
 }
 

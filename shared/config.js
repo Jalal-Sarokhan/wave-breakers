@@ -42,7 +42,10 @@ export const REVIVE_TIME = 3.0;          // Sekunden "E" halten
 export const REVIVE_HEALTH = 35;
 export const AIR_TIME = 20;              // Sekunden Luft unter Wasser
 export const DROWN_DPS = 12;             // Schaden pro Sekunde beim Ertrinken
-export const BREAK_SPEED = 5;            // ab diesem Tempo faehrt der Jeep kleine Dinge um
+export const BREAK_SPEED = 5;
+// Treffer-Schaden bis zum Zerbrechen (Gewehrkugel = 1, Scharfschuetze = 5)
+export const BREAK_HP = { crate: 4, barrel: 3, tree: 10 };
+export const BARREL_BLAST = { radius: 5, damage: 6, playerDamage: 40 };            // ab diesem Tempo faehrt der Jeep kleine Dinge um
 export const BLEEDOUT_TIME = 40;         // so lange kann man liegend gerettet werden
 
 // ---------- Gegner ----------

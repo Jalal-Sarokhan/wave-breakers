@@ -486,7 +486,7 @@ net.on('died', ({ id, name }) => {
   else hud.feed(`${esc(name)} ist gefallen`);
 });
 net.on('chat', ({ name, color, text }) => hud.chat(name, color, text));
-net.on('broken', ({ i, dx, dz, sp }) => breakables.breakIt(i, dx, dz, sp));
+net.on('broken', ({ i, dx, dz, sp, ex }) => breakables.breakIt(i, dx, dz, sp, false, !!ex));
 net.on('brokenAll', ({ list }) => breakables.reset(list || []));
 net.on('vseat', ({ v, seats }) => {
   const view = game.vehicles.get(v);

@@ -42,7 +42,7 @@ export class Breakables {
     for (const i of list) this.breakIt(i, 0, 1, 0, true);
   }
 
-  breakIt(i, dx, dz, sp, instant = false) {
+  breakIt(i, dx, dz, sp, instant = false, exploded = false) {
     const o = this.layout.obstacles[i];
     if (!o || !o.brk || this.done.has(i)) return;
     this.done.add(i);
@@ -68,6 +68,8 @@ export class Breakables {
           this.debris.push({ m, v, spin: new THREE.Vector3(Math.random() * 10, Math.random() * 10, Math.random() * 10), t: 0 });
         }
       }
+    } else if (o.brk === 'barrel' && exploded) {
+      for (const r of rs) this.setM(r, HIDE);              // in Stuecke gerissen
     } else if (o.brk === 'barrel') {
       const r = rs[0]; if (!r) return;
       const m0 = this.getOrig(r, new THREE.Matrix4());

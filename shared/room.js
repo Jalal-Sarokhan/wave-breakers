@@ -49,6 +49,7 @@ export class Room {
       case 'enter': return this.enterVehicle(id, data);
       case 'exit': return this.leaveVehicle(this.players.get(id));
       case 'break': return this.onBreak(id, data || {});
+      case 'shotobj': return this.onShotObj(id, data || {});
       default: return undefined;
     }
   }
@@ -70,7 +71,51 @@ export class Room {
     this.lastCount = null;
     // zerstoerte Baeume/Kisten/Faesser wieder aufstellen
     this.broken = new Set();
-    for (const o of this.layout.obstacles) if (o.dead) delete o.dead;
+    for (const o of this.layout.obstacles) { if (o.dead) delete o.dead; if (o.dmg) delete o.dmg; }
+  }
+
+  /** Treffer auf zerstoerbare Dinge: h = [[Index, Schaden], ...] */
+  onShotObj(id, d) {
+    const p = this.players.get(id);
+    if (!p || p.downed || p.dead || this.state !== 'PLAYING' || !Array.isArray(d.h)) return;
+    for (const [i, dmg] of d.h.slice(0, 12)) {
+      const o = this.layout.obstacles[i | 0];
+      if (!o || !o.brk || o.dead || Math.hypot(o.x - p.x, o.z - p.z) > 320) continue;
+      o.dmg = (o.dmg || 0) + Math.min(6, Math.max(0, +dmg || 0));
+      if (o.dmg >= C.BREAK_HP[o.brk]) this.destroyObj(i | 0, p, o.x - p.x, o.z - p.z, 3);
+    }
+  }
+
+  /** Hindernis zerstoeren; Faesser explodieren (Kettenreaktion moeglich). */
+  destroyObj(i, by, dx, dz, sp) {
+    const o = this.layout.obstacles[i];
+    if (!o || o.dead) return;
+    o.dead = true;
+    this.broken.add(i);
+    const L = Math.hypot(dx, dz) || 1;
+    this.emit('broken', { i, dx: r2(dx / L), dz: r2(dz / L), sp, ex: o.brk === 'barrel' ? 1 : 0 });
+    if (o.brk === 'barrel') {
+      const B = C.BARREL_BLAST, y = heightAt(o.x, o.z) + 0.6;
+      this.emit('boom', { x: r2(o.x), y: r2(y), z: r2(o.z) });
+      for (const e of this.enemies.values()) {
+        if (e.dying) continue;
+        const dd = Math.hypot(e.x - o.x, e.y + e.scale - y, e.z - o.z);
+        if (dd < B.radius + 0.5 * e.scale) this.damageEnemy(e, B.damage * Math.max(0.35, 1 - dd / B.radius), by, false);
+      }
+      for (const q of this.players.values()) {
+        const dd = Math.hypot(q.x - o.x, q.y + 1 - y, q.z - o.z);
+        if (dd < B.radius) this.damagePlayer(q, (B.playerDamage * (1 - dd / B.radius)) / this.difficulty.dmg, { x: o.x, z: o.z });
+      }
+      setTimeout(() => this.blastObjects(o.x, y, o.z, B.radius * 0.8, by), 120);   // Kettenreaktion
+    }
+  }
+
+  blastObjects(x, y, z, radius, by) {
+    if (this.state !== 'PLAYING') return;
+    this.layout.obstacles.forEach((o, i) => {
+      if (!o.brk || o.dead) return;
+      if (Math.hypot(o.x - x, o.z - z) < radius && Math.abs(o.y0 - y) < radius) this.destroyObj(i, by, o.x - x, o.z - z, 8);
+    });
   }
 
   onBreak(id, d) {
@@ -314,6 +359,7 @@ export class Room {
       this.damageEnemy(e, dmg, p, false);
     }
     if (any) p.hits++;
+    this.blastObjects(b.x, b.y, b.z, spec.splash * 0.8, p);       // Rakete zerlegt Kisten, Faesser, Baeume
   }
 
   onChat(id, text) {
