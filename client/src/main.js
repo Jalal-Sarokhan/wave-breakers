@@ -4,6 +4,8 @@ import * as C from '../../shared/config.js';
 import { buildLayout, heightAt } from '../../shared/world.js';
 import { createRenderer, buildWorld } from './scene.js';
 import { makeSoldier, makeHpBar, makeNameTag } from './models.js';
+import { loadAssets, assets } from './assets.js';
+import { makeRealSoldier } from './soldier.js';
 import { initEffects, updateEffects, tracer, explosion, particles, rocket } from './effects.js';
 import { LocalPlayer } from './player.js';
 import { Weapons } from './weapons.js';
@@ -26,7 +28,21 @@ const renderer = createRenderer($('game'), touchMode);
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(C.FOV_NORMAL, window.innerWidth / window.innerHeight, 0.05, 1500);
 scene.add(camera);
-const world = buildWorld(scene, layout, { low: touchMode });
+// ---- echte Modelle laden (mit Fortschrittsanzeige), sonst einfache Ersatz-Grafik
+const bootText = $('loading').querySelector('h2');
+$('menu').classList.add('hidden');
+$('loading').classList.remove('hidden');
+let realAssets = null;
+try {
+  realAssets = await loadAssets((p) => { bootText.textContent = `Lade Insel … ${Math.round(p * 100)} %`; }, { low: touchMode });
+} catch (err) {
+  console.warn('Modelle konnten nicht geladen werden, nutze einfache Grafik', err);
+}
+bootText.textContent = 'Verbinde …';
+$('loading').classList.add('hidden');
+$('menu').classList.remove('hidden');
+const makeFigure = (o) => (realAssets ? makeRealSoldier(o) : makeSoldier(o));
+const world = buildWorld(scene, layout, { low: touchMode, assets: realAssets, renderer });
 initEffects(scene);
 const hud = new HUD();
 const net = new Net();
@@ -421,7 +437,7 @@ net.on('chat', ({ name, color, text }) => hud.chat(name, color, text));
 
 // ================================================================ Objekte
 function addRemote(id, meta) {
-  const model = makeSoldier({ body: meta.color, gun: 0x222226, player: true, gunLen: 0.7 });
+  const model = makeFigure({ body: meta.color, gun: 0x222226, player: true, gunLen: 0.7 });
   const tag = makeNameTag(meta.name, meta.color);
   tag.position.y = 2.25;
   model.root.add(tag);
@@ -441,7 +457,7 @@ function removeRemote(id) {
 function addEnemy(id, x, y, z, w, maxHp, scale) {
   const boss = w === -1;
   const spec = boss ? C.BOSS.weapon : C.ENEMY_WEAPONS[w];
-  const model = makeSoldier({ body: spec.body, gun: spec.gun, gunLen: spec.gunLen, boss, scale });
+  const model = makeFigure({ body: spec.body, gun: spec.gun, gunLen: spec.gunLen, boss, scale, scope: spec.name === 'SCHARFSCHÜTZE' });
   const bar = makeHpBar(boss ? 1.1 : 0.9);
   bar.group.position.y = 2.35;
   model.root.add(bar.group);
@@ -465,7 +481,12 @@ function addPickup(pk) {
     m.scale.set(sx, sy, sz); m.position.set(x, y, z); m.castShadow = true;
     inner.add(m);
   };
-  if (pk.kind === 'ammo') {
+  if (pk.kind === 'ammo' && realAssets) {
+    const m = assets.ammo.clone(true);     // echte Munitionskiste (Poly Haven)
+    m.scale.setScalar(2.6);
+    m.position.y = -0.2;
+    inner.add(m);
+  } else if (pk.kind === 'ammo') {
     box(0x5f6937, 0.8, 0.45, 0.5); box(0xebc83c, 0.82, 0.12, 0.52, 0, 0.08);
     for (const dx of [-0.2, 0, 0.2]) box(0xdcaa3c, 0.08, 0.25, 0.08, dx, 0.3);
   } else {
@@ -506,7 +527,7 @@ function startPlaying() {
   weapons.buildGun();
   if (localModel) scene.remove(localModel.root);
   const mine = game.room?.players.find((p) => p.id === game.myId);
-  localModel = makeSoldier({ body: mine?.color ?? 0x3fa9f5, player: true, gunLen: 0.7 });
+  localModel = makeFigure({ body: mine?.color ?? 0x3fa9f5, player: true, gunLen: 0.7 });
   scene.add(localModel.root);
   hud.show(true);
   hud.countdown('');
@@ -694,7 +715,7 @@ function updateEnemies(dt) {
     e.dieT += dt;
     const k = Math.min(1, e.dieT / 0.45);
     const bounce = k < 1 ? 1 - Math.pow(1 - k, 3) : 1;
-    e.model.animate(dt, 0, 0);
+    e.model.animate(dt, 0, 0, 'stand', true);
     e.model.body.rotation.x = -bounce * Math.PI / 2;
     if (e.dieT > 1.6) e.model.root.position.y = e.y - (e.dieT - 1.6) * 2.2 * e.scale;
     if (e.dieT > 2.7) { scene.remove(e.model.root); e.model.dispose(); game.dying.splice(i, 1); }

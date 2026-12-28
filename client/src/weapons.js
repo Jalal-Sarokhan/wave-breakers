@@ -4,6 +4,7 @@ import * as C from '../../shared/config.js';
 import { rayWorld } from '../../shared/world.js';
 import { audio } from './audio.js';
 import { tracer, particles, explosion, rocket } from './effects.js';
+import { assets } from './assets.js';
 
 /** Strahl gegen einen stehenden Zylinder (Gegner-Trefferzone). Gibt Abstand oder Infinity. */
 function rayEnemy(o, d, e) {
@@ -209,8 +210,21 @@ export class Weapons {
       h.add(b);
       return b;
     };
-    const len = { GEWEHR: 0.75, SMG: 0.5, SCHROTFLINTE: 0.8, 'SCHARFSCHÜTZE': 1.0, RAKETE: 0.95 }[spec.name] || 0.7;
-    if (spec.name === 'RAKETE') {
+    let len = { GEWEHR: 0.75, SMG: 0.5, SCHROTFLINTE: 0.8, 'SCHARFSCHÜTZE': 1.0, RAKETE: 0.95 }[spec.name] || 0.7;
+    let muzzleY = 0.012;
+    if (assets.rifle && (spec.name === 'GEWEHR' || spec.scope)) {
+      // echtes Repetiergewehr (Poly Haven, CC0): liegt entlang +X, Lauf bei +X
+      const r = assets.rifle.clone(true);
+      const bb = new THREE.Box3().setFromObject(assets.rifle, true);
+      len = spec.scope ? 1.05 : 0.95;
+      const rs = (len + 0.25) / (bb.max.x - bb.min.x);
+      r.scale.setScalar(rs);
+      r.rotation.y = Math.PI / 2;                 // +X -> -Z (vom Spieler weg)
+      r.position.set(0, -0.03, 0.25 + bb.min.x * rs);
+      if (!spec.scope) r.traverse((o) => { if (/scope/i.test(o.name)) o.visible = false; });
+      h.add(r);
+      muzzleY = -0.03 + 0.03;
+    } else if (spec.name === 'RAKETE') {
       const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, len, 12).rotateX(Math.PI / 2), body);
       tube.position.set(0, 0.02, -len / 2);
       h.add(tube);
@@ -229,8 +243,8 @@ export class Weapons {
         box(dark, 0, 0.06, -len * 0.75, 0.015, 0.03, 0.015);
       }
     }
-    h.traverse((o) => { if (o.isMesh) { o.castShadow = false; o.renderOrder = 10; o.material.depthTest = true; } });
-    this.muzzleLocal = new THREE.Vector3(0, 0.012, -len - 0.18);
+    h.traverse((o) => { if (o.isMesh) { o.castShadow = false; o.renderOrder = 10; } });
+    this.muzzleLocal = new THREE.Vector3(0, muzzleY, -len - 0.18);
     const flash = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 6),
       new THREE.MeshBasicMaterial({ color: 0xffd27a, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
     flash.position.copy(this.muzzleLocal);

@@ -103,3 +103,12 @@ Dann <http://localhost:5173> öffnen. Mitspieler im selben WLAN kommen über
 | `client/src/host.worker.js` | lässt `room.js` beim Host in einem Web Worker laufen |
 | `client/src/net.js` | Peer-to-Peer-Verbindung (PeerJS / WebRTC) |
 | `client/src/*` | Three.js: 3D-Welt, Figuren, Waffen, HUD, Menüs, Ton |
+
+## Grafik-Quellen und Lizenzen
+
+| Was | Quelle | Lizenz |
+|---|---|---|
+| Soldat (Modell + Animationen Idle/Walk/Run) | three.js-Beispielmodell `Soldier.glb`, Charakter und Animationen von [Mixamo](https://www.mixamo.com) | Mixamo-Nutzungsbedingungen (frei in eigenen Spielen nutzbar) |
+| Repetiergewehr, Munitionskiste, Fass, Felsen, Boden-Texturen (Gras, Sand, Fels) | [Poly Haven](https://polyhaven.com) | CC0 (gemeinfrei) |
+| Bäume und Büsche (inkl. Rinden- und Blatt-Texturen) | [ez-tree](https://github.com/dgreenheck/ez-tree) von Daniel Greenheck | MIT |
+| Sounds und Musik | aus dem Original-Spiel (selbst erzeugt) | — |

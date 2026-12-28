@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import * as C from '../../shared/config.js';
 import { heightAt, mulberry32, HOUSE_HW, HOUSE_HD, HOUSE_H } from '../../shared/world.js';
+import { addEnvironment, makeRealTerrain, makeRealTrees, makeRealRocks, makeRealBarrels, makeRealBushes } from './realworld.js';
 
 // low = Handy: weniger Pixel, kleinere Schatten, weniger Gras -> fluessiger
 export function createRenderer(container, low = false) {
@@ -20,7 +21,7 @@ export function createRenderer(container, low = false) {
 const SKY_TOP = new THREE.Color(0x3d7fd1);
 const SKY_HORIZON = new THREE.Color(0xcfe3ee);
 
-export function buildWorld(scene, layout, { low = false } = {}) {
+export function buildWorld(scene, layout, { low = false, assets = null, renderer = null } = {}) {
   scene.fog = new THREE.Fog(SKY_HORIZON, 70, 320);
   scene.background = SKY_HORIZON.clone();
   scene.add(makeSky());
@@ -37,16 +38,18 @@ export function buildWorld(scene, layout, { low = false } = {}) {
   sun.shadow.normalBias = 0.04;
   scene.add(sun, sun.target);
 
-  const terrain = makeTerrain();
+  if (assets && renderer) addEnvironment(renderer, scene);
+  const terrain = assets ? makeRealTerrain(assets) : makeTerrain();
   scene.add(terrain);
   const water = makeWater();
   scene.add(water);
-  scene.add(makeMountains());
-  scene.add(makeTrees(layout));
-  scene.add(makeRocks(layout));
-  scene.add(makeBushes(layout));
+  scene.add(makeMountains(assets));
+  const trees = assets ? makeRealTrees(layout, assets) : makeTrees(layout);
+  scene.add(trees);
+  scene.add(assets ? makeRealRocks(layout, assets) : makeRocks(layout));
+  scene.add(assets ? makeRealBushes(layout, assets) : makeBushes(layout));
   scene.add(makeCrates(layout));
-  scene.add(makeBarrels(layout));
+  scene.add(assets ? makeRealBarrels(layout, assets) : makeBarrels(layout));
   for (const h of layout.houses) scene.add(makeHouse(h));
   scene.add(makeGrass(layout, low ? 2200 : 6000));
 
@@ -58,6 +61,7 @@ export function buildWorld(scene, layout, { low = false } = {}) {
       sun.position.set(focus.x + 60, focus.y + 90, focus.z + 40);
       sun.target.position.set(focus.x, focus.y, focus.z);
       water.material.uniforms.uTime.value = t;
+      trees.userData.update?.(t);
     },
   };
 }
@@ -151,16 +155,20 @@ function makeWater() {
   return mesh;
 }
 
-function makeMountains() {
+function makeMountains(assets) {
   const rng = mulberry32(99);
   const g = new THREE.Group();
-  const mats = [0x5b6b55, 0x6b7a5e, 0x4f5f53].map((c) => new THREE.MeshLambertMaterial({ color: c, flatShading: true }));
+  const rockTex = assets?.ground.rock.clone();
+  if (rockTex) { rockTex.repeat.set(6, 3); rockTex.needsUpdate = true; }
+  const mats = [0x8a9480, 0x9aa38a, 0x7f8a80].map((c) => (rockTex
+    ? new THREE.MeshStandardMaterial({ color: c, map: rockTex, roughness: 1 })
+    : new THREE.MeshLambertMaterial({ color: c, flatShading: true })));
   const snow = new THREE.MeshLambertMaterial({ color: 0xf2f5f7, flatShading: true });
   for (let i = 0; i < 26; i++) {
     const a = (i / 26) * Math.PI * 2 + rng() * 0.2;
     const r = 210 + rng() * 120;
     const h = 30 + rng() * 70;
-    const geo = new THREE.ConeGeometry(h * (0.9 + rng() * 0.6), h, 7 + Math.floor(rng() * 4), 3);
+    const geo = new THREE.ConeGeometry(h * (0.9 + rng() * 0.6), h, assets ? 18 : 7 + Math.floor(rng() * 4), assets ? 8 : 3);
     const p = geo.attributes.position;
     for (let k = 0; k < p.count; k++) {
       if (p.getY(k) < h / 2 - 0.1) {
@@ -278,16 +286,17 @@ function makeBushes(layout) {
 
 function grassTexture() {
   const c = document.createElement('canvas');
-  c.width = 64; c.height = 64;
+  c.width = 128; c.height = 128;
   const g = c.getContext('2d');
-  g.clearRect(0, 0, 64, 64);
-  for (let i = 0; i < 9; i++) {
-    const x = 6 + i * 6.5 + Math.random() * 3;
-    g.strokeStyle = `hsl(${85 + Math.random() * 20}, 45%, ${30 + Math.random() * 18}%)`;
-    g.lineWidth = 3;
+  g.clearRect(0, 0, 128, 128);
+  // viele duenne Halme in gedeckten, natuerlichen Gruen-/Gelbtoenen
+  for (let i = 0; i < 34; i++) {
+    const x = 6 + Math.random() * 116;
+    g.strokeStyle = `hsl(${62 + Math.random() * 30}, ${22 + Math.random() * 18}%, ${20 + Math.random() * 16}%)`;
+    g.lineWidth = 1.2 + Math.random() * 1.6;
     g.beginPath();
-    g.moveTo(x, 64);
-    g.quadraticCurveTo(x + (Math.random() - 0.5) * 8, 30, x + (Math.random() - 0.5) * 14, 6 + Math.random() * 14);
+    g.moveTo(x, 128);
+    g.quadraticCurveTo(x + (Math.random() - 0.5) * 14, 70, x + (Math.random() - 0.5) * 30, 10 + Math.random() * 40);
     g.stroke();
   }
   const t = new THREE.CanvasTexture(c);

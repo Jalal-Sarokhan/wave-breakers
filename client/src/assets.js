@@ -1,0 +1,110 @@
+// Laedt die echten 3D-Modelle und Texturen (einmal beim Start).
+//
+// Quellen / Lizenzen:
+//  - Soldier.glb      : three.js-Beispielmodell (Charakter + Animationen von Mixamo)
+//  - Gewehr, Munitionskiste, Fass, Felsen, Bodentexturen: Poly Haven (CC0) - polyhaven.com
+//  - Baeume           : prozedural mit ez-tree (MIT) inkl. Rinden-/Blatt-Texturen
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { Tree } from 'ez-tree-src';
+
+const BASE = import.meta.env.BASE_URL;
+export const assets = {};
+
+export async function loadAssets(onProgress = () => {}, { low = false } = {}) {
+  const manager = new THREE.LoadingManager();
+  manager.onProgress = (_url, done, total) => onProgress(done / Math.max(1, total));
+  const gltf = new GLTFLoader(manager);
+  const tex = new THREE.TextureLoader(manager);
+  const loadModel = (p) => gltf.loadAsync(`${BASE}models/${p}`);
+  const loadTex = (p, srgb = true) => tex.loadAsync(`${BASE}tex/${p}`).then((t) => {
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.anisotropy = 4;
+    if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+    return t;
+  });
+
+  const [soldier, rifle, ammo, barrel, rock7, rock9, grass, grassN, sand, sandN, rock, rockN] = await Promise.all([
+    loadModel('Soldier.glb'),
+    loadModel('bolt_action_rifle_7_62/bolt_action_rifle_7_62.gltf'),
+    loadModel('ammo_box/ammo_box.gltf'),
+    loadModel('barrel_03/barrel_03.gltf'),
+    loadModel('rock_07/rock_07.gltf'),
+    loadModel('rock_09/rock_09.gltf'),
+    loadTex('grass_diff.jpg'), loadTex('grass_nor.jpg', false),
+    loadTex('sand_diff.jpg'), loadTex('sand_nor.jpg', false),
+    loadTex('rock_diff.jpg'), loadTex('rock_nor.jpg', false),
+  ]);
+
+  assets.soldier = soldier;           // .scene + .animations (Idle, Run, TPose, Walk)
+  assets.rifle = prepProp(rifle.scene);
+  assets.ammo = prepProp(ammo.scene);
+  assets.barrel = prepProp(barrel.scene);
+  assets.rocks = [prepProp(rock7.scene), prepProp(rock9.scene)];
+  assets.ground = { grass, grassN, sand, sandN, rock, rockN };
+  assets.trees = makeTreeVariants(low);
+  assets.bush = makeVariant({ preset: 'Bush 1', kind: 'bush', seed: 4, height: 1.6 }, low);
+  onProgress(1);
+  return assets;
+}
+
+function prepProp(root) {
+  root.traverse((o) => {
+    if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; }
+  });
+  return root;
+}
+
+// ez-tree rechnet die Blatt-Position im Wind-Shader selbst aus und vergisst dabei
+// instanceMatrix -> alle Instanzen landen am Ursprung. Hier nachruesten.
+function fixLeafInstancing(mat) {
+  const orig = mat.onBeforeCompile;
+  mat.onBeforeCompile = (shader, r) => {
+    orig(shader, r);
+    shader.vertexShader = shader.vertexShader.replace(
+      'mvPosition = modelViewMatrix * mvPosition;',
+      `#ifdef USE_INSTANCING
+        mvPosition = instanceMatrix * mvPosition;
+#endif
+        mvPosition = modelViewMatrix * mvPosition;`);
+  };
+  mat.customProgramCacheKey = () => 'ez-leaf-instanced';
+  mat.needsUpdate = true;
+}
+
+// ---------------------------------------------------------------- Baeume
+// Ein paar Varianten erzeugen; spaeter werden sie per Instancing hundertfach verteilt.
+function makeTreeVariants(low) {
+  const defs = [
+    { preset: 'Oak Medium', kind: 'oak', seed: 11, height: 9 },
+    { preset: 'Ash Medium', kind: 'oak', seed: 27, height: 10 },
+    { preset: 'Oak Small', kind: 'oak', seed: 5, height: 7 },
+    { preset: 'Pine Medium', kind: 'pine', seed: 3, height: 12 },
+    { preset: 'Pine Small', kind: 'pine', seed: 8, height: 9 },
+  ];
+  return defs.map((d) => makeVariant(d, low));
+}
+
+function makeVariant(d, low) {
+  {
+    const t = new Tree();
+    t.loadPreset(d.preset);
+    t.options.seed = d.seed;
+    if (low) {
+      t.options.leaves.count = Math.round(t.options.leaves.count * 0.6);
+      for (const k of Object.keys(t.options.branch.segments)) t.options.branch.segments[k] = Math.max(3, t.options.branch.segments[k] - 2);
+    }
+    t.generate();
+    fixLeafInstancing(t.leavesMesh.material);
+    t.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(t);
+    const scale = d.height / Math.max(0.01, box.max.y - box.min.y);
+    return {
+      kind: d.kind,
+      scale,
+      branches: { geometry: t.branchesMesh.geometry, material: t.branchesMesh.material },
+      leaves: { geometry: t.leavesMesh.geometry, material: t.leavesMesh.material },
+      tree: t,
+    };
+  }
+}
