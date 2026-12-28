@@ -346,7 +346,7 @@ net.on('snap', (s) => {
     let e = game.enemies.get(id);
     if (!e) e = addEnemy(id, x, y, z, w, maxHp, scale);
     Object.assign(e.target, { x, y, z, yaw });
-    e.hp = hp; e.moving = !!moving; e.aim = aim;
+    e.hp = hp; e.moving = moving === 1; e.vaulting = moving === 2; e.aim = aim;
     e.hpBar.set(hp / maxHp);
   }
   for (const [id, e] of game.enemies) if (!seenE.has(id)) { scene.remove(e.model.root); game.enemies.delete(id); }
@@ -891,7 +891,7 @@ function updateEnemies(dt) {
     e.model.root.position.set(e.x, e.y, e.z);
     e.model.root.rotation.y = e.yaw;
     const mvA = sp > 0.3 ? Math.atan2(e.x - px, e.z - pz) - e.yaw : 0;
-    e.model.animate(dt, e.moving ? Math.max(sp, 1.5) : sp, e.aim, 'stand', false, mvA);
+    e.model.animate(dt, e.moving ? Math.max(sp, 1.5) : sp, e.aim, e.vaulting ? 'crouch' : 'stand', false, mvA);
     // Schritte naher Gegner hoeren
     if (e.moving) {
       e.stepT -= dt;

@@ -694,6 +694,25 @@ export class Room {
   }
 
   updateEnemy(e, dt) {
+    if (e.vault) {
+      // klettert durchs Fenster: hoch auf die Bruestung, durch, runter
+      const V = e.vault;
+      V.t += dt / 1.0;
+      const k = Math.min(1, V.t), sm = (x) => x * x * (3 - 2 * x);
+      const hk = sm(Math.min(1, Math.max(0, (k - 0.2) / 0.7)));
+      e.x = V.a.x + (V.b.x - V.a.x) * hk; e.z = V.a.z + (V.b.z - V.a.z) * hk;
+      const endY = groundAt(this.layout, V.b.x, V.b.z, V.sill + 0.3);
+      e.y = k < 0.45 ? V.a.y + (V.sill + 0.1 - V.a.y) * sm(k / 0.45) : V.sill + 0.1 + (endY - V.sill - 0.1) * sm((k - 0.45) / 0.55);
+      e.yaw = Math.atan2(V.b.x - V.a.x, V.b.z - V.a.z);
+      e.vx = e.vz = 0; e.moving = false; e.vaulting = true;
+      if (k >= 1) {
+        e.vault = null; e.vaulting = false; e.committed = null;
+        [e.x, e.z] = resolveCircle(this.layout, e.x, e.z, 0.4 * e.scale, e.y + 0.1);
+        e.y = groundAt(this.layout, e.x, e.z, e.y + 0.3);
+        e.navTimer = 0;
+      }
+      return;
+    }
     e.targetTimer -= dt;
     if (!e.target || e.targetTimer <= 0 || !this.players.has(e.target.id) || e.target.downed || e.target.dead) {
       e.target = this.chooseTarget(e);
@@ -717,6 +736,14 @@ export class Room {
       const tzone = zoneOf(this.layout, p.x, p.y, p.z);
       e.wp = navStep(this.layout, e.x, e.z, e.zone, tzone, e.committed);
       if (e.wp?.through) e.committed = e.wp.portal;
+      // Fenster erreicht -> hindurchklettern (Scheibe geht dabei kaputt)
+      if (e.wp?.through && e.wp.win !== undefined && Math.hypot(e.wp.near.x - e.x, e.wp.near.z - e.z) < 1.2) {
+        const w = e.wp;
+        const out = e.zone === 'out';
+        e.vault = { t: 0, a: { x: e.x, y: e.y, z: e.z }, b: out ? w.far : w.far, sill: w.sill };
+        this.onGlass(w.win);
+        return;
+      }
     }
     const inside = e.zone !== 'out';
 
@@ -849,7 +876,7 @@ export class Room {
     ]);
     const enemies = [];
     for (const e of this.enemies.values()) {
-      enemies.push([e.id, r2(e.x), r2(e.y), r2(e.z), r2(e.yaw), Math.ceil(e.hp * 10) / 10, e.moving ? 1 : 0,
+      enemies.push([e.id, r2(e.x), r2(e.y), r2(e.z), r2(e.yaw), Math.ceil(e.hp * 10) / 10, e.vaulting ? 2 : e.moving ? 1 : 0,
         e.w, e.maxHp, e.scale, r2(e.aim)]);
     }
     const pickups = [...this.pickups.values()].map((k) => [k.id, k.kind, r2(k.x), r2(k.y), r2(k.z), r2(k.age), k.w ?? -1, k.spot !== undefined ? 1 : 0]);

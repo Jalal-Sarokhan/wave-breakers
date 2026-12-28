@@ -534,6 +534,17 @@ function buildNav(buildings) {
       portals.push({ a: z('A0'), b: z('B0'), na: node(xw - 0.75, 0.5, 0), nb: node(xw + 0.75, 0.5, 0) });
       if (bp.floors === 2) portals.push({ a: z('A1'), b: z('B1'), na: node(xw - 0.75, 0.5, 1), nb: node(xw + 0.75, 0.5, 1) });
     }
+    // Fenster im Erdgeschoss: Gegner koennen hindurchklettern
+    bp.openings.forEach((o, k) => {
+      if (o.kind !== 'window' || o.bottom > 1.5 || o.top - o.bottom < 0.9) return;
+      let lo, li;
+      if (o.side === 'front') { lo = [o.u, b.hd + 0.9]; li = [o.u, iz - 0.7]; }
+      else if (o.side === 'back') { lo = [o.u, -(b.hd + 0.9)]; li = [o.u, -(iz - 0.7)]; }
+      else if (o.side === 'right') { lo = [b.hw + 0.9, o.u]; li = [ix - 0.7, o.u]; }
+      else { lo = [-(b.hw + 0.9), o.u]; li = [-(ix - 0.7), o.u]; }
+      const room = partition && li[0] > xw ? 'B0' : 'A0';
+      portals.push({ a: 'out', b: z(room), na: node(lo[0], lo[1], 0), nb: node(li[0], li[1], 0), win: i * 16 + k, sill: base + o.bottom });
+    });
     if (bp.floors === 2) {
       const x0 = -ix + 1.0, zs = -iz + 0.5;
       portals.push({ a: z('A0'), b: z('A1'), na: node(x0 - 0.55, zs, 0), nb: node(x0 + STAIR_STEPS * STAIR_RUN + 0.6, zs, 1), stairs: true });
@@ -693,11 +704,25 @@ export function navStep(layout, ex, ez, from, to, committed) {
   if (!prev.has(to)) return null;
   let step = prev.get(to);
   while (step.from !== from) step = prev.get(step.from);
-  const p = step.e.p, rev = step.e.rev;
+  let p = step.e.p, rev = step.e.rev;
+  if (step.from === from && !committed) {
+    // mehrere Eingaenge in denselben Raum (Tuer, Fenster): den naechsten nehmen
+    let bd = Infinity;
+    for (const e of edges.get(from) || []) {
+      if (e.to !== step.e.to) continue;
+      const nn = e.rev ? e.p.nb : e.p.na;
+      const d = Math.hypot(nn.x - ex, nn.z - ez) + (e.p.win !== undefined ? 1.5 : 0);   // Tuer leicht bevorzugt
+      if (d < bd) { bd = d; p = e.p; rev = e.rev; }
+    }
+  } else if (committed) {
+    for (const e of edges.get(from) || []) if (`${e.p.a}>${e.p.b}#${e.p.win ?? 'd'}` === committed) { p = e.p; rev = e.rev; }
+  }
   const near = rev ? p.nb : p.na, far = rev ? p.na : p.nb;
-  const key = `${p.a}>${p.b}`;
+  const key = `${p.a}>${p.b}#${p.win ?? 'd'}`;
   // schon am Portal angekommen -> hindurch zum gegenueberliegenden Punkt
-  if (committed === key || Math.hypot(near.x - ex, near.z - ez) < 0.6) return { x: far.x, z: far.z, portal: key, through: true };
+  if (committed === key || Math.hypot(near.x - ex, near.z - ez) < (p.win !== undefined ? 0.9 : 0.6)) {
+    return { x: far.x, z: far.z, portal: key, through: true, win: p.win, near, far, sill: p.sill };
+  }
   // draussen: steht ein Haus im Weg (auch ein anderes), ueber dessen Ecken herumlaufen
   if (from === 'out') {
     const d = detour(layout, ex, ez, near.x, near.z);
