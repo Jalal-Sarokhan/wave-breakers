@@ -265,13 +265,15 @@ export function makeRealSoldier(opts = {}) {
       want = THREE.MathUtils.clamp(want, -1.2, 1.2);
       state.twist += (want - state.twist) * Math.min(1, dt * 7);
       const swim = !dead && (stance === 'swim' || stance === 'dive');
-      blendTo(dt, dead || swim ? 0 : state.speed);
+      const climb = !dead && stance === 'climb';
+      if (climb) state.climbT = (state.climbT || 0) + dt * 4.2;
+      blendTo(dt, dead || swim || climb ? 0 : state.speed);
       mixer.update(dt);
       const crouch = stance === 'crouch';
       // Schwimmen: 0 = Wassertreten (aufrecht), 1 = Kraulen (waagerecht)
       const swimK = state.swimK = THREE.MathUtils.lerp(state.swimK || 0, swim ? Math.min(1, state.speed / 1.4) : 0, Math.min(1, dt * 3));
       if (swim) state.swimT = (state.swimT || 0) + dt * (1.6 + Math.min(3, state.speed) * 0.9);
-      rifleHolder.visible = !swim;
+      rifleHolder.visible = !swim && !climb;
       if (stance === 'prone') { body.rotation.x = Math.PI / 2 - 0.05; body.position.set(0, 0.25, -0.9); }
       else if (swim) {
         body.rotation.x = THREE.MathUtils.lerp(0.22, Math.PI / 2 - 0.22, swimK) + (stance === 'dive' ? 0.3 * swimK : 0);
@@ -286,7 +288,7 @@ export function makeRealSoldier(opts = {}) {
       const sy = crouch ? 1.06 : 1.4;
       if (!dead) rifleHolder.position.set(-0.15 + run * 0.05, sy - run * 0.14, 0.04 + run * 0.06);
       if (!dead) rifleHolder.rotation.set(-THREE.MathUtils.clamp(aimPitch, -0.9, 0.9) * (1 - run) + run * 0.55, 0.05 + run * 0.45, run * 0.25);
-      if (!dead && !swim && B.spine) B.spine.rotation.x += -aimPitch * 0.3;
+      if (!dead && !swim && !climb && B.spine) B.spine.rotation.x += -aimPitch * 0.3;
       // Unterkoerper drehen, Wirbelsaeule gegendrehen
       char.rotation.y = Math.PI + state.twist;
       char.updateMatrixWorld(true);
@@ -307,6 +309,16 @@ export function makeRealSoldier(opts = {}) {
         const d = state.drop * state.drop;
         rifleHolder.position.lerp(new THREE.Vector3(-0.35, 0.06, 0.55), d);
         rifleHolder.rotation.set(rifleHolder.rotation.x * (1 - d), 1.2 * d, 1.45 * d);
+      }
+      if (climb) {
+        // Leiter: Beine abwechselnd hochziehen
+        char.updateMatrixWorld(true);
+        const rt = new THREE.Vector3(1, 0, 0).applyQuaternion(body.getWorldQuaternion(new THREE.Quaternion()));
+        for (const [up, leg, ph] of [[B.rUp, B.rLeg, 0], [B.lUp, B.lLeg, Math.PI]]) {
+          const a = 0.25 + 0.55 * (0.5 + 0.5 * Math.sin(state.climbT + ph));
+          rotateBoneWorld(up, rt, -0.9 * a);
+          rotateBoneWorld(leg, rt, 1.5 * a);
+        }
       }
       if (swim) {
         char.updateMatrixWorld(true);
@@ -329,7 +341,15 @@ export function makeRealSoldier(opts = {}) {
           solveIK(up, leg, foot, tmpT.clone(), tmpP.clone());
         }
       }
-      if (swim) {
+      if (climb) {
+        // Haende greifen abwechselnd die Sprossen vor dem Gesicht
+        for (const [up, fore, hand, sx, ph] of [[B.rArm, B.rFore, B.rHand, -1, Math.PI], [B.lArm, B.lFore, B.lHand, 1, 0]]) {
+          const yy = 1.55 + 0.22 * Math.sin(state.climbT + ph);
+          const target = body.localToWorld(tmpT.set(sx * 0.22, yy, 0.34)).clone();
+          const pole = body.localToWorld(tmpP.set(sx * 0.65, 1.15, -0.1)).clone();
+          solveIK(up, fore, hand, target, pole);
+        }
+      } else if (swim) {
         // Kraulen: Haende kreisen (vorne ueber Kopf -> unter dem Koerper durchziehen -> ueber Wasser zurueck)
         for (const [up, fore, hand, sx, ph] of [[B.rArm, B.rFore, B.rHand, -1, 0], [B.lArm, B.lFore, B.lHand, 1, Math.PI]]) {
           const f = state.swimT + ph;

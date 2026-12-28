@@ -351,7 +351,7 @@ export class Room {
     if (p.downed || p.dead) { p.yaw = +s.yaw || 0; p.pitch = +s.pitch || 0; return; }
     p.x = s.p[0]; p.y = s.p[1]; p.z = s.p[2];
     p.yaw = +s.yaw || 0; p.pitch = +s.pitch || 0;
-    p.stance = ['stand', 'crouch', 'prone', 'swim', 'dive'].includes(s.st) ? s.st : 'stand';
+    p.stance = ['stand', 'crouch', 'prone', 'swim', 'dive', 'climb'].includes(s.st) ? s.st : 'stand';
     p.sprint = !!s.sp;
     p.weapon = Math.max(0, Math.min(C.WEAPONS.length - 1, s.w | 0));
     p.use = !!s.u;

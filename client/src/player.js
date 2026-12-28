@@ -1,7 +1,7 @@
 // Lokaler Spieler: Laufen, Sprinten, Springen, Ducken/Hinlegen, Kamera, Maus.
 import * as THREE from 'three';
 import * as C from '../../shared/config.js';
-import { heightAt, resolveCircle, groundAt, rayWorld, vaultWindow } from '../../shared/world.js';
+import { heightAt, resolveCircle, groundAt, rayWorld, vaultWindow, ladderList } from '../../shared/world.js';
 import { audio } from './audio.js';
 
 export class LocalPlayer {
@@ -64,6 +64,28 @@ export class LocalPlayer {
     this.stance = this.stance === s ? 'stand' : s;
   }
 
+  /** Leiter in Reichweite: {L, up} (unten davor oder oben an der Kante) */
+  ladderNear() {
+    if (this.inVehicle || this.swimming || this.vault || this.ladder) return null;
+    const fx = -Math.sin(this.yaw), fz = -Math.cos(this.yaw);
+    for (const L of ladderList()) {
+      const bx = L.x + L.nx * 0.45, bz = L.z + L.nz * 0.45;
+      if (Math.hypot(this.pos.x - bx, this.pos.z - bz) < 0.75 && Math.abs(this.pos.y - L.bottom) < 0.6 &&
+        -(fx * L.nx + fz * L.nz) > 0.3) return { L, up: true };
+      if (Math.hypot(this.pos.x - L.tx, this.pos.z - L.tz) < 0.75 && Math.abs(this.pos.y - L.top) < 0.4) return { L, up: false };
+    }
+    return null;
+  }
+
+  grabLadder(L, fromTop) {
+    this.ladder = L;
+    this.vel.set(0, 0); this.velY = 0;
+    this.pos.x = L.x + L.nx * 0.42; this.pos.z = L.z + L.nz * 0.42;
+    if (fromTop) this.pos.y = L.top - 0.9;
+    this.ladderYaw = Math.atan2(L.nx, L.nz);        // Blick zur Leiter (Figur)
+    this.climbT = 0;
+  }
+
   /** Fenster vor mir, durch das ich klettern kann (oder null) */
   windowAhead() {
     if (this.inVehicle || this.swimming || this.vault || !this.onGround) return null;
@@ -85,6 +107,12 @@ export class LocalPlayer {
   }
 
   jump() {
+    if (this.ladder) {
+      // von der Leiter abspringen (nach hinten weg)
+      const L = this.ladder; this.ladder = null;
+      this.vel.set(L.nx * 2.5, L.nz * 2.5); this.velY = 2.5; this.onGround = false;
+      return;
+    }
     const win = this.windowAhead();
     if (win) { this.onVault?.(this.startVault(win)); return; }
     if (this.swimming) { this.diving = false; this.velY = Math.max(this.velY, 1.5); return; }
@@ -111,6 +139,30 @@ export class LocalPlayer {
       this.stance = 'crouch'; this.eye = C.PLAYER_EYE.crouch; this.onGround = true; this.velY = 0;
       this.swimming = this.diving = this.underwater = false; this.air = Math.min(C.AIR_TIME, this.air + dt * 4);
       this.time += dt;
+      return;
+    }
+    if (!this.ladder && canMove) {
+      const ln = this.ladderNear();
+      if (ln && ((ln.up && this.keys.has('KeyW')) || (!ln.up && this.keys.has('KeyS')) || (ln.up && this.stick?.z < -0.5) || (!ln.up && this.stick?.z > 0.5))) this.grabLadder(ln.L, !ln.up);
+    }
+    if (this.ladder) {
+      // klettern: W/Joystick vor = hoch, S/zurueck = runter
+      const L = this.ladder, st = this.stick;
+      let dir = 0;
+      if (canMove) dir = (this.keys.has('KeyW') ? 1 : 0) - (this.keys.has('KeyS') ? 1 : 0) || (st && Math.abs(st.z) > 0.3 ? -Math.sign(st.z) : 0);
+      const before = this.pos.y;
+      this.pos.y += dir * 2.2 * dt;
+      this.climbT += Math.abs(this.pos.y - before);
+      if (Math.floor(this.climbT / 0.42) !== Math.floor((this.climbT - Math.abs(this.pos.y - before)) / 0.42)) audio.play(`step${1 + Math.floor(Math.random() * 4)}`, 0.25);
+      this.stance = 'stand'; this.moving = false; this.speedNow = 0; this.sprinting = false; this.onGround = true; this.velY = 0;
+      this.eye += (C.PLAYER_EYE.stand - this.eye) * Math.min(1, dt * 10);
+      this.time += dt;
+      if (this.pos.y >= L.top - 0.05) {        // oben angekommen: auf Plattform/Dach steigen
+        this.ladder = null;
+        this.pos.set(L.tx, L.top + 0.02, L.tz);
+      } else if (this.pos.y <= L.bottom) {     // unten angekommen
+        this.ladder = null; this.pos.y = groundAt(this.layout, this.pos.x, this.pos.z, L.bottom + 0.3);
+      }
       return;
     }
     if (this.vault) {

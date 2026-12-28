@@ -1,7 +1,7 @@
 // Gebaeude mit echten Texturen (Poly Haven, CC0): Ziegel, Putz, Dachziegel, Beton,
 // Wellblech, Holz. Maße und Positionen kommen aus shared/world.js (BUILDINGS).
 import * as THREE from 'three';
-import { heightAt, buildingParts, furnitureFor, windowList } from '../../shared/world.js';
+import { heightAt, buildingParts, furnitureFor, windowList, ladderList } from '../../shared/world.js';
 import { particles } from './effects.js';
 import { audio } from './audio.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -196,7 +196,8 @@ function tower(b) {
     s.rotation.z = Math.atan2(b.hw * 2, 3.6);
   }
   mesh(tbox(b.hw * 2 + 0.5, 0.22, b.hd * 2 + 0.5, 1.5), wood, 0, 4.5, 0, g);          // Boden
-  for (const [x, z, w, d] of [[0, b.hd + 0.2, b.hw * 2 + 0.5, 0.08], [0, -b.hd - 0.2, b.hw * 2 + 0.5, 0.08],
+  const gapW = (b.hw * 2 + 0.5) / 2 - 0.35;              // vorne Luecke fuer die Leiter
+  for (const [x, z, w, d] of [[-(0.35 + gapW / 2), b.hd + 0.2, gapW, 0.08], [0.35 + gapW / 2, b.hd + 0.2, gapW, 0.08], [0, -b.hd - 0.2, b.hw * 2 + 0.5, 0.08],
     [b.hw + 0.2, 0, 0.08, b.hd * 2 + 0.5], [-b.hw - 0.2, 0, 0.08, b.hd * 2 + 0.5]]) {
     mesh(tbox(w, 1.0, d, 1.5), wood, x, 5.1, z, g);                                     // Bruestung
   }
@@ -206,7 +207,7 @@ function tower(b) {
   const roof = mesh(tbox(b.hw * 2 + 1.0, 0.08, b.hd * 2 + 1.0, 1.6), mat('iron', 0x7a6a5a, 0.7, 0.4), 0, 7.5, 0, g);
   roof.rotation.x = 0.1;
   // Leiter
-  for (const sx of [-0.25, 0.25]) mesh(new THREE.BoxGeometry(0.07, 4.6, 0.07), wood, sx, 2.3, b.hd + 0.35, g);
+  for (const sx of [-0.25, 0.25]) mesh(new THREE.BoxGeometry(0.07, 5.6, 0.07), wood, sx, 2.8, b.hd + 0.35, g);   // Holme ragen ueber die Plattform
   for (let i = 0; i < 11; i++) mesh(new THREE.BoxGeometry(0.5, 0.05, 0.05), wood, 0, 0.3 + i * 0.4, b.hd + 0.35, g);
   return g;
 }
@@ -383,8 +384,27 @@ export function resetGlass(list = []) {
   for (const id of list) shatterGlass(id, false);
 }
 
+/** Metall-Leitern an Bunkern und Schuppen (Leitern der Tuerme sind Teil des Turms). */
+function makeRoofLadders() {
+  const g = new THREE.Group();
+  const steel = new THREE.MeshStandardMaterial({ color: 0x5a5e60, metalness: 0.8, roughness: 0.45 });
+  for (const L of ladderList()) {
+    if (L.type === 'tower') continue;
+    const h = L.top - L.bottom + 0.9;
+    const lg = new THREE.Group();
+    lg.position.set(L.x, L.bottom, L.z);
+    lg.rotation.y = Math.atan2(L.nx, L.nz);
+    for (const sx of [-0.24, 0.24]) mesh(new THREE.BoxGeometry(0.05, h, 0.05), steel, sx, h / 2 - 0.1, 0, lg);
+    for (let y = 0.3; y < h - 0.6; y += 0.32) mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.48, 6).rotateZ(Math.PI / 2), steel, 0, y, 0, lg);
+    for (const sx of [-0.24, 0.24]) mesh(new THREE.BoxGeometry(0.05, 0.05, 0.3), steel, sx, L.top - L.bottom - 0.2, -0.15, lg);   // Halter an der Wand
+    g.add(lg);
+  }
+  return g;
+}
+
 export function makeBuildings(layout) {
   const root = new THREE.Group();
+  root.add(makeRoofLadders());
   for (const b of layout.buildings) {
     let g;
     switch (b.type) {

@@ -500,7 +500,13 @@ function buildingObstacles(b, out) {
         out.push({ t: 'cyl', x: b.x + lx * Math.cos(b.rot) - lz * Math.sin(b.rot), z: b.z + lx * Math.sin(b.rot) + lz * Math.cos(b.rot),
           r: 0.18, y0: y - 0.5, h: b.h + 0.5 });
       }
-      box(0, 0, b.hw + 0.2, b.hd + 0.2, y + 4.4, 1.3);     // Plattform mit Bruestung
+      // Plattform (begehbar) + Bruestung mit Luecke an der Leiter (vorne, +z)
+      box(0, 0, b.hw + 0.25, b.hd + 0.25, y + 4.39, 0.22);
+      box(0, -(b.hd + 0.2), b.hw + 0.25, 0.05, y + 4.61, 1.0);
+      box(b.hw + 0.2, 0, 0.05, b.hd + 0.25, y + 4.61, 1.0);
+      box(-(b.hw + 0.2), 0, 0.05, b.hd + 0.25, y + 4.61, 1.0);
+      box((b.hw + 0.25 + 0.35) / 2, b.hd + 0.2, (b.hw + 0.25 - 0.35) / 2, 0.05, y + 4.61, 1.0);
+      box(-(b.hw + 0.25 + 0.35) / 2, b.hd + 0.2, (b.hw + 0.25 - 0.35) / 2, 0.05, y + 4.61, 1.0);
       break;
     case 'wall': box(0, 0, b.hw, b.hd, heightAt(b.x, b.z) - 0.6, b.h + 0.6); break;
     case 'sandbags': box(0, 0, b.hw, b.hd, heightAt(b.x, b.z) - 0.5, b.h + 0.5); break;
@@ -632,6 +638,7 @@ export function zoneOf(layout, x, y, z) {
     const rx = x - n.b.x, rz = z - n.b.z;
     const lx = rx * n.cs + rz * n.sn, lz = -rx * n.sn + rz * n.cs;
     if (Math.abs(lx) > n.ix || Math.abs(lz) > n.iz) continue;
+    if (y - n.base > (n.b.type === 'house2' ? 2 : 1) * STORY - 0.4) continue;    // auf dem Dach = draussen
     const floor = y - n.base > 1.6 ? 1 : 0;
     const room = n.partition && lx > n.xw ? 'B' : 'A';
     return `${n.i}:${room}${floor}`;
@@ -934,6 +941,26 @@ export function vaultWindow(x, feetY, z, fx, fz) {
     if (Math.abs(dn) < bd) { bd = Math.abs(dn); best = { w, side }; }
   }
   return best;
+}
+
+// ---------------------------------------------------------------- Leitern
+let LADDERS = null;
+/** Leitern an Wachtuermen (zur Plattform), Bunkern und Schuppen (aufs Flachdach). */
+export function ladderList() {
+  if (LADDERS) return LADDERS;
+  LADDERS = [];
+  for (const b of BUILDINGS) {
+    let l = null;                     // lokal: Leiter-Position, Aussen-Richtung, Hoehe, Absteigepunkt oben
+    if (b.type === 'tower') l = { lx: 0, lz: b.hd + 0.35, nx: 0, nz: 1, top: 4.61, ix: 0, iz: b.hd - 0.35 };
+    else if (b.type === 'bunker') l = { lx: b.hw + 0.37, lz: 0, nx: 1, nz: 0, top: 2.8, ix: b.hw - 0.4, iz: 0 };
+    else if (b.type === 'shed') l = { lx: -(b.hw + 0.32), lz: 0, nx: -1, nz: 0, top: 2.76, ix: -(b.hw - 0.4), iz: 0 };
+    if (!l) continue;
+    const y = heightAt(b.x, b.z), c = Math.cos(b.rot), s = Math.sin(b.rot);
+    const W = (lx, lz) => [b.x + lx * c - lz * s, b.z + lx * s + lz * c];
+    const [x, z] = W(l.lx, l.lz), [tx, tz] = W(l.ix, l.iz);
+    LADDERS.push({ type: b.type, x, z, nx: l.nx * c - l.nz * s, nz: l.nx * s + l.nz * c, bottom: y, top: y + l.top, tx, tz, local: l, b });
+  }
+  return LADDERS;
 }
 
 /** Freie Sicht zwischen zwei Punkten? */

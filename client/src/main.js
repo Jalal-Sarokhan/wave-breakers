@@ -1001,7 +1001,8 @@ function frame() {
     player.pos.set(seat.x, seat.y - 0.18, seat.z);
     engine.update(driver ? drive.speed : inVeh.s.speed, driver ? driveInput.throttle : 0, inVeh.type, driver ? drive.skid || 0 : 0);
   }
-  const swim = player.swimming && !inVeh;
+  const swim = (player.swimming || !!player.ladder) && !inVeh;      // schwimmt oder klettert: keine Waffe
+  const climbing = !!player.ladder && !inVeh;
   weapons.update(dt, game.firing && controls && !driver && !swim, game.aiming && controls && !driver && !swim, alive && !driver && !swim);
   const fpVisible = alive && player.view === 'first' && !weapons.scoped && !driver && !swim;
   breakables.update(dt);
@@ -1049,7 +1050,8 @@ function frame() {
     localModel.setWeapon?.(weapons.spec.name);
     localModel.root.position.copy(player.pos);
     localModel.root.rotation.set(0, player.yaw + Math.PI, 0);
-    localModel.animate(dt, player.speedNow, player.pitch, me.downed ? 'prone' : swim ? (player.underwater ? 'dive' : 'swim') : player.stance, false,
+    if (climbing) localModel.root.rotation.set(0, player.ladderYaw + Math.PI, 0);
+    localModel.animate(dt, player.speedNow, player.pitch, me.downed ? 'prone' : climbing ? 'climb' : swim ? (player.underwater ? 'dive' : 'swim') : player.stance, false,
       Math.atan2(player.vel.x, player.vel.y) - (player.yaw + Math.PI));
   }
 
@@ -1100,6 +1102,8 @@ function frame() {
   } else {
     const nv = alive && nearestVehicle();
     hud.prompt(nv ? `<b>F</b>: ${nv.type === 'boat' ? 'ins Boot' : nv.type === 'bike' ? 'aufs Motorrad' : 'in den Jeep'} ${nv.type === 'bike' ? 'aufsteigen' : 'einsteigen'}${nv.seats.filter((q) => q).length ? ` (${nv.seats.filter((q) => !q).length} frei)` : ''}`
+      : climbing ? `LEITER · <b>W</b>/<b>S</b> hoch/runter · <b>Leertaste</b> abspringen`
+      : alive && player.ladderNear() ? (player.ladderNear().up ? `<b>W</b>: Leiter hochklettern` : `<b>S</b>: Leiter runterklettern`)
       : alive && player.windowAhead() ? `<b>${touchMode ? 'Springen' : 'Leertaste'}</b>: durchs Fenster klettern`
       : swim && alive ? (player.underwater ? `TAUCHEN · <b>${touchMode ? '⤒' : 'Leertaste'}</b> auftauchen` : `SCHWIMMEN · <b>${touchMode ? 'Ducken' : 'C'}</b> abtauchen`) : '');
   }
@@ -1111,7 +1115,7 @@ function frame() {
     sendAcc = 0;
     net.emit('state', {
       p: [+player.pos.x.toFixed(2), +player.pos.y.toFixed(2), +player.pos.z.toFixed(2)],
-      yaw: +player.yaw.toFixed(3), pitch: +player.pitch.toFixed(3), st: swim ? (player.underwater ? 'dive' : 'swim') : player.stance,
+      yaw: +(climbing ? player.ladderYaw : player.yaw).toFixed(3), pitch: +player.pitch.toFixed(3), st: climbing ? 'climb' : swim ? (player.underwater ? 'dive' : 'swim') : player.stance,
       sp: player.sprinting, w: weapons.index, u: using, uw: player.underwater && !inVeh,
       v: driver ? [drive.x, drive.y, drive.z, drive.yaw, drive.pitch, drive.roll, drive.speed].map((n) => +n.toFixed(3)) : undefined,
     });
