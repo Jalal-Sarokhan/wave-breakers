@@ -6,6 +6,7 @@ import * as C from '../../shared/config.js';
 import { heightAt, resolveCircle } from '../../shared/world.js';
 import { assets } from './assets.js';
 import { audio } from './audio.js';
+import { makeBike } from './bike.js';
 import { addJeepDetails, addBoatDetails, mudMaterial, Particles } from './vehiclefx.js';
 
 let FX = null;          // gemeinsamer Partikel-Pool (Staub, Rauch, Gischt)
@@ -280,7 +281,8 @@ export class VehicleView {
     this.id = id;
     this.type = type;
     this.T = C.vehicleType(type);
-    this.model = type === 'boat' ? makeBoat() : makeJeep(id);
+    this.model = type === 'boat' ? makeBoat() : type === 'bike' ? makeBike(mats(), id) : makeJeep(id);
+    this.wheelR = this.model.wheelR || 0.42;
     FX ||= new Particles(scene);
     this.prevSpeed = 0; this.accel = 0; this.bounce = 0; this.bounceV = 0;
     this.fxT = 0; this.input = null;
@@ -293,7 +295,7 @@ export class VehicleView {
     this.target = null;
     this.spin = 0;
     this.steer = 0;
-    this.seats = ['', '', '', ''];
+    this.seats = this.T.seats.map(() => '');
     this.dead = false;
   }
 
@@ -318,17 +320,20 @@ export class VehicleView {
     this.prevSpeed = s.speed;
     this.accel += (THREE.MathUtils.clamp(acc, -25, 25) - this.accel) * Math.min(1, dt * 6);
     const steerNow = local ? local.steer : this.steer;
-    const lat = s.speed * s.speed * Math.tan(steerNow) / C.VEHICLE.wheelbase;     // Querbeschleunigung
+    const lat = s.speed * s.speed * Math.tan(steerNow) / this.T.wheelbase;     // Querbeschleunigung
     this.bounceV += (-this.bounce * 140 - this.bounceV * 9) * dt;
     this.bounce += this.bounceV * dt;
     if (local?.landed) { this.bounceV -= local.landed; local.landed = 0; }
     const isJeep = this.type !== 'boat';
-    if (isJeep) {
+    if (this.type === 'bike') {
+      this.model.body.rotation.set(-s.pitch + this.accel * 0.004, 0, s.roll);   // roll = Schraeglage
+      this.model.body.position.y = this.bounce * 0.6;
+    } else if (isJeep) {
       this.model.body.rotation.set(-s.pitch + this.accel * 0.006, 0, s.roll - THREE.MathUtils.clamp(lat, -14, 14) * 0.006);
       this.model.body.position.y = this.bounce;
       if (this.model.mud) this.model.mud.userData.uRootY.value = s.y;
     } else this.model.body.rotation.set(-s.pitch, 0, s.roll);
-    this.spin += (s.speed * dt) / 0.42;
+    this.spin += (s.speed * dt) / this.wheelR;
     // Raeder folgen einzeln dem Gelaende (Federweg begrenzt)
     const cy = Math.cos(s.yaw), sy = Math.sin(s.yaw);
     this.model.wheels.forEach((w, i) => {
@@ -336,12 +341,14 @@ export class VehicleView {
       w.tire.rotation.x = this.spin;
       const lx = w.pivot.position.x, lz = w.pivot.position.z;
       const wx = s.x + lx * cy + lz * sy, wz = s.z - lx * sy + lz * cy;
-      const target = THREE.MathUtils.clamp(heightAt(wx, wz) - s.y + 0.42 - (local?.air ? 0.12 : 0), 0.24, 0.62);
+      const R0 = this.wheelR;
+      const target = THREE.MathUtils.clamp(heightAt(wx, wz) - s.y + R0 - (local?.air ? 0.12 : 0), R0 - 0.18, R0 + 0.2);
       this.wheelY[i] += (target - this.wheelY[i]) * Math.min(1, dt * 18);
       w.pivot.position.y = this.wheelY[i];
     });
     if (isJeep) this.updateJeepFx(dt, local);
-    this.model.steeringWheel.rotation.z = -(local ? local.steer : this.steer) * 2.5;
+    if (this.model.steerAxis === 'y') this.model.steeringWheel.rotation.y = steerNow;
+    else this.model.steeringWheel.rotation.z = -(local ? local.steer : this.steer) * 2.5;
     if (this.type === 'boat') this.updateBoat(dt, local);
   }
 
@@ -437,8 +444,8 @@ export class VehicleView {
 }
 
 // ---------------------------------------------------------------- Fahrphysik (nur der Fahrer)
-export function driveStep(v, input, dt, layout) {
-  const V = C.VEHICLE;
+export function driveStep(v, input, dt, layout, V = C.VEHICLE) {
+  const bike = V === C.BIKE;
   v.vx ??= Math.sin(v.yaw) * v.speed; v.vz ??= Math.cos(v.yaw) * v.speed; v.vy ??= 0;
   let fx = Math.sin(v.yaw), fz = Math.cos(v.yaw);
   const lx = Math.cos(v.yaw), lz = -Math.sin(v.yaw);           // lokal +X (links)
@@ -458,7 +465,7 @@ export function driveStep(v, input, dt, layout) {
     // Hangabtrieb: bergauf langsamer, bergab schneller
     fwd -= 9.81 * Math.sin(v.pitch) * 0.75 * dt;
     // Seitenhaftung: normal fest, mit Handbremse rutscht das Heck (Driften)
-    const grip = input.handbrake ? 1.4 : 9;
+    const grip = input.handbrake ? (bike ? 2.5 : 1.4) : bike ? 12 : 9;
     lat *= Math.exp(-grip * dt);
   }
   fwd = THREE.MathUtils.clamp(fwd, -V.maxReverse, V.maxSpeed);
@@ -474,9 +481,9 @@ export function driveStep(v, input, dt, layout) {
   if (heightAt(nx, nz) < C.WATER_LEVEL - 0.5) { v.vx *= -0.2; v.vz *= -0.2; v.speed = 0; return v; }
   // Kollision: zwei Kreise (vorne/hinten)
   let x = nx, z = nz, hit = 0;
-  for (const off of [1.15, -1.1]) {
+  for (const off of bike ? [0.55, -0.55] : [1.15, -1.1]) {
     const cx = x + fx * off, cz = z + fz * off;
-    const [rx, rz] = resolveCircle(layout, cx, cz, 1.0, v.y + 0.45);
+    const [rx, rz] = resolveCircle(layout, cx, cz, bike ? 0.45 : 1.0, v.y + 0.45);
     hit = Math.max(hit, Math.hypot(rx - cx, rz - cz));
     x += rx - cx; z += rz - cz;
   }
@@ -490,7 +497,8 @@ export function driveStep(v, input, dt, layout) {
   v.speed = v.vx * fx + v.vz * fz;
   // Gelaende unter den Raedern -> Hoehe, Nicken, Rollen; ueber Kuppen hebt er ab
   const h = (llx, llz) => heightAt(v.x + nlx * llx + fx * llz, v.z + nlz * llx + fz * llz);
-  const fl = h(0.86, 1.3), fr = h(-0.86, 1.3), bl = h(0.86, -1.2), br = h(-0.86, -1.2);
+  const wx = bike ? 0 : 0.86, wf = bike ? 0.72 : 1.3, wb = bike ? -0.72 : -1.2;
+  const fl = h(wx, wf), fr = h(-wx, wf), bl = h(wx, wb), br = h(-wx, wb);
   const ground = (fl + fr + bl + br) / 4;
   if (!v.air) {
     const vyTerrain = (ground - v.y) / Math.max(dt, 1e-3);
@@ -507,8 +515,13 @@ export function driveStep(v, input, dt, layout) {
     }
   }
   const k2 = Math.min(1, dt * (v.air ? 2 : 10));
-  v.pitch += (Math.atan2((fl + fr) / 2 - (bl + br) / 2, 2.5) - v.pitch) * k2;
-  v.roll += (Math.atan2((fl + bl) / 2 - (fr + br) / 2, 1.72) - v.roll) * k2;
+  v.pitch += (Math.atan2((fl + fr) / 2 - (bl + br) / 2, wf - wb) - v.pitch) * k2;
+  if (bike) {
+    // Schraeglage: in die Kurve legen (Fliehkraft gegen Schwerkraft), im Stand leicht auf den Seitenstaender
+    const latA = v.speed * v.speed * Math.tan(v.steer) / V.wheelbase;
+    const lean = Math.abs(v.speed) < 0.8 && !input.throttle ? 0.12 : THREE.MathUtils.clamp(Math.atan2(latA, 9.81), -0.75, 0.75);
+    v.roll += (lean - v.roll) * Math.min(1, dt * 5);
+  } else v.roll += (Math.atan2((fl + bl) / 2 - (fr + br) / 2, 1.72) - v.roll) * k2;
   v.throttle = input.throttle;
   return v;
 }
@@ -535,12 +548,13 @@ export class Engine {
     ns.connect(nf).connect(skidG).connect(ctx.destination); ns.start();
     Object.assign(this, { ctx, o1, o2, f, g, skidG });
   }
-  update(speed, throttle, boat = false, skid = 0) {
+  update(speed, throttle, type = 'jeep', skid = 0) {
+    const boat = type === 'boat' || type === true, bike = type === 'bike';
     if (!this.ctx) return;
     this.skidG.gain.setTargetAtTime(audio.enabled && !boat ? Math.max(0, skid - 0.25) * 0.12 * Math.min(1, Math.abs(speed) / 6) : 0, this.ctx.currentTime, 0.05);
-    const rpm = 0.25 + Math.min(1, Math.abs(speed) / (boat ? 17 : 21)) * 0.75 + Math.abs(throttle) * 0.12;
+    const rpm = 0.25 + Math.min(1, Math.abs(speed) / (boat ? 17 : bike ? 26 : 21)) * 0.75 + Math.abs(throttle) * 0.12;
     const t = this.ctx.currentTime;
-    const k = boat ? 1.7 : 1;                    // Aussenborder dreht hoeher
+    const k = boat ? 1.7 : bike ? 1.55 : 1;                    // Aussenborder dreht hoeher
     this.o1.frequency.setTargetAtTime((38 + rpm * 85) * k, t, 0.08);
     this.o2.frequency.setTargetAtTime((19 + rpm * 42) * k, t, 0.08);
     this.f.frequency.setTargetAtTime(300 + rpm * 900, t, 0.1);

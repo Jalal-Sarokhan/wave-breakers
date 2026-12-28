@@ -502,7 +502,7 @@ net.on('vboom', ({ v, x, y, z }) => {
   explosion(p, false); explosion(p.clone().add(new THREE.Vector3(0.8, 0.5, 0)), true);
   audio.playAt('explosion', x, y, z, { volume: 1, maxDist: 150 });
 });
-net.on('ejected', () => { hud.banner('RAUS AUS DEM JEEP!', '#ff4b3e', 1.6); });
+net.on('ejected', () => { hud.banner('RAUS AUS DEM FAHRZEUG!', '#ff4b3e', 1.6); });
 
 // ---------------------------------------------------------------- Fahrzeuge
 function setMyVehicle(m) {
@@ -858,7 +858,7 @@ function updateRemotes(dt) {
       const mv = Math.atan2(r.pos.x - before.x, r.pos.z - before.z) - (r.yaw + Math.PI);
       r.model.animate(dt, r.speed, r.pitch, r.stance, false, mv);
     }
-    r.tag.position.y = r.downed ? 0.9 : r.stance === 'prone' ? 0.9 : r.stance === 'crouch' ? 1.6 : 2.25;
+    r.tag.position.y = r.downed ? 0.9 : r.stance === 'prone' ? 0.9 : r.stance === 'swim' || r.stance === 'dive' ? 2.0 : r.stance === 'crouch' ? 1.6 : 2.25;
     r.tag.material.color.setHex(r.downed ? 0xff6655 : 0xffffff);
   }
 }
@@ -961,6 +961,7 @@ function frame() {
         const ax = drive.x + (drive.vx || 0) * dt * 2, az = drive.z + (drive.vz || 0) * dt * 2;
         for (const i of breakablesNear(layout, ax + fx * 1.25 * dir, az + fz * 1.25 * dir, 1.15, drive.y + 0.3)) {
           const o = layout.obstacles[i];
+          if (o.brk === 'tree' && inVeh.type === 'bike') continue;
           const mvx = fx * dir, mvz = fz * dir;
           breakables.breakIt(i, mvx, mvz, Math.abs(drive.speed));
           net.emit('break', { i });
@@ -969,7 +970,7 @@ function frame() {
           drive.landed = (drive.landed || 0) + (o.brk === 'tree' ? 1 : 0.5);
         }
       }
-      driveStep(drive, driveInput, dt, layout);
+      driveStep(drive, driveInput, dt, layout, inVeh.T);
     }
     inVeh.update(dt, drive);
     // Kamera dreht langsam hinter den Jeep zurueck
@@ -982,7 +983,7 @@ function frame() {
   if (inVeh) {
     const seat = inVeh.seatWorld(game.myVeh.seat);
     player.pos.set(seat.x, seat.y - 0.18, seat.z);
-    engine.update(driver ? drive.speed : inVeh.s.speed, driver ? driveInput.throttle : 0, inVeh.type === 'boat', driver ? drive.skid || 0 : 0);
+    engine.update(driver ? drive.speed : inVeh.s.speed, driver ? driveInput.throttle : 0, inVeh.type, driver ? drive.skid || 0 : 0);
   }
   const swim = player.swimming && !inVeh;
   weapons.update(dt, game.firing && controls && !driver && !swim, game.aiming && controls && !driver && !swim, alive && !driver && !swim);
@@ -1032,7 +1033,7 @@ function frame() {
     localModel.setWeapon?.(weapons.spec.name);
     localModel.root.position.copy(player.pos);
     localModel.root.rotation.set(0, player.yaw + Math.PI, 0);
-    localModel.animate(dt, player.speedNow, player.pitch, me.downed ? 'prone' : player.stance, false,
+    localModel.animate(dt, player.speedNow, player.pitch, me.downed ? 'prone' : swim ? (player.underwater ? 'dive' : 'swim') : player.stance, false,
       Math.atan2(player.vel.x, player.vel.y) - (player.yaw + Math.PI));
   }
 
@@ -1079,13 +1080,13 @@ function frame() {
       : `<b>E</b> halten: ${esc(name)} wiederbeleben`);
   } else if (inVeh) {
     const kmh = Math.round(Math.abs((driver ? drive.speed : inVeh.s.speed) * 3.6));
-    hud.prompt(`${driver ? (inVeh.type === 'boat' ? 'STEUERMANN' : 'FAHRER') : 'MITFAHRER'} · <b>${kmh} km/h</b> · <b>F</b> aussteigen · ${inVeh.type === 'boat' ? 'Boot' : 'Jeep'} ${Math.max(0, Math.round((inVeh.hp / inVeh.T.hp) * 100))} %`);
+    hud.prompt(`${driver ? (inVeh.type === 'boat' ? 'STEUERMANN' : 'FAHRER') : 'MITFAHRER'} · <b>${kmh} km/h</b> · <b>F</b> aussteigen · ${C.VEHICLE_NAMES[inVeh.type] || 'Jeep'} ${Math.max(0, Math.round((inVeh.hp / inVeh.T.hp) * 100))} %`);
   } else {
     const nv = alive && nearestVehicle();
-    hud.prompt(nv ? `<b>F</b>: ${nv.type === 'boat' ? 'ins Boot' : 'in den Jeep'} einsteigen`
+    hud.prompt(nv ? `<b>F</b>: ${nv.type === 'boat' ? 'ins Boot' : nv.type === 'bike' ? 'aufs Motorrad' : 'in den Jeep'} ${nv.type === 'bike' ? 'aufsteigen' : 'einsteigen'}${nv.seats.filter((q) => q).length ? ` (${nv.seats.filter((q) => !q).length} frei)` : ''}`
       : swim && alive ? (player.underwater ? `TAUCHEN · <b>${touchMode ? '⤒' : 'Leertaste'}</b> auftauchen` : `SCHWIMMEN · <b>${touchMode ? 'Ducken' : 'C'}</b> abtauchen`) : '');
   }
-  if (touchMode) { const nv2 = !inVeh && alive && nearestVehicle(); touch.showVehicle(inVeh ? 'AUSSTEIGEN' : nv2 ? (nv2.type === 'boat' ? 'BOOT' : 'JEEP') : ''); }
+  if (touchMode) { const nv2 = !inVeh && alive && nearestVehicle(); touch.showVehicle(inVeh ? 'AUSSTEIGEN' : nv2 ? (nv2.type === 'boat' ? 'BOOT' : nv2.type === 'bike' ? 'MOTORRAD' : 'JEEP') : ''); }
 
   // Position an den Server
   sendAcc += dt;
@@ -1093,7 +1094,7 @@ function frame() {
     sendAcc = 0;
     net.emit('state', {
       p: [+player.pos.x.toFixed(2), +player.pos.y.toFixed(2), +player.pos.z.toFixed(2)],
-      yaw: +player.yaw.toFixed(3), pitch: +player.pitch.toFixed(3), st: player.stance,
+      yaw: +player.yaw.toFixed(3), pitch: +player.pitch.toFixed(3), st: swim ? (player.underwater ? 'dive' : 'swim') : player.stance,
       sp: player.sprinting, w: weapons.index, u: using, uw: player.underwater && !inVeh,
       v: driver ? [drive.x, drive.y, drive.z, drive.yaw, drive.pitch, drive.roll, drive.speed].map((n) => +n.toFixed(3)) : undefined,
     });

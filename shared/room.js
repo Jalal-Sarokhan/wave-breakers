@@ -109,7 +109,7 @@ export class Room {
     const T = C.vehicleType(sp.type);
     const y = sp.type === 'boat' ? C.WATER_LEVEL : heightAt(sp.x, sp.z);
     return { id, spot, type: sp.type, x: sp.x, y, z: sp.z, yaw: sp.yaw, pitch: 0, roll: 0, speed: 0, steer: 0,
-      hp: T.hp, dead: false, seats: [null, null, null, null] };
+      hp: T.hp, dead: false, seats: T.seats.map(() => null) };
   }
 
   vehicleLocal(v, x, z) {
@@ -122,7 +122,7 @@ export class Room {
     const v = this.vehicles.get(d?.v | 0);
     if (!p || !v || v.dead || p.downed || p.dead || p.vehicle) return;
     if (Math.hypot(p.x - v.x, p.z - v.z) > C.vehicleType(v.type).enterRadius + 0.5) return;
-    const seat = d.seat !== undefined && v.seats[d.seat] === null ? d.seat | 0 : v.seats.indexOf(null);
+    const seat = d.seat !== undefined && d.seat >= 0 && d.seat < v.seats.length && v.seats[d.seat] === null ? d.seat | 0 : v.seats.indexOf(null);
     if (seat < 0) return;
     v.seats[seat] = id;
     p.vehicle = v.id; p.seat = seat;
@@ -149,13 +149,13 @@ export class Room {
       this.emitTo(p.id, 'ejected', { v: v.id });
       this.damagePlayer(p, 45 / this.difficulty.dmg, v);
     }
-    v.seats = [null, null, null, null];
+    v.seats = v.seats.map(() => null);
   }
 
   updateVehicles(dt) {
-    const V = C.VEHICLE;
     for (const v of this.vehicles.values()) {
       if (v.dead) continue;
+      const V = C.vehicleType(v.type);
       if (!v.seats[0]) v.speed *= Math.max(0, 1 - dt * 2);          // ohne Fahrer rollt er aus
       if (v.type === 'boat' || Math.abs(v.speed) < V.runOverSpeed) continue;
       const driver = this.players.get(v.seats[0]);
@@ -173,9 +173,9 @@ export class Room {
 
   /** Gegner nicht durch Fahrzeuge laufen lassen. */
   pushFromVehicles(e) {
-    const V = C.VEHICLE;
     for (const v of this.vehicles.values()) {
       if (v.type === 'boat') continue;
+      const V = C.vehicleType(v.type);
       const [lx, lz] = this.vehicleLocal(v, e.x, e.z);
       const ex = V.halfW + 0.4 - Math.abs(lx), ez = V.halfL + 0.4 - Math.abs(lz);
       if (ex <= 0 || ez <= 0 || Math.abs(e.y - v.y) > 2) continue;
@@ -268,7 +268,7 @@ export class Room {
     if (p.downed || p.dead) { p.yaw = +s.yaw || 0; p.pitch = +s.pitch || 0; return; }
     p.x = s.p[0]; p.y = s.p[1]; p.z = s.p[2];
     p.yaw = +s.yaw || 0; p.pitch = +s.pitch || 0;
-    p.stance = ['stand', 'crouch', 'prone'].includes(s.st) ? s.st : 'stand';
+    p.stance = ['stand', 'crouch', 'prone', 'swim', 'dive'].includes(s.st) ? s.st : 'stand';
     p.sprint = !!s.sp;
     p.weapon = Math.max(0, Math.min(C.WEAPONS.length - 1, s.w | 0));
     p.use = !!s.u;

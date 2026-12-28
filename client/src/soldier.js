@@ -264,10 +264,19 @@ export function makeRealSoldier(opts = {}) {
       if (state.back) want -= Math.sign(want) * Math.PI;
       want = THREE.MathUtils.clamp(want, -1.2, 1.2);
       state.twist += (want - state.twist) * Math.min(1, dt * 7);
-      blendTo(dt, dead ? 0 : state.speed);
+      const swim = !dead && (stance === 'swim' || stance === 'dive');
+      blendTo(dt, dead || swim ? 0 : state.speed);
       mixer.update(dt);
       const crouch = stance === 'crouch';
+      // Schwimmen: 0 = Wassertreten (aufrecht), 1 = Kraulen (waagerecht)
+      const swimK = state.swimK = THREE.MathUtils.lerp(state.swimK || 0, swim ? Math.min(1, state.speed / 1.4) : 0, Math.min(1, dt * 3));
+      if (swim) state.swimT = (state.swimT || 0) + dt * (1.6 + Math.min(3, state.speed) * 0.9);
+      rifleHolder.visible = !swim;
       if (stance === 'prone') { body.rotation.x = Math.PI / 2 - 0.05; body.position.set(0, 0.25, -0.9); }
+      else if (swim) {
+        body.rotation.x = THREE.MathUtils.lerp(0.22, Math.PI / 2 - 0.22, swimK) + (stance === 'dive' ? 0.3 * swimK : 0);
+        body.position.set(0, THREE.MathUtils.lerp(0, 1.2, swimK) + Math.sin(state.swimT * 2) * 0.03, THREE.MathUtils.lerp(0, -0.85, swimK));
+      }
       else { body.rotation.x = 0; body.position.set(0, 0, 0); }
       // Haltung: geduckt -> Huefte runter, Beine per IK auf den Boden
       B.hips.position.y = hipsRestY * (crouch ? 0.66 : 1);
@@ -277,7 +286,7 @@ export function makeRealSoldier(opts = {}) {
       const sy = crouch ? 1.06 : 1.4;
       if (!dead) rifleHolder.position.set(-0.15 + run * 0.05, sy - run * 0.14, 0.04 + run * 0.06);
       if (!dead) rifleHolder.rotation.set(-THREE.MathUtils.clamp(aimPitch, -0.9, 0.9) * (1 - run) + run * 0.55, 0.05 + run * 0.45, run * 0.25);
-      if (!dead && B.spine) B.spine.rotation.x += -aimPitch * 0.3;
+      if (!dead && !swim && B.spine) B.spine.rotation.x += -aimPitch * 0.3;
       // Unterkoerper drehen, Wirbelsaeule gegendrehen
       char.rotation.y = Math.PI + state.twist;
       char.updateMatrixWorld(true);
@@ -299,6 +308,18 @@ export function makeRealSoldier(opts = {}) {
         rifleHolder.position.lerp(new THREE.Vector3(-0.35, 0.06, 0.55), d);
         rifleHolder.rotation.set(rifleHolder.rotation.x * (1 - d), 1.2 * d, 1.45 * d);
       }
+      if (swim) {
+        char.updateMatrixWorld(true);
+        const rt = new THREE.Vector3(1, 0, 0).applyQuaternion(body.getWorldQuaternion(new THREE.Quaternion()));
+        // Kopf hoch (nach vorne schauen), Beine: Kraul-Beinschlag bzw. Wassertreten
+        rotateBoneWorld(B.head, rt, -0.85 * swimK);
+        rotateBoneWorld(B.spine2, rt, -0.15 * swimK);
+        const kick = Math.sin(state.swimT * 2.6);
+        rotateBoneWorld(B.rUp, rt, kick * 0.32 * swimK + Math.sin(state.swimT) * 0.35 * (1 - swimK));
+        rotateBoneWorld(B.lUp, rt, -kick * 0.32 * swimK - Math.sin(state.swimT) * 0.35 * (1 - swimK));
+        rotateBoneWorld(B.rLeg, rt, (0.25 + 0.2 * kick) * swimK * 0.5 + (0.45 + 0.3 * Math.sin(state.swimT)) * (1 - swimK));
+        rotateBoneWorld(B.lLeg, rt, (0.25 - 0.2 * kick) * swimK * 0.5 + (0.45 - 0.3 * Math.sin(state.swimT)) * (1 - swimK));
+      }
       char.updateMatrixWorld(true);
       rifleHolder.updateMatrixWorld(true);
       if (crouch) {
@@ -308,7 +329,17 @@ export function makeRealSoldier(opts = {}) {
           solveIK(up, leg, foot, tmpT.clone(), tmpP.clone());
         }
       }
-      if (!dead) {
+      if (swim) {
+        // Kraulen: Haende kreisen (vorne ueber Kopf -> unter dem Koerper durchziehen -> ueber Wasser zurueck)
+        for (const [up, fore, hand, sx, ph] of [[B.rArm, B.rFore, B.rHand, -1, 0], [B.lArm, B.lFore, B.lHand, 1, Math.PI]]) {
+          const f = state.swimT + ph;
+          const crawl = tmpT.set(sx * 0.22, 1.5 + 0.68 * Math.cos(f), 0.4 * Math.sin(f));
+          const tread = new THREE.Vector3(sx * (0.38 + 0.14 * Math.sin(state.swimT * 1.3 + ph)), 1.12, 0.32 + 0.08 * Math.cos(state.swimT * 1.3));
+          const target = body.localToWorld(tread.lerp(crawl, swimK)).clone();
+          const pole = body.localToWorld(tmpP.set(sx * 0.75, 1.4, THREE.MathUtils.lerp(-0.1, Math.sin(f) > 0 ? 0.15 : -0.6, swimK))).clone();
+          solveIK(up, fore, hand, target, pole);
+        }
+      } else if (!dead) {
         // Ellbogen: rechts nach unten-aussen, links nach unten unter das Gewehr
         solveIK(B.rArm, B.rFore, B.rHand, gripR.getWorldPosition(tmpT).clone(), body.localToWorld(tmpP.set(-0.75, sy - 0.55, -0.15)).clone());
         solveIK(B.lArm, B.lFore, B.lHand, gripL.getWorldPosition(tmpT).clone(), body.localToWorld(tmpP.set(0.25, sy - 0.75, 0.35)).clone());

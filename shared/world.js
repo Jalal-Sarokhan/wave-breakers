@@ -587,6 +587,24 @@ function buildVehicleSpots(layout) {
       break;
     }
   }
+  // Motorraeder: je eines bei Doerfern/Posten (kleinerer Platzbedarf)
+  const rngB = mulberry32(91);
+  let bikes = 0;
+  for (const [cx, cz] of [...centers].reverse()) {
+    if (bikes >= 6) break;
+    for (let k = 0; k < 40; k++) {
+      const a = rngB() * Math.PI * 2, d = 10 + rngB() * 14;
+      const x = cx + Math.cos(a) * d, z = cz + Math.sin(a) * d;
+      if (Math.hypot(x, z) > C.ISLAND_RADIUS - 12 || heightAt(x, z) < 0.5) continue;
+      const [rx, rz] = resolveCircle(layout, x, z, 2.0, heightAt(x, z));
+      if (Math.hypot(rx - x, rz - z) > 0.01) continue;
+      const slope = Math.abs(heightAt(x + 1, z) - heightAt(x - 1, z)) + Math.abs(heightAt(x, z + 1) - heightAt(x, z - 1));
+      if (slope > 0.6 || spots.some((s) => Math.hypot(s.x - x, s.z - z) < 7)) continue;
+      spots.push({ x, z, yaw: rngB() * Math.PI * 2, type: 'bike' });
+      bikes++;
+      break;
+    }
+  }
   // Boote: im Meer vor vier Straenden, Bug parallel zum Ufer
   for (const a0 of [0.35, 1.95, 3.55, 5.15]) {
     for (let r = C.ISLAND_RADIUS + 1; r < C.ISLAND_RADIUS + 25; r += 0.5) {

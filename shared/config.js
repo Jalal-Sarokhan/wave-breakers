@@ -30,7 +30,7 @@ export const STAMINA_MIN_TO_SPRINT = 15;
 export const FOV_NORMAL = 80;
 export const FOV_AIM = 55;
 export const FOV_SCOPE = 20;
-export const PLAYER_EYE = { stand: 1.75, crouch: 1.0, prone: 0.45 };
+export const PLAYER_EYE = { stand: 1.75, crouch: 1.0, prone: 0.45, swim: 1.75, dive: 1.75 };
 export const STANCE_SPEED = { stand: 1.0, crouch: 0.5, prone: 0.3 };
 export const PLAYER_RADIUS = 0.4;
 export const JUMP_SPEED = 6.5;
@@ -167,8 +167,18 @@ export const BOAT = {
   enterRadius: 4.5,
   occupantDamage: 0.7,
 };
+// ---------- Motorrad (Enduro, Fahrer + Sozius) ----------
+export const BIKE = {
+  maxSpeed: 26, maxReverse: 2.5, accel: 11, brake: 20, drag: 2.4,
+  wheelbase: 1.44, maxSteer: 0.5, hp: 70, runOverSpeed: 5,
+  halfW: 0.45, halfL: 1.15,
+  seats: [[0, 0.92, -0.18], [0, 1.0, -0.68]],
+  enterRadius: 2.6,
+  occupantDamage: 1.0,   // keine Deckung
+};
+export const VEHICLE_NAMES = { jeep: 'Jeep', boat: 'Boot', bike: 'Motorrad' };
 /** Daten je Fahrzeugtyp. */
-export const vehicleType = (type) => (type === 'boat' ? BOAT : VEHICLE);
+export const vehicleType = (type) => (type === 'boat' ? BOAT : type === 'bike' ? BIKE : VEHICLE);
 
 // ---------- Tageszeit + Wetter ----------
 export const DAY_MINUTES = 14;          // ein ganzer Tag dauert so viele echte Minuten
