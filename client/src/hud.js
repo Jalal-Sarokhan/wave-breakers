@@ -34,6 +34,15 @@ export class HUD {
 
   setWeapon(w) {
     const i = w.index;
+    if (w.mounted) {
+      $('weapon-name').textContent = 'BORD-MG';
+      $('ammo-mag').textContent = '∞';
+      $('ammo-res').textContent = w.overheat > 0 ? ' ÜBERHITZT' : ` HITZE ${Math.round(w.heat * 100)} %`;
+      $('reload-hint').classList.add('hidden');
+      $('crosshair').style.opacity = 1;
+      $('scope').classList.add('hidden');
+      return;
+    }
     $('weapon-name').textContent = w.spec.name;
     $('ammo-mag').textContent = w.reloading > 0 ? '…' : w.mags[i];
     $('ammo-res').textContent = w.reserves[i] === null ? '/ ∞' : `/ ${w.reserves[i]}`;

@@ -275,7 +275,8 @@ export function makeRealSoldier(opts = {}) {
       // Schwimmen: 0 = Wassertreten (aufrecht), 1 = Kraulen (waagerecht)
       const swimK = state.swimK = THREE.MathUtils.lerp(state.swimK || 0, swim ? Math.min(1, state.speed / 1.4) : 0, Math.min(1, dt * 3));
       if (swim) state.swimT = (state.swimT || 0) + dt * (1.6 + Math.min(3, state.speed) * 0.9);
-      rifleHolder.visible = !swim && !climb && !(sit && seat.drive);
+      const holding = !dead && seat?.hands;          // Haende am Lenker / Steuer / MG
+      rifleHolder.visible = !swim && !climb && !holding;
       if (stance === 'prone') { body.rotation.x = Math.PI / 2 - 0.05; body.position.set(0, 0.25, -0.9); }
       else if (swim) {
         body.rotation.x = THREE.MathUtils.lerp(0.22, Math.PI / 2 - 0.22, swimK) + (stance === 'dive' ? 0.3 * swimK : 0);
@@ -298,7 +299,7 @@ export function makeRealSoldier(opts = {}) {
       const sy = sit ? seat.sitH + 0.42 : crouch ? 1.06 : 1.4;
       if (!dead) rifleHolder.position.set(-0.15 + run * 0.05, sy - run * 0.14, 0.04 + run * 0.06);
       if (!dead) rifleHolder.rotation.set(-THREE.MathUtils.clamp(aimPitch, -0.9, 0.9) * (1 - run) + run * 0.55, 0.05 + run * 0.45, run * 0.25);
-      if (!dead && !swim && !climb && !(sit && seat.drive) && B.spine) B.spine.rotation.x += -aimPitch * 0.3;
+      if (!dead && !swim && !climb && !holding && B.spine) B.spine.rotation.x += -aimPitch * 0.3;
       // Unterkoerper drehen, Wirbelsaeule gegendrehen
       char.rotation.y = Math.PI + state.twist;
       char.updateMatrixWorld(true);
@@ -358,7 +359,7 @@ export function makeRealSoldier(opts = {}) {
           solveIK(up, leg, foot, tmpT.clone(), tmpP.clone());
         }
       }
-      if (sit && seat.drive && seat.hands) {
+      if (holding) {
         // Haende am Lenkrad / Lenker
         for (const [up, fore, hand, k, sx] of [[B.rArm, B.rFore, B.rHand, 1, -1], [B.lArm, B.lFore, B.lHand, 0, 1]]) {
           solveIK(up, fore, hand, seat.hands[k].clone(), body.localToWorld(tmpP.set(sx * 0.7, seat.sitH + 0.1, -0.1)).clone());

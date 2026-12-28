@@ -41,7 +41,7 @@ export class Weapons {
     this.view = this.makeViewModel();
   }
 
-  get spec() { return C.WEAPONS[this.index]; }
+  get spec() { return this.mounted ? this.mounted.spec : C.WEAPONS[this.index]; }
 
   /** Neustart (Spielbeginn / Rueckkehr nach dem Tod): nur die Pistole. */
   reset() {
@@ -51,6 +51,7 @@ export class Weapons {
     this.reloading = 0;
     this.cooldown = 0;
     this.index = C.START_WEAPON;
+    this.mounted = null; this.heat = 0; this.overheat = 0;
   }
 
   /** Waffe aufgehoben: neu -> ausruesten (volles Magazin + Startreserve), schon vorhanden -> Munition. */
@@ -98,6 +99,7 @@ export class Weapons {
   }
 
   reload() {
+    if (this.mounted) return;
     const i = this.index;
     if (this.reloading > 0 || this.mags[i] >= this.spec.mag) return;
     if (this.reserves[i] === 0) return;
@@ -119,6 +121,8 @@ export class Weapons {
 
   update(dt, firing, aiming, canAct) {
     this.cooldown -= dt;
+    this.heat = Math.max(0, this.heat - (this.mounted?.spec.cool || 0.4) * dt);
+    this.overheat = Math.max(0, this.overheat - dt);
     this.aim += ((aiming && canAct && this.reloading <= 0 ? 1 : 0) - this.aim) * Math.min(1, dt * 12);
     this.kick = Math.max(0, this.kick - dt * 8);
     this.switchAnim = Math.max(0, this.switchAnim - dt * 4);
@@ -132,13 +136,21 @@ export class Weapons {
 
   tryShoot() {
     const g = this.game, i = this.index, spec = this.spec;
-    if (this.cooldown > 0 || this.reloading > 0) return;
-    if (this.mags[i] <= 0) {
-      if (this.reserves[i] !== 0) this.reload();
-      else { audio.play('empty', 0.5); this.cooldown = 0.25; this.cycle(1); }
-      return;
+    if (this.mounted) {
+      // Bord-MG: unbegrenzt Munition, aber der Lauf wird heiss
+      if (this.cooldown > 0 || this.overheat > 0) return;
+      this.heat += spec.heatPerShot;
+      if (this.heat >= 1) { this.overheat = spec.lock; this.heat = 1; audio.play('empty', 0.6); g.hud?.notify?.('MG ÜBERHITZT!', 1.2); }
+    } else {
+      if (this.cooldown > 0 || this.reloading > 0) return;
+      if (this.mags[i] <= 0) {
+        if (this.reserves[i] !== 0) this.reload();
+        else { audio.play('empty', 0.5); this.cooldown = 0.25; this.cycle(1); }
+        return;
+      }
+      this.mags[i]--;
     }
-    this.mags[i]--;
+    const netW = this.mounted ? 'mg' : i;
     this.cooldown = spec.fireRate;
     this.shotRecently = true;
     this.kick = 1;
@@ -228,7 +240,7 @@ export class Weapons {
       if (best) {
         const localH = (hitPoint.y - best.y) / best.scale;
         const isHead = localH >= C.ENEMY_HEAD_HEIGHT;
-        g.net.emit('hit', { e: best.id, dmg: spec.damage, head: isHead, w: i });
+        g.net.emit('hit', { e: best.id, dmg: spec.damage, head: isHead, w: netW });
         best.model.hitFlash();
         particles(hitPoint, 0xb81c1c, 6, 3.5, 0.07);
         anyHit = true;
@@ -246,7 +258,7 @@ export class Weapons {
       g.hud.hitmarker(head, false);
       audio.play(head ? 'headshot' : 'hit', head ? 0.55 : 0.4, 0);
     }
-    g.net.emit('shot', { w: i, o: [+muzzle.x.toFixed(2), +muzzle.y.toFixed(2), +muzzle.z.toFixed(2)], e: ends });
+    g.net.emit('shot', { w: netW, o: [+muzzle.x.toFixed(2), +muzzle.y.toFixed(2), +muzzle.z.toFixed(2)], e: ends });
     if (this.mags[i] === 0 && this.reserves[i] !== 0) setTimeout(() => this.reload(), 150);
   }
 
@@ -342,6 +354,7 @@ export class Weapons {
   }
 
   muzzleWorld() {
+    if (this.mounted) return this.mounted.muzzle.getWorldPosition(new THREE.Vector3());
     if (this.gun) { this.holder.updateMatrixWorld(true); return this.gun.muzzle.getWorldPosition(new THREE.Vector3()); }
     return this.holder.localToWorld(this.muzzleLocal.clone());
   }

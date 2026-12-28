@@ -7,6 +7,7 @@ import { heightAt, resolveCircle } from '../../shared/world.js';
 import { assets } from './assets.js';
 import { audio } from './audio.js';
 import { makeBike } from './bike.js';
+import { makeMG } from './turret.js';
 import { addJeepDetails, addBoatDetails, mudMaterial, Particles } from './vehiclefx.js';
 
 let FX = null;          // gemeinsamer Partikel-Pool (Staub, Rauch, Gischt)
@@ -96,7 +97,7 @@ export function makeJeep(id = 0) {
   }
   cyl(body, 0.035, 1.44, m.steel, 0, 1.98, -0.45, 0, Math.PI / 2);
   // Sitze
-  for (const [x, y, z] of C.VEHICLE.seats) {
+  for (const [x, y, z] of C.VEHICLE.seats.filter((_, i) => i !== C.MG_SEAT.jeep)) {   // Schuetze steht, kein Sitz
     box(body, 0.48, 0.1, 0.48, m.seat, x, y - 0.03, z);
     const back = box(body, 0.48, 0.55, 0.09, m.seat, x, y + 0.27, z - 0.25); back.rotation.x = -0.12;
   }
@@ -196,7 +197,7 @@ export function makeBoat() {
   const ws = box(body, 0.78, 0.38, 0.02, m.glass, 0.05, 1.05, -0.3); ws.rotation.x = -0.35;
   const wheel = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.02, 8, 18), m.dark);
   wheel.position.set(0.3, 0.92, -0.86); wheel.rotation.x = -0.7; body.add(wheel);
-  for (const [x, y, z] of C.BOAT.seats) {
+  for (const [x, y, z] of C.BOAT.seats.filter((_, i) => i !== C.MG_SEAT.boat)) {
     box(body, 0.46, 0.32, 0.44, m.seat, x, y - 0.2, z);
     if (z < 0) box(body, 0.46, 0.4, 0.08, m.seat, x, y + 0.16, z - 0.24);
   }
@@ -285,6 +286,12 @@ export class VehicleView {
     this.T = C.vehicleType(type);
     this.model = type === 'boat' ? makeBoat() : type === 'bike' ? makeBike(mats(), id) : makeJeep(id);
     this.wheelR = this.model.wheelR || 0.42;
+    // Bordgeschuetz
+    if (C.MG_MOUNT[type]) {
+      this.mg = makeMG(type === 'jeep');
+      this.mg.root.position.set(...C.MG_MOUNT[type]);
+      this.model.body.add(this.mg.root);
+    }
     FX ||= new Particles(scene);
     this.prevSpeed = 0; this.accel = 0; this.bounce = 0; this.bounceV = 0;
     this.fxT = 0; this.input = null;
@@ -300,6 +307,29 @@ export class VehicleView {
     this.seats = this.T.seats.map(() => '');
     this.flat = 0;                       // Bitmaske: kaputte Reifen bzw. Motoren
     this.dead = false;
+  }
+
+  /** MG ausrichten: Blickrichtung des Schuetzen (Welt-Gierwinkel wie player.yaw) und Neigung */
+  aimMG(yaw, pitch, dt) {
+    if (!this.mg) return;
+    let ly = yaw + Math.PI - this.s.yaw;
+    ly = Math.atan2(Math.sin(ly), Math.cos(ly));
+    if (this.type === 'boat') ly = THREE.MathUtils.clamp(ly, -1.9, 1.9);   // nicht ins eigene Boot
+    const cur = this.mg.root.rotation.y, d = Math.atan2(Math.sin(ly - cur), Math.cos(ly - cur));
+    this.mg.root.rotation.y = cur + d * Math.min(1, dt * 14);
+    this.mg.pitch.rotation.x += (-THREE.MathUtils.clamp(pitch, -0.35, 0.65) - this.mg.pitch.rotation.x) * Math.min(1, dt * 14);
+  }
+
+  /** Wo der Schuetze steht (Fuesse, Welt): hinter dem MG, dreht mit */
+  gunnerFeet() {
+    const [up, back] = C.MG_STAND[this.type];
+    this.model.root.updateMatrixWorld(true);
+    const w = this.mg.root.localToWorld(new THREE.Vector3(0, up, -back));
+    if (this.type !== 'jeep') return w;
+    // im Jeep: auf der Ladeflaeche bleiben
+    const l = this.model.body.worldToLocal(w);
+    l.x = THREE.MathUtils.clamp(l.x, -0.5, 0.5); l.z = THREE.MathUtils.clamp(l.z, -1.65, -0.15);
+    return this.model.body.localToWorld(l);
   }
 
   /** Strahl gegen den Karosserie-Kasten (nur Gierwinkel), Rueckgabe Abstand oder Infinity */

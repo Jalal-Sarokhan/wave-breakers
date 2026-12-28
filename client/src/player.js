@@ -136,7 +136,7 @@ export class LocalPlayer {
       this.recoil = Math.max(0, this.recoil - dt * (2.2 + this.recoil * 5));
       this.stamina = Math.min(C.STAMINA_MAX, this.stamina + C.STAMINA_REGEN * dt);
       this.vel.set(0, 0); this.moving = false; this.speedNow = 0; this.sprinting = false;
-      this.stance = 'crouch'; this.eye = C.PLAYER_EYE.crouch; this.onGround = true; this.velY = 0;
+      this.stance = 'crouch'; this.eye = this.gunnerEye || C.PLAYER_EYE.crouch; this.onGround = true; this.velY = 0;
       this.swimming = this.diving = this.underwater = false; this.air = Math.min(C.AIR_TIME, this.air + dt * 4);
       this.time += dt;
       return;

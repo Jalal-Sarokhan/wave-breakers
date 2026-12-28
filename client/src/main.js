@@ -449,7 +449,7 @@ net.on('hurt', ({ amt, x, z }) => {
 
 net.on('pshot', ({ id, w, o, e }) => {
   const r = game.remotes.get(id);
-  const spec = C.WEAPONS[w] || C.WEAPONS[0];
+  const spec = w === 'mg' ? C.MOUNTED_MG : C.WEAPONS[w] || C.WEAPONS[0];
   if (!Array.isArray(o) || !Array.isArray(e)) return;
   const from = new THREE.Vector3(...o);
   if (r) { r.model.shootFlash(); }
@@ -541,7 +541,12 @@ function setMyVehicle(m) {
       player.yaw = drive.yaw + Math.PI; player.pitch = -0.12;
       hud.notify(view.type === 'boat' ? 'W/S Gas/Rückwärts · A/D steuern · Leertaste bremsen · F aussteigen'
         : 'W/S Gas/Bremse · A/D lenken · Leertaste Handbremse · F aussteigen', 3);
+    } else if (view.mg && m.seat === C.MG_SEAT[view.type]) {
+      hud.notify('BORD-MG: Linksklick feuern · nicht überhitzen · F aussteigen', 3);
     } else hud.notify('Mitfahrer: du kannst schiessen · F aussteigen', 2.5);
+    const gunner = view.mg && m.seat === C.MG_SEAT[view.type];
+    weapons.mounted = gunner ? { spec: C.MOUNTED_MG, muzzle: view.mg.muzzle } : null;
+    player.gunnerEye = gunner ? C.MG_EYE[view.type] : 0;
     player.inVehicle = true;
     game.firing = false;
     engine.start();
@@ -549,6 +554,7 @@ function setMyVehicle(m) {
     if (prev && player.inVehicle) placeBesideVehicle(game.vehicles.get(prev.id), prev.seat);
     player.inVehicle = false;
     player.stance = 'stand';
+    weapons.mounted = null; player.gunnerEye = 0;
     engine.stop();
   }
 }
@@ -879,6 +885,12 @@ const _q = new THREE.Quaternion(), _v = new THREE.Vector3();
 function seatPose(view, seat) {
   const type = view.type, drive = seat === 0, M = view.model;
   const pos = view.seatWorld(seat).add(_v.set(0, -0.18, 0));
+  if (view.mg && seat === C.MG_SEAT[type]) {
+    // Schuetze am MG: steht (Jeep) bzw. kniet (Boot), Haende an den Griffen, dreht sich mit
+    M.root.updateMatrixWorld(true);
+    return { pos: view.gunnerFeet(), quat: null, gunner: true, stance: type === 'boat' ? 'crouch' : 'stand',
+      opts: { hands: view.mg.grips.map((g) => g.getWorldPosition(new THREE.Vector3())) } };
+  }
   const opts = { drive, sitH: 0.26, lean: 0.05, feet: SEAT_FEET[type === 'bike' && seat === 1 ? 'bike1' : type] || SEAT_FEET.jeep, kneeOut: type === 'bike' ? 0.35 : 0.2 };
   if (type === 'bike') opts.lean = drive ? 0.5 : 0.2;
   if (drive && M.steeringWheel) {
@@ -920,7 +932,8 @@ function updateRemotes(dt) {
       const sp = seatPose(rv[0], rv[1]);
       root.position.copy(sp.pos);
       if (sp.quat) root.quaternion.copy(sp.quat);
-      r.model.animate(dt, 0, sp.quat ? 0 : r.pitch, 'sit', false, 0, sp.opts);
+      if (sp.gunner) { rv[0].aimMG(r.yaw, r.pitch, dt); r.model.animate(dt, 0, 0, sp.stance, false, 0, sp.opts); }
+      else r.model.animate(dt, 0, sp.quat ? 0 : r.pitch, 'sit', false, 0, sp.opts);
     } else if (r.downed) {
       r.model.animate(dt, 0, 0, 'prone');
       r.model.body.rotation.x = -Math.PI / 2 + 0.1;
@@ -1055,12 +1068,15 @@ function frame() {
   if (inVeh) {
     const seat = inVeh.seatWorld(game.myVeh.seat);
     player.pos.set(seat.x, seat.y - 0.18, seat.z);
+    if (weapons.mounted && inVeh.mg) player.pos.copy(inVeh.gunnerFeet());          // hinter dem MG
     engine.update(driver ? drive.speed : inVeh.s.speed, driver ? driveInput.throttle : 0, inVeh.type, driver ? drive.skid || 0 : 0);
   }
   const swim = (player.swimming || !!player.ladder) && !inVeh;      // schwimmt oder klettert: keine Waffe
   const climbing = !!player.ladder && !inVeh;
   weapons.update(dt, game.firing && controls && !driver && !swim, game.aiming && controls && !driver && !swim, alive && !driver && !swim);
-  const fpVisible = alive && player.view === 'first' && !weapons.scoped && !driver && !swim;
+  const fpVisible = alive && player.view === 'first' && !weapons.scoped && !driver && !swim && !weapons.mounted;
+  // eigenes MG folgt der Blickrichtung
+  if (inVeh?.mg && game.myVeh.seat === C.MG_SEAT[inVeh.type]) inVeh.aimMG(player.yaw, player.pitch + player.recoil, dt);
   breakables.update(dt);
   grenades.update(dt);
   player.scoped = weapons.scoped;
@@ -1093,7 +1109,7 @@ function frame() {
       focus = target;
     }
   }
-  if (driver || swim) weapons.holder.visible = false;
+  if (driver || swim || weapons.mounted) weapons.holder.visible = false;
   // Sichtfeld beim Zielen
   const spec = weapons.spec;
   const fov = THREE.MathUtils.lerp(C.FOV_NORMAL, spec.scope ? C.FOV_SCOPE : C.FOV_AIM, weapons.aim) + (player.sprinting ? 6 : 0);
@@ -1112,7 +1128,8 @@ function frame() {
     if (mySeat) {
       localModel.root.position.copy(mySeat.pos);
       if (mySeat.quat) localModel.root.quaternion.copy(mySeat.quat);
-      localModel.animate(dt, 0, mySeat.quat ? 0 : player.pitch, 'sit', false, 0, mySeat.opts);
+      if (mySeat.gunner) localModel.animate(dt, 0, 0, mySeat.stance, false, 0, mySeat.opts);
+      else localModel.animate(dt, 0, mySeat.quat ? 0 : player.pitch, 'sit', false, 0, mySeat.opts);
     } else localModel.animate(dt, player.speedNow, player.pitch, me.downed ? 'prone' : climbing ? 'climb' : swim ? (player.underwater ? 'dive' : 'swim') : player.stance, false,
       Math.atan2(player.vel.x, player.vel.y) - (player.yaw + Math.PI));
   }

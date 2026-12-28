@@ -417,7 +417,12 @@ export class Room {
     if (!p || p.downed || p.dead || this.state !== 'PLAYING') return;
     const e = this.enemies.get(h.e);
     if (!e || e.dying) return;
-    const spec = C.WEAPONS[h.w | 0] || C.WEAPONS[0];
+    let spec = C.WEAPONS[h.w | 0] || C.WEAPONS[0];
+    if (h.w === 'mg') {
+      const v = p.vehicle && this.vehicles.get(p.vehicle);
+      if (!v || p.seat !== C.MG_SEAT[v.type]) return;
+      spec = C.MOUNTED_MG;
+    }
     const head = !!h.head;
     const dmg = Math.min(Number(h.dmg) || 0, spec.damage) * (head ? C.HEADSHOT_MULTIPLIER : 1);
     p.hits++;

@@ -162,7 +162,8 @@ export const VEHICLE = {
   runOverSpeed: 4.5,     // ab hier werden Gegner ueberfahren
   halfW: 0.95, halfL: 2.0,
   // Sitze (lokal: +Z vorne, +X links): Fahrer links vorne, Beifahrer, zwei hinten
-  seats: [[0.42, 0.95, 0.15], [-0.42, 0.95, 0.15], [0.42, 1.0, -0.95], [-0.42, 1.0, -0.95]],
+  // Sitz 2 = Schuetze am Bord-MG (steht hinten in der Mitte)
+  seats: [[0.42, 0.95, 0.15], [-0.42, 0.95, 0.15], [0, 0.8, -1.3], [-0.42, 1.0, -0.95]],
   enterRadius: 3.6,
   occupantDamage: 0.55,  // Mitfahrer sind teilweise gedeckt
 };
@@ -172,7 +173,8 @@ export const BOAT = {
   maxSpeed: 17, maxReverse: 4, accel: 6.5, drag: 0.35, turn: 1.15, hp: 120,
   halfW: 1.25, halfL: 2.9,
   // Sitze (lokal: +Z vorne, +X links): Fahrer an der Konsole, Beifahrer, zwei vorne
-  seats: [[0.32, 0.62, -1.15], [-0.36, 0.62, -1.15], [0.38, 0.6, 0.55], [-0.38, 0.6, 0.55]],
+  // Sitz 2 = Schuetze am Bug-MG (kniet)
+  seats: [[0.32, 0.62, -1.15], [-0.36, 0.62, -1.15], [0, 0.45, 0.9], [-0.38, 0.6, 0.55]],
   enterRadius: 4.5,
   occupantDamage: 0.7,
 };
@@ -187,6 +189,14 @@ export const BIKE = {
 };
 // Reifen (Jeep 4, Motorrad 2) bzw. Aussenborder (Boot 2) lassen sich zerschiessen
 export const TYRE_HP = { jeep: 1, bike: 1, boat: 3 };
+// Bordgeschuetz: Jeep (auf dem Ueberrollbuegel) und Boot (am Bug), bedient von Sitz 2
+export const MOUNTED_MG = { name: 'BORD-MG', sound: 'shot_rifle', mag: 0, fireRate: 0.075, range: 160, damage: 1.4, pellets: 1,
+  spread: 1.4, splash: 0, auto: true, recoil: 0.35, reserve: null, heatPerShot: 0.035, cool: 0.38, lock: 2.2 };
+export const MG_SEAT = { jeep: 2, boat: 2 };
+export const MG_MOUNT = { jeep: [0, 2.02, -0.62], boat: [0, 0.74, 1.55] };
+export const MG_EYE = { jeep: 1.8, boat: 1.0 };
+// Standplatz des Schuetzen relativ zum MG-Drehkranz (dreht mit): [hoch, zurueck]
+export const MG_STAND = { jeep: [-1.4, 0.62], boat: [-0.5, 0.72] };
 export const VEHICLE_NAMES = { jeep: 'Jeep', boat: 'Boot', bike: 'Motorrad' };
 /** Daten je Fahrzeugtyp. */
 export const vehicleType = (type) => (type === 'boat' ? BOAT : type === 'bike' ? BIKE : VEHICLE);

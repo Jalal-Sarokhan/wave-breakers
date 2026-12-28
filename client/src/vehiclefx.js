@@ -189,10 +189,5 @@ export function addBoatDetails(body, m, hullHalfWidth) {
   // Klampe + MG auf Lafette am Bug (nur Deko)
   const cleat = new THREE.Mesh(new THREE.TorusGeometry(0.05, 0.012, 6, 12), m.steel); cleat.position.set(0, 0.6, 2.55); cleat.rotation.x = Math.PI / 2; body.add(cleat);
   cyl(body, 0.04, 0.55, m.dark, 0, 0.45, 1.55);
-  const mg = new THREE.Group(); mg.position.set(0, 0.78, 1.55); body.add(mg);
-  box(mg, 0.12, 0.14, 0.55, m.dark, 0, 0, 0.05);
-  cyl(mg, 0.022, 0.75, m.steel, 0, 0.02, 0.6, Math.PI / 2, 0, 8);
-  box(mg, 0.08, 0.16, 0.16, m.paint, -0.1, -0.02, -0.05);
-  box(mg, 0.03, 0.12, 0.03, m.dark, 0, -0.1, -0.16);
   return { nav, motor2, spray: [new THREE.Vector3(0.9, 0.05, 1.6), new THREE.Vector3(-0.9, 0.05, 1.6)] };
 }
