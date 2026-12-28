@@ -902,8 +902,14 @@ function seatPose(view, seat) {
       opts.hands = [c.clone().addScaledVector(right, 0.17), c.clone().addScaledVector(right, -0.17)];
     }
   }
-  const quat = drive || type === 'bike' ? M.body.getWorldQuaternion(new THREE.Quaternion()) : null;
+  // Becken + Beine immer in Fahrtrichtung (sonst haengen die Beine durch die Tuer)
+  const quat = M.body.getWorldQuaternion(new THREE.Quaternion());
   return { pos, quat, opts };
+}
+/** Blickrichtung relativ zur Fahrtrichtung (fuer den Oberkoerper sitzender Mitfahrer) */
+function relAim(yaw, view) {
+  const a = yaw + Math.PI - view.s.yaw;
+  return Math.atan2(Math.sin(a), Math.cos(a));
 }
 function vehicleOf(id) {
   for (const v of game.vehicles.values()) { const s = v.seats.indexOf(id); if (s >= 0 && !v.dead) return [v, s]; }
@@ -933,7 +939,7 @@ function updateRemotes(dt) {
       root.position.copy(sp.pos);
       if (sp.quat) root.quaternion.copy(sp.quat);
       if (sp.gunner) { rv[0].aimMG(r.yaw, r.pitch, dt); r.model.animate(dt, 0, 0, sp.stance, false, 0, sp.opts); }
-      else r.model.animate(dt, 0, sp.quat ? 0 : r.pitch, 'sit', false, 0, sp.opts);
+      else { sp.opts.aimYaw = relAim(r.yaw, rv[0]); r.model.animate(dt, 0, sp.opts.drive ? 0 : r.pitch, 'sit', false, 0, sp.opts); }
     } else if (r.downed) {
       r.model.animate(dt, 0, 0, 'prone');
       r.model.body.rotation.x = -Math.PI / 2 + 0.1;
@@ -1129,7 +1135,7 @@ function frame() {
       localModel.root.position.copy(mySeat.pos);
       if (mySeat.quat) localModel.root.quaternion.copy(mySeat.quat);
       if (mySeat.gunner) localModel.animate(dt, 0, 0, mySeat.stance, false, 0, mySeat.opts);
-      else localModel.animate(dt, 0, mySeat.quat ? 0 : player.pitch, 'sit', false, 0, mySeat.opts);
+      else { mySeat.opts.aimYaw = relAim(player.yaw, inVeh); localModel.animate(dt, 0, mySeat.opts.drive ? 0 : player.pitch, 'sit', false, 0, mySeat.opts); }
     } else localModel.animate(dt, player.speedNow, player.pitch, me.downed ? 'prone' : climbing ? 'climb' : swim ? (player.underwater ? 'dive' : 'swim') : player.stance, false,
       Math.atan2(player.vel.x, player.vel.y) - (player.yaw + Math.PI));
   }

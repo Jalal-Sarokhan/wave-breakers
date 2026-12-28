@@ -299,6 +299,14 @@ export function makeRealSoldier(opts = {}) {
       const sy = sit ? seat.sitH + 0.42 : crouch ? 1.06 : 1.4;
       if (!dead) rifleHolder.position.set(-0.15 + run * 0.05, sy - run * 0.14, 0.04 + run * 0.06);
       if (!dead) rifleHolder.rotation.set(-THREE.MathUtils.clamp(aimPitch, -0.9, 0.9) * (1 - run) + run * 0.55, 0.05 + run * 0.45, run * 0.25);
+      // sitzender Mitfahrer: Becken bleibt im Sitz, nur Oberkoerper + Waffe drehen zum Ziel
+      const aimYaw = sit && !seat.hands ? THREE.MathUtils.clamp(seat.aimYaw || 0, -1.7, 1.7) : 0;
+      if (aimYaw) {
+        const rp = rifleHolder.position, c = Math.cos(aimYaw), s2 = Math.sin(aimYaw);
+        rifleHolder.position.set(rp.x * c + rp.z * s2, rp.y, -rp.x * s2 + rp.z * c);
+        rifleHolder.rotation.order = 'YXZ';
+        rifleHolder.rotation.y += aimYaw;
+      } else rifleHolder.rotation.order = 'XYZ';
       if (!dead && !swim && !climb && !holding && B.spine) B.spine.rotation.x += -aimPitch * 0.3;
       // Unterkoerper drehen, Wirbelsaeule gegendrehen
       char.rotation.y = Math.PI + state.twist;
@@ -345,6 +353,13 @@ export function makeRealSoldier(opts = {}) {
       }
       char.updateMatrixWorld(true);
       rifleHolder.updateMatrixWorld(true);
+      if (aimYaw) {
+        char.updateMatrixWorld(true);
+        const up = new THREE.Vector3(0, 1, 0).applyQuaternion(body.getWorldQuaternion(new THREE.Quaternion()));
+        rotateBoneWorld(B.spine0, up, aimYaw * 0.3);
+        rotateBoneWorld(B.spine, up, aimYaw * 0.35);
+        rotateBoneWorld(B.spine2, up, aimYaw * 0.35);
+      }
       if (sit) {
         // sitzen: Fuesse in den Fussraum bzw. auf die Rasten, Knie nach vorne-oben
         for (const [up, leg, foot, k, sx] of [[B.rUp, B.rLeg, B.rFoot, 1, -1], [B.lUp, B.lLeg, B.lFoot, 0, 1]]) {
