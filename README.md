@@ -123,5 +123,6 @@ Dann <http://localhost:5173> öffnen. Mitspieler im selben WLAN kommen über
 |---|---|---|
 | Soldat (Modell + Animationen Idle/Walk/Run) | three.js-Beispielmodell `Soldier.glb`, Charakter und Animationen von [Mixamo](https://www.mixamo.com) | Mixamo-Nutzungsbedingungen (frei in eigenen Spielen nutzbar) |
 | Repetiergewehr, Munitionskiste, Fass, Felsen; Texturen für Boden, Gebirge, Schnee, Ziegel, Putz, Dachziegel, Beton, Wellblech, Holz | [Poly Haven](https://polyhaven.com) | CC0 (gemeinfrei) |
+| MP, Schrotflinte, Raketenwerfer | selbst modelliert (`client/src/guns.js`) nach echten Vorbildern (MP5, Vorderschaft-Repetierflinte, RPG-7); Walnuss-, Metall- und Oliv-Texturen von Poly Haven | CC0 |
 | Bäume und Büsche (inkl. Rinden- und Blatt-Texturen) | [ez-tree](https://github.com/dgreenheck/ez-tree) von Daniel Greenheck | MIT |
 | Sounds und Musik | aus dem Original-Spiel (selbst erzeugt) | — |

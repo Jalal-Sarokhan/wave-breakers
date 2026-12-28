@@ -5,6 +5,7 @@ import { rayWorld } from '../../shared/world.js';
 import { audio } from './audio.js';
 import { tracer, particles, explosion, rocket } from './effects.js';
 import { assets } from './assets.js';
+import { makeGun } from './guns.js';
 
 /** Strahl gegen einen stehenden Zylinder (Gegner-Trefferzone). Gibt Abstand oder Infinity. */
 function rayEnemy(o, d, e) {
@@ -120,6 +121,7 @@ export class Weapons {
     }
     this.mags[i]--;
     this.cooldown = spec.fireRate;
+    this.shotRecently = true;
     this.kick = 1;
     g.player.recoil += THREE.MathUtils.degToRad(spec.recoil) * (1 - 0.4 * this.aim);
     audio.play(spec.sound, 0.55);
@@ -200,6 +202,24 @@ export class Weapons {
     const h = this.holder;
     while (h.children.length) h.remove(h.children[0]);
     const spec = this.spec;
+    this.gun = null;
+    if (assets.rifle) {
+      // realistische Modelle (guns.js): Kolben 0,25 m hinter dem Halte-Punkt
+      const gun = makeGun(spec.name);
+      gun.group.position.set(gun.view.x, gun.view.y, 0.25 + gun.view.z);
+      gun.group.traverse((o) => { if (o.isMesh) { o.castShadow = false; o.renderOrder = 10; } });
+      h.add(gun.group);
+      this.gun = gun;
+      this.gripR = gun.gripR;
+      this.gripL = gun.gripL;
+      const flash = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 6),
+        new THREE.MeshBasicMaterial({ color: 0xffd27a, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
+      flash.position.z = -0.03;
+      gun.muzzle.add(flash);
+      this.flash = flash;
+      this.muzzleLocal = null;
+      return;
+    }
     // etwas heller + Eigenleuchten, sonst wirkt die Waffe vor der Kamera fast schwarz
     const mat = (c) => new THREE.MeshLambertMaterial({ color: c, emissive: c, emissiveIntensity: 0.35 });
     const body = mat(new THREE.Color(spec.color).lerp(new THREE.Color(0x8a8f98), 0.45).getHex());
@@ -260,13 +280,15 @@ export class Weapons {
   }
 
   muzzleWorld() {
+    if (this.gun) { this.holder.updateMatrixWorld(true); return this.gun.muzzle.getWorldPosition(new THREE.Vector3()); }
     return this.holder.localToWorld(this.muzzleLocal.clone());
   }
 
   animateView(dt) {
     const p = this.game.player;
     const h = this.holder;
-    const hip = new THREE.Vector3(0.13, -0.19, -0.12), ads = new THREE.Vector3(0, -0.065 - (this.spec.scope ? 0.05 : 0), -0.13);
+    const sightY = this.gun ? this.gun.sightY + this.gun.view.y : 0.04 + (this.spec.scope ? 0.05 : 0);
+    const hip = new THREE.Vector3(0.13, -0.19, -0.12), ads = new THREE.Vector3(0, -0.025 - sightY, -0.13);
     const pos = hip.lerp(ads, this.aim);
     const t = performance.now() / 1000;
     const bob = p.moving && p.onGround ? 1 : 0;
@@ -281,6 +303,17 @@ export class Weapons {
     h.position.copy(pos);
     h.rotation.set(this.kick * 0.12 + (p.sprinting ? -0.3 : 0) - p.swayY * 0.6, (p.sprinting ? 0.5 : 0) - p.swayX * 0.8, -p.swayX * 0.6 + Math.sin(p.bob * 0.5) * 0.02 * wk);
     h.visible = !this.scoped && p.view === 'first';
+    if (this.gun?.pump) {
+      // Repetieren: kurz nach dem Schuss Vorderschaft zurueck und wieder vor (linke Hand geht mit)
+      const prog = 1 - Math.max(0, this.cooldown) / this.spec.fireRate;
+      const k = this.shotRecently && prog > 0.12 && prog < 0.85 ? Math.sin(((prog - 0.12) / 0.73) * Math.PI) : 0;
+      this.gun.pump.position.z = k * 0.085;
+      if (prog >= 0.85) this.shotRecently = false;
+    }
+    if (this.gun?.warhead) {
+      const loaded = this.mags[this.index] > 0 || (this.reloading > 0 && this.reloading < this.spec.reload * 0.45);
+      this.gun.warhead.visible = loaded;
+    }
     this.flash.material.opacity = this.kick > 0.6 ? 1 : 0;
     this.flash.scale.setScalar(0.7 + Math.random() * 0.8);
   }

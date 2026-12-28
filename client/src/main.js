@@ -308,6 +308,7 @@ net.on('snap', (s) => {
     if (!r) r = addRemote(id, meta);
     Object.assign(r.target, { x, y, z, yaw, pitch });
     Object.assign(r, { stance, w, hp, downed: !!downed, dead: !!dead, revive, sprint: !!sprint });
+    r.model.setWeapon?.(C.WEAPONS[w]?.name || 'GEWEHR');
   }
   for (const id of [...game.remotes.keys()]) if (!seenP.has(id)) removeRemote(id);
 
@@ -460,7 +461,7 @@ function removeRemote(id) {
 function addEnemy(id, x, y, z, w, maxHp, scale) {
   const boss = w === -1;
   const spec = boss ? C.BOSS.weapon : C.ENEMY_WEAPONS[w];
-  const model = makeFigure({ body: spec.body, gun: spec.gun, gunLen: spec.gunLen, boss, scale, scope: spec.name === 'SCHARFSCHÜTZE' });
+  const model = makeFigure({ body: spec.body, gun: spec.gun, gunLen: spec.gunLen, boss, scale, scope: spec.name === 'SCHARFSCHÜTZE', weapon: spec.name });
   const bar = makeHpBar(boss ? 1.1 : 0.9);
   bar.group.position.y = 2.35;
   model.root.add(bar.group);
@@ -792,6 +793,7 @@ function frame() {
   // eigene Figur (nur in 3rd-Person sichtbar)
   if (localModel) {
     localModel.root.visible = player.view === 'third' && !me.dead;
+    localModel.setWeapon?.(weapons.spec.name);
     localModel.root.position.copy(player.pos);
     localModel.root.rotation.set(0, player.yaw + Math.PI, 0);
     localModel.animate(dt, player.speedNow, player.pitch, me.downed ? 'prone' : player.stance);

@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { assets } from './assets.js';
+import { makeGun } from './guns.js';
 
 const HEIGHT = 1.82;                 // Koerpergroesse in Metern
 const RIFLE_LEN = 1.12;
@@ -106,25 +107,26 @@ export function makeRealSoldier(opts = {}) {
   mixer.update(Math.random() * 2);
   const weights = { idle: 1, walk: 0, run: 0 };
 
-  // Gewehr (Poly Haven) - liegt entlang +X im Original, Lauf am +X-Ende
-  const rifle = assets.rifle.clone(true);
-  const rs = RIFLE_LEN / m.rifleLen;
-  rifle.scale.setScalar(rs);
-  rifle.rotation.y = -Math.PI / 2;         // +X -> +Z (nach vorne)
-  rifle.position.z = -m.rifleMinX * rs;    // Kolben-Ende an den Ursprung
-  if (!opts.scope) rifle.traverse((o) => { if (/scope/i.test(o.name)) o.visible = false; });
-  const rifleHolder = new THREE.Group();   // Ursprung = Kolben an der Schulter
-  rifleHolder.add(rifle);
+  // Waffe (guns.js): Kolben am Ursprung des Halters = rechte Schulter, Lauf nach vorne (+Z)
+  const rifleHolder = new THREE.Group();
   body.add(rifleHolder);
-  const muzzle = new THREE.Object3D();
-  muzzle.position.set(0, 0.05, RIFLE_LEN + 0.03);
-  rifleHolder.add(muzzle);
   const flash = new THREE.Mesh(new THREE.SphereGeometry(0.09, 8, 6),
     new THREE.MeshBasicMaterial({ color: 0xffdc64, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending }));
-  muzzle.add(flash);
-  // Griffpunkte: rechte Hand am Pistolengriff/Abzug, linke Hand vorne am Handschutz
-  const gripR = new THREE.Object3D(); gripR.position.set(0.0, -0.06, 0.3); rifleHolder.add(gripR);
-  const gripL = new THREE.Object3D(); gripL.position.set(0.0, -0.035, 0.64); rifleHolder.add(gripL);
+  let gun = null, gripR = null, gripL = null, gunName = null;
+  const muzzle = new THREE.Object3D();      // folgt der Muendung der aktuellen Waffe
+  function setWeapon(name) {
+    if (name === gunName) return;
+    gunName = name;
+    if (gun) rifleHolder.remove(gun.group);
+    gun = makeGun(name);
+    gun.group.rotation.y = Math.PI;           // Modelle zeigen nach -Z -> umdrehen
+    gun.group.position.set(-gun.view.x, gun.view.y * 0.8, -gun.view.z);   // RPG liegt auf der Schulter
+    rifleHolder.add(gun.group);
+    gun.muzzle.add(muzzle);
+    muzzle.add(flash);
+    gripR = gun.gripR; gripL = gun.gripL;
+  }
+  setWeapon(opts.weapon || (opts.scope ? 'SCHARFSCHÜTZE' : 'GEWEHR'));
 
   root.scale.setScalar(opts.scale ?? 1);
   const state = { flash: 0, muzzle: 0, speed: 0 };
@@ -142,7 +144,7 @@ export function makeRealSoldier(opts = {}) {
   }
 
   return {
-    root, body, muzzle, head: B.head, arms: rifleHolder, spine: B.spine,
+    root, body, muzzle, head: B.head, arms: rifleHolder, spine: B.spine, setWeapon,
     animate(dt, speed, aimPitch = 0, stance = 'stand', dead = false) {
       state.speed += (speed - state.speed) * Math.min(1, dt * 8);
       blendTo(dt, dead ? 0 : state.speed);
