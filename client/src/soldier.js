@@ -60,6 +60,90 @@ export function solveIK(upper, lower, end, target, pole) {
   aimBone(lower, _h, goal.clone());
 }
 
+
+// ---------------------------------------------------------------- Tarnmuster
+// Je Gegnertyp ein eigenes Muster (man erkennt den Typ weiterhin von weitem).
+const CAMO = {
+  GEWEHR: [0x5b6340, 0x3e4a2c, 0x6e5a3c, 0x23251d],          // Wald
+  SMG: [0xb8a27a, 0x9a845c, 0x7a6a4c, 0xd0c09a],             // Wueste
+  SCHROTFLINTE: [0x6a5236, 0x4a3a26, 0x7a6a44, 0x2a241a],    // Braun/Dschungel
+  'SCHARFSCHÜTZE': [0x4a5a32, 0x33422a, 0x5f6e3c, 0x232c1a], // Tarngruen
+  RAKETE: [0x8a8c8e, 0x5a5c60, 0x3a3c40, 0xa8aaac],          // Stadt
+  'BOSS-KANONE': [0x2a2430, 0x3e2c4a, 0x17141b, 0x4a3a56],    // Nacht
+};
+function camoPalette(opts) {
+  if (opts.player) {
+    const pc = new THREE.Color(opts.body ?? 0x3fa9f5);
+    return CAMO.GEWEHR.map((c, i) => new THREE.Color(c).lerp(pc, i === 1 ? 0.45 : 0.18));
+  }
+  return (CAMO[opts.weapon] || CAMO.GEWEHR).map((c) => new THREE.Color(c));
+}
+function camoMaterial(base, palette, scale) {
+  const mat = base.clone();
+  mat.color.set(0xffffff);
+  mat.roughness = 0.85;
+  mat.metalness = 0.05;
+  const uniforms = {
+    uC0: { value: palette[0] }, uC1: { value: palette[1] }, uC2: { value: palette[2] }, uC3: { value: palette[3] },
+    uCamoScale: { value: scale },
+  };
+  mat.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, uniforms);
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vCamoPos;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvCamoPos = position;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>
+        varying vec3 vCamoPos;
+        uniform vec3 uC0; uniform vec3 uC1; uniform vec3 uC2; uniform vec3 uC3; uniform float uCamoScale;
+        float ch(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
+        float cn(vec3 p) { vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+          return mix(mix(mix(ch(i), ch(i + vec3(1,0,0)), f.x), mix(ch(i + vec3(0,1,0)), ch(i + vec3(1,1,0)), f.x), f.y),
+                     mix(mix(ch(i + vec3(0,0,1)), ch(i + vec3(1,0,1)), f.x), mix(ch(i + vec3(0,1,1)), ch(i + vec3(1,1,1)), f.x), f.y), f.z); }`)
+      .replace('#include <map_fragment>', `#include <map_fragment>
+        {
+          vec3 q = vCamoPos * uCamoScale;
+          float a = cn(q) * 0.65 + cn(q * 2.3 + 7.1) * 0.35;
+          float b = cn(q * 1.7 + 19.3) * 0.6 + cn(q * 3.9 + 3.3) * 0.4;
+          vec3 camo = uC0;
+          camo = mix(camo, uC1, step(0.52, a));
+          camo = mix(camo, uC2, step(0.6, b) * (1.0 - step(0.62, a)));
+          camo = mix(camo, uC3, step(0.7, a) * step(0.45, b));
+          float lum = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+          diffuseColor.rgb = camo * (0.45 + 0.75 * lum);   // Details der Original-Textur bleiben sichtbar
+        }`);
+  };
+  mat.customProgramCacheKey = () => 'soldier-camo';
+  return mat;
+}
+
+/** Bone um die Welt-Hochachse drehen (fuer Oberkoerper-Drehung). */
+const _wq = new THREE.Quaternion(), _pq2 = new THREE.Quaternion(), _up = new THREE.Vector3(0, 1, 0);
+function rotateBoneWorld(bone, axis, angle) {
+  if (!bone || !angle) return;
+  bone.parent.getWorldQuaternion(_pq2);
+  _wq.setFromAxisAngle(axis, angle);
+  const local = _pq2.clone().invert().multiply(_wq).multiply(_pq2);
+  bone.quaternion.premultiply(local);
+}
+
+/** Ausruestung (Rucksack, Taschen, Antenne) fest an einen Knochen haengen, Masse in Koerper-Metern. */
+function attachGear(body, bone, build) {
+  body.updateMatrixWorld(true);
+  const g = new THREE.Group();
+  build(g);
+  const bw = new THREE.Vector3(), bq = new THREE.Quaternion(), bs = new THREE.Vector3();
+  bone.matrixWorld.decompose(bw, bq, bs);
+  const bodyQ = body.getWorldQuaternion(new THREE.Quaternion());
+  g.position.copy(bone.worldToLocal(body.localToWorld(new THREE.Vector3())));
+  g.quaternion.copy(bq.clone().invert().multiply(bodyQ));
+  const bodyS = body.getWorldScale(new THREE.Vector3());
+  g.scale.set(bodyS.x / bs.x, bodyS.y / bs.y, bodyS.z / bs.z);
+  bone.add(g);
+  g.traverse((o) => { if (o.isMesh) { o.castShadow = true; } });
+  return g;
+}
+
 // ---------------------------------------------------------------- Soldat
 export function makeRealSoldier(opts = {}) {
   const m = measure();
@@ -73,24 +157,29 @@ export function makeRealSoldier(opts = {}) {
   char.rotation.y = Math.PI;               // Modell schaut nach -Z -> umdrehen (+Z = vorne)
   body.add(char);
 
-  // Material pro Figur (Toenung je Gegnertyp + Treffer-Aufblitzen)
-  // weisse Ruestung -> Tarnfarbe: Oliv als Grundton, dazu die Typ-/Spielerfarbe
-  const tint = new THREE.Color(opts.boss ? 0x4a2a5c : 0x7a8058)
-    .lerp(new THREE.Color(opts.body ?? 0x7a8058), opts.boss ? 0.3 : opts.player ? 0.45 : 0.3);
+  // Material pro Figur: Tarnmuster je Gegnertyp, dunkle Schutzbrille statt Sci-Fi-Visier
+  const palette = camoPalette(opts);
   const mats = [];
   char.traverse((o) => {
     if (!o.isMesh) return;
     o.castShadow = true;
     o.frustumCulled = false;
-    o.material = o.material.clone();
-    if (!/visor/i.test(o.material.name)) o.material.color.copy(tint);
-    else if (opts.boss) { o.material.emissive = new THREE.Color(0xff2040); o.material.emissiveIntensity = 0.8; }
+    if (/visor/i.test(o.material.name)) {
+      o.material = new THREE.MeshStandardMaterial({ color: 0x0d1014, metalness: 0.6, roughness: 0.12, envMapIntensity: 1.5 });
+      if (opts.boss) { o.material.emissive = new THREE.Color(0xff2040); o.material.emissiveIntensity = 0.8; }
+      o.material.name = 'visor';
+    } else {
+      // Mesh-Einheiten -> Meter: Geometrie-Hoehe entspricht der Koerpergroesse; ca. 3 Flecken pro Meter
+      if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
+      const gb = o.geometry.boundingBox;
+      const unitsPerMeter = Math.max(gb.max.x - gb.min.x, gb.max.y - gb.min.y, gb.max.z - gb.min.z) / HEIGHT;
+      o.material = camoMaterial(o.material, palette, 3.2 / unitsPerMeter);
+    }
     mats.push(o.material);
   });
-
   const bone = (n) => char.getObjectByName(`mixamorig${n}`) || char.getObjectByName(`mixamorig:${n}`);
   const B = {
-    hips: bone('Hips'), spine: bone('Spine1'), spine2: bone('Spine2'), head: bone('Head'),
+    hips: bone('Hips'), spine0: bone('Spine'), spine: bone('Spine1'), spine2: bone('Spine2'), head: bone('Head'),
     rArm: bone('RightArm'), rFore: bone('RightForeArm'), rHand: bone('RightHand'),
     lArm: bone('LeftArm'), lFore: bone('LeftForeArm'), lHand: bone('LeftHand'),
     rUp: bone('RightUpLeg'), rLeg: bone('RightLeg'), rFoot: bone('RightFoot'),
@@ -106,6 +195,28 @@ export function makeRealSoldier(opts = {}) {
   actions.idle.setEffectiveWeight(1);
   mixer.update(Math.random() * 2);
   const weights = { idle: 1, walk: 0, run: 0 };
+
+  // ---- Ausruestung: Rucksack mit Schlafrolle + Antenne, Magazintaschen an der Weste
+  const fabric = new THREE.MeshStandardMaterial({ color: palette[1].clone().multiplyScalar(0.9), roughness: 0.95 });
+  const fabric2 = new THREE.MeshStandardMaterial({ color: palette[0].clone().multiplyScalar(0.8), roughness: 0.95 });
+  const strap = new THREE.MeshStandardMaterial({ color: 0x1e1f1a, roughness: 0.9 });
+  const gearMesh = (g, geo, mm, x, y, z) => { const o = new THREE.Mesh(geo, mm); o.position.set(x, y, z); g.add(o); return o; };
+  if (B.spine2) {
+    attachGear(body, B.spine2, (g) => {
+      gearMesh(g, new THREE.BoxGeometry(0.34, 0.42, 0.18), fabric, 0, 1.3, -0.24);
+      gearMesh(g, new THREE.BoxGeometry(0.28, 0.16, 0.06), fabric2, 0, 1.2, -0.35);
+      const roll = gearMesh(g, new THREE.CylinderGeometry(0.07, 0.07, 0.38, 12).rotateZ(Math.PI / 2), fabric2, 0, 1.56, -0.24);
+      roll.castShadow = true;
+      gearMesh(g, new THREE.CylinderGeometry(0.004, 0.004, 0.65, 5), strap, 0.13, 1.82, -0.28);
+      for (const sx of [-1, 1]) gearMesh(g, new THREE.BoxGeometry(0.04, 0.46, 0.02), strap, sx * 0.1, 1.33, 0.14);
+    });
+  }
+  if (B.spine) {
+    attachGear(body, B.spine, (g) => {
+      for (const x of [-0.11, 0, 0.11]) gearMesh(g, new THREE.BoxGeometry(0.085, 0.12, 0.05), fabric, x, 1.13, 0.17);
+      gearMesh(g, new THREE.BoxGeometry(0.36, 0.05, 0.26), strap, 0, 1.0, 0.0);
+    });
+  }
 
   // Waffe (guns.js): Kolben am Ursprung des Halters = rechte Schulter, Lauf nach vorne (+Z)
   const rifleHolder = new THREE.Group();
@@ -129,7 +240,7 @@ export function makeRealSoldier(opts = {}) {
   setWeapon(opts.weapon || (opts.scope ? 'SCHARFSCHÜTZE' : 'GEWEHR'));
 
   root.scale.setScalar(opts.scale ?? 1);
-  const state = { flash: 0, muzzle: 0, speed: 0 };
+  const state = { flash: 0, muzzle: 0, speed: 0, twist: 0, flinch: 0, drop: 0 };
   const tmpT = new THREE.Vector3(), tmpP = new THREE.Vector3();
 
   function blendTo(dt, speed) {
@@ -139,14 +250,20 @@ export function makeRealSoldier(opts = {}) {
       weights[n] += ((n === target ? 1 : 0) - weights[n]) * k;
       actions[n].setEffectiveWeight(weights[n]);
     }
-    actions.walk.timeScale = THREE.MathUtils.clamp(speed / 1.8, 0.6, 1.8);
+    actions.walk.timeScale = THREE.MathUtils.clamp(speed / 1.8, 0.6, 1.8) * (state.back ? -1 : 1);
     actions.run.timeScale = THREE.MathUtils.clamp(speed / 5.5, 0.7, 1.5);
   }
 
   return {
     root, body, muzzle, head: B.head, arms: rifleHolder, spine: B.spine, setWeapon,
-    animate(dt, speed, aimPitch = 0, stance = 'stand', dead = false) {
+    animate(dt, speed, aimPitch = 0, stance = 'stand', dead = false, moveAngle = 0) {
       state.speed += (speed - state.speed) * Math.min(1, dt * 8);
+      // Laufrichtung relativ zur Blickrichtung: Beine laufen dorthin, Oberkoerper bleibt beim Ziel
+      let want = dead || state.speed < 0.6 ? 0 : Math.atan2(Math.sin(moveAngle), Math.cos(moveAngle));
+      state.back = Math.abs(want) > 1.95;
+      if (state.back) want -= Math.sign(want) * Math.PI;
+      want = THREE.MathUtils.clamp(want, -1.2, 1.2);
+      state.twist += (want - state.twist) * Math.min(1, dt * 7);
       blendTo(dt, dead ? 0 : state.speed);
       mixer.update(dt);
       const crouch = stance === 'crouch';
@@ -158,9 +275,30 @@ export function makeRealSoldier(opts = {}) {
       // Beim Rennen: Gewehr gesenkt und schraeg vor dem Koerper ("low ready").
       const run = weights.run;
       const sy = crouch ? 1.06 : 1.4;
-      rifleHolder.position.set(-0.15 + run * 0.05, sy - run * 0.14, 0.04 + run * 0.06);
-      rifleHolder.rotation.set(-THREE.MathUtils.clamp(aimPitch, -0.9, 0.9) * (1 - run) + run * 0.55, 0.05 + run * 0.45, run * 0.25);
+      if (!dead) rifleHolder.position.set(-0.15 + run * 0.05, sy - run * 0.14, 0.04 + run * 0.06);
+      if (!dead) rifleHolder.rotation.set(-THREE.MathUtils.clamp(aimPitch, -0.9, 0.9) * (1 - run) + run * 0.55, 0.05 + run * 0.45, run * 0.25);
       if (!dead && B.spine) B.spine.rotation.x += -aimPitch * 0.3;
+      // Unterkoerper drehen, Wirbelsaeule gegendrehen
+      char.rotation.y = Math.PI + state.twist;
+      char.updateMatrixWorld(true);
+      if (state.twist) {
+        rotateBoneWorld(B.spine0, _up, -state.twist * 0.4);
+        rotateBoneWorld(B.spine, _up, -state.twist * 0.35);
+        rotateBoneWorld(B.spine2, _up, -state.twist * 0.25);
+      }
+      // Treffer: kurzes Zusammenzucken
+      if (state.flinch > 0) {
+        state.flinch = Math.max(0, state.flinch - dt * 5);
+        const right = new THREE.Vector3(1, 0, 0).applyQuaternion(body.getWorldQuaternion(new THREE.Quaternion()));
+        rotateBoneWorld(B.spine2, right, Math.sin(state.flinch * Math.PI) * 0.35);
+      }
+      // Tot: Waffe faellt aus den Haenden
+      if (dead) {
+        state.drop = Math.min(1, state.drop + dt * 2.5);
+        const d = state.drop * state.drop;
+        rifleHolder.position.lerp(new THREE.Vector3(-0.35, 0.06, 0.55), d);
+        rifleHolder.rotation.set(rifleHolder.rotation.x * (1 - d), 1.2 * d, 1.45 * d);
+      }
       char.updateMatrixWorld(true);
       rifleHolder.updateMatrixWorld(true);
       if (crouch) {
@@ -183,14 +321,15 @@ export function makeRealSoldier(opts = {}) {
       if (state.flash > 0) {
         state.flash = Math.max(0, state.flash - dt);
         const k = (state.flash / 0.15) * 0.7;
-        for (const mm of mats) if (!/visor/i.test(mm.name)) mm.emissive.setRGB(k, k * 0.9, k * 0.9);
+        for (const mm of mats) if (mm.name !== 'visor') mm.emissive.setRGB(k, k * 0.9, k * 0.9);
       }
     },
     shootFlash(color = 0xffdc64) { flash.material.color.setHex(color); state.muzzle = 0.08; },
-    hitFlash() { state.flash = 0.15; },
+    hitFlash() { state.flash = 0.15; state.flinch = 1; },
     dispose() {
       mixer.stopAllAction();
       for (const mm of mats) mm.dispose();
+      fabric.dispose(); fabric2.dispose(); strap.dispose();
     },
   };
 }

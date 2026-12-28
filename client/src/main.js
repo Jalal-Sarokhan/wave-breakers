@@ -339,6 +339,8 @@ net.on('ekill', (k) => {
     game.enemies.delete(k.e);
     e.dying = true;
     e.dieT = 0;
+    e.dieDir = Math.random() < 0.6 ? -1 : 1;           // meist nach hinten, manchmal nach vorne
+    e.dieRoll = (Math.random() - 0.5) * 0.7;
     e.hpBar.set(1);
     game.dying.push(e);
     particles(new THREE.Vector3(e.x, e.y + 1, e.z), 0xff7828, 10, 4, 0.08);
@@ -686,7 +688,8 @@ function updateRemotes(dt) {
       r.model.body.rotation.x = -Math.PI / 2 + 0.1;
       r.model.body.position.set(0, 0.3, 0.8);
     } else {
-      r.model.animate(dt, r.speed, r.pitch, r.stance);
+      const mv = Math.atan2(r.pos.x - before.x, r.pos.z - before.z) - (r.yaw + Math.PI);
+      r.model.animate(dt, r.speed, r.pitch, r.stance, false, mv);
     }
     r.tag.position.y = r.downed ? 0.9 : r.stance === 'prone' ? 0.9 : r.stance === 'crouch' ? 1.6 : 2.25;
     r.tag.material.color.setHex(r.downed ? 0xff6655 : 0xffffff);
@@ -705,7 +708,8 @@ function updateEnemies(dt) {
     const sp = Math.hypot(e.x - px, e.z - pz) / Math.max(dt, 1e-3);
     e.model.root.position.set(e.x, e.y, e.z);
     e.model.root.rotation.y = e.yaw;
-    e.model.animate(dt, e.moving ? Math.max(sp, 1.5) : sp, e.aim);
+    const mvA = sp > 0.3 ? Math.atan2(e.x - px, e.z - pz) - e.yaw : 0;
+    e.model.animate(dt, e.moving ? Math.max(sp, 1.5) : sp, e.aim, 'stand', false, mvA);
     // Schritte naher Gegner hoeren
     if (e.moving) {
       e.stepT -= dt;
@@ -718,12 +722,18 @@ function updateEnemies(dt) {
   for (let i = game.dying.length - 1; i >= 0; i--) {
     const e = game.dying[i];
     e.dieT += dt;
-    const k = Math.min(1, e.dieT / 0.45);
-    const bounce = k < 1 ? 1 - Math.pow(1 - k, 3) : 1;
     e.model.animate(dt, 0, 0, 'stand', true);
-    e.model.body.rotation.x = -bounce * Math.PI / 2;
-    if (e.dieT > 1.6) e.model.root.position.y = e.y - (e.dieT - 1.6) * 2.2 * e.scale;
-    if (e.dieT > 2.7) { scene.remove(e.model.root); e.model.dispose(); game.dying.splice(i, 1); }
+    // 1) Knie knicken ein (0-0,3 s), 2) Sturz mit Beschleunigung und kleinem Nachfedern, 3) liegen bleiben
+    const knees = Math.min(1, e.dieT / 0.3);
+    const f = THREE.MathUtils.clamp((e.dieT - 0.18) / 0.55, 0, 1);
+    const fall = f * f * (f < 0.85 ? 1 : 1 + Math.sin((f - 0.85) / 0.15 * Math.PI) * 0.04);
+    const b = e.model.body;
+    b.position.y = -0.35 * knees * (1 - f * 0.6);
+    b.position.z = e.dieDir * -0.25 * f;
+    b.rotation.x = e.dieDir * fall * (Math.PI / 2 - 0.08);
+    b.rotation.z = e.dieRoll * fall;
+    if (e.dieT > 3.2) e.model.root.position.y = e.y - (e.dieT - 3.2) * 1.6 * e.scale;
+    if (e.dieT > 4.4) { scene.remove(e.model.root); e.model.dispose(); game.dying.splice(i, 1); }
   }
 }
 
@@ -796,7 +806,8 @@ function frame() {
     localModel.setWeapon?.(weapons.spec.name);
     localModel.root.position.copy(player.pos);
     localModel.root.rotation.set(0, player.yaw + Math.PI, 0);
-    localModel.animate(dt, player.speedNow, player.pitch, me.downed ? 'prone' : player.stance);
+    localModel.animate(dt, player.speedNow, player.pitch, me.downed ? 'prone' : player.stance, false,
+      Math.atan2(player.vel.x, player.vel.y) - (player.yaw + Math.PI));
   }
 
   audio.listener = { x: camera.position.x, y: camera.position.y, z: camera.position.z };
