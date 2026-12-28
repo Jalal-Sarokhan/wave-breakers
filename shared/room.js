@@ -797,6 +797,14 @@ export class Room {
       }
     }
     if (dist <= C.ENEMY_ATTACK_RANGE * e.scale && Math.abs(p.y - e.y) < 1.5) {
+      // Nahkampf nur ohne Wand dazwischen (vorher ging der Schlag durch Hauswaende)
+      e.meleeTimer = (e.meleeTimer || 0) - dt;
+      if (e.meleeTimer <= 0) {
+        e.meleeLos = lineOfSight(this.layout, e.x, e.y + 1.0, e.z, p.x, p.y + 1.0, p.z) &&
+          lineOfSight(this.layout, e.x, e.y + 0.5, e.z, p.x, p.y + 0.5, p.z);
+        e.meleeTimer = 0.2;
+      }
+      if (!e.meleeLos) { e.attackTimer = Math.max(e.attackTimer, 0.3); return; }
       e.attackTimer -= dt;
       if (e.attackTimer <= 0) {
         this.damagePlayer(p, C.ENEMY_DAMAGE, e);
