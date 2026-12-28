@@ -1,13 +1,14 @@
 // Wave Breakers - Client: Menues, Netzwerk, Spielschleife.
 import * as THREE from 'three';
 import * as C from '../../shared/config.js';
-import { buildLayout, heightAt } from '../../shared/world.js';
+import { buildLayout, heightAt, groundAt, resolveCircle, rayWorld } from '../../shared/world.js';
 import { createRenderer, buildWorld } from './scene.js';
 import { makeSoldier, makeHpBar, makeNameTag } from './models.js';
 import { loadAssets, assets } from './assets.js';
 import { makeRealSoldier } from './soldier.js';
 import { FirstPersonArms } from './fparms.js';
 import { makeGun } from './guns.js';
+import { VehicleView, driveStep, Engine } from './vehicles.js';
 import { initEffects, updateEffects, tracer, explosion, particles, rocket } from './effects.js';
 import { LocalPlayer } from './player.js';
 import { Weapons } from './weapons.js';
@@ -63,6 +64,13 @@ game.player = player;
 const weapons = new Weapons(game);
 game.weapons = weapons;
 game.fpArms = fpArms;
+game.vehicles = new Map();      // id -> VehicleView
+game.myVeh = null;              // { id, seat } wenn ich im Jeep sitze
+const drive = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, speed: 0, steer: 0 };
+const engine = new Engine();
+game.drive = drive;
+let exitGuard = 0;
+let driveInput = { throttle: 0, steer: 0, handbrake: false };
 
 // Handy-Steuerung (nur auf Touch-Geraeten sichtbar)
 const touch = new TouchControls({
@@ -81,6 +89,7 @@ const touch = new TouchControls({
   crouch() { if (canAct()) player.toggleStance('crouch'); },
   prone() { if (canAct()) player.toggleStance('prone'); },
   weapon() { weapons.cycle(1); },
+  vehicle() { toggleVehicle(); },
   menu() {
     game.touchPaused = true;
     game.firing = false;
@@ -325,6 +334,23 @@ net.on('snap', (s) => {
   }
   for (const [id, e] of game.enemies) if (!seenE.has(id)) { scene.remove(e.model.root); game.enemies.delete(id); }
 
+  // Fahrzeuge
+  const seenV = new Set();
+  let mineV = null;
+  for (const a of s.vehicles || []) {
+    const [id, x, y, z, yaw, pitch, roll, speed, hp, dead, ...seats] = a;
+    seenV.add(id);
+    let v = game.vehicles.get(id);
+    if (!v) { if (!realAssets) continue; v = new VehicleView(scene, id); game.vehicles.set(id, v); }
+    v.hp = hp; v.dead = !!dead; v.seats = seats;
+    const amDriver = game.myVeh?.id === id && game.myVeh.seat === 0;
+    if (!amDriver || v.dead) v.setTarget({ x, y, z, yaw, pitch, roll, speed });
+    const si = seats.indexOf(game.myId);
+    if (si >= 0) mineV = { id, seat: si };
+  }
+  for (const [id, v] of game.vehicles) if (!seenV.has(id)) { v.dispose(); game.vehicles.delete(id); }
+  setMyVehicle(mineV);
+
   const seenK = new Set();
   for (const [id, kind, x, y, z, age, w, map] of s.pickups) {
     seenK.add(id);
@@ -446,6 +472,97 @@ net.on('died', ({ id, name }) => {
   else hud.feed(`${esc(name)} ist gefallen`);
 });
 net.on('chat', ({ name, color, text }) => hud.chat(name, color, text));
+net.on('vseat', ({ v, seats }) => {
+  const view = game.vehicles.get(v);
+  if (view) view.seats = seats;
+  const si = seats.indexOf(game.myId);
+  if (si >= 0) setMyVehicle({ id: v, seat: si });
+  else if (game.myVeh?.id === v) setMyVehicle(null);
+});
+net.on('vboom', ({ v, x, y, z }) => {
+  const view = game.vehicles.get(v);
+  if (view) view.dead = true;
+  const p = new THREE.Vector3(x, y, z);
+  explosion(p, false); explosion(p.clone().add(new THREE.Vector3(0.8, 0.5, 0)), true);
+  audio.playAt('explosion', x, y, z, { volume: 1, maxDist: 150 });
+});
+net.on('ejected', () => { hud.banner('RAUS AUS DEM JEEP!', '#ff4b3e', 1.6); });
+
+// ---------------------------------------------------------------- Fahrzeuge
+function setMyVehicle(m) {
+  if (performance.now() < exitGuard && m) return;           // gerade ausgestiegen: alte Meldung ignorieren
+  const prev = game.myVeh;
+  if ((prev?.id ?? null) === (m?.id ?? null) && (prev?.seat ?? -1) === (m?.seat ?? -1)) return;
+  game.myVeh = m;
+  const view = m && game.vehicles.get(m.id);
+  if (m && view) {
+    if (m.seat === 0) {
+      Object.assign(drive, view.s, { steer: 0 });
+      player.yaw = drive.yaw + Math.PI; player.pitch = -0.12;
+      hud.notify('W/S Gas/Bremse · A/D lenken · Leertaste Handbremse · F aussteigen', 3);
+    } else hud.notify('Mitfahrer: du kannst schiessen · F aussteigen', 2.5);
+    player.inVehicle = true;
+    game.firing = false;
+    engine.start();
+  } else {
+    if (prev && player.inVehicle) placeBesideVehicle(game.vehicles.get(prev.id), prev.seat);
+    player.inVehicle = false;
+    player.stance = 'stand';
+    engine.stop();
+  }
+}
+
+function placeBesideVehicle(view, seat) {
+  if (!view) return;
+  const [sx, , sz] = C.VEHICLE.seats[Math.max(0, seat)];
+  view.model.root.updateMatrixWorld(true);
+  const p = view.model.root.localToWorld(new THREE.Vector3(Math.sign(sx) * 1.9, 0, sz));
+  const [x, z] = resolveCircle(layout, p.x, p.z, C.PLAYER_RADIUS, heightAt(p.x, p.z));
+  player.pos.set(x, groundAt(layout, x, z, heightAt(x, z) + 0.5), z);
+  player.vel.set(0, 0); player.velY = 0;
+}
+
+function nearestVehicle() {
+  let best = null, bd = C.VEHICLE.enterRadius;
+  for (const v of game.vehicles.values()) {
+    if (v.dead || !v.seats.includes('')) continue;
+    const d = Math.hypot(v.s.x - player.pos.x, v.s.z - player.pos.z);
+    if (d < bd && Math.abs(v.s.y - player.pos.y) < 2.5) { bd = d; best = v; }
+  }
+  return best;
+}
+
+function toggleVehicle() {
+  if (!canAct()) return;
+  if (game.myVeh) {
+    const prev = game.myVeh;
+    net.emit('exit');
+    exitGuard = performance.now() + 900;
+    placeBesideVehicle(game.vehicles.get(prev.id), prev.seat);
+    game.myVeh = null;
+    player.inVehicle = false; player.stance = 'stand';
+    engine.stop();
+    audio.play('switch', 0.5);
+  } else {
+    const v = nearestVehicle();
+    if (v) { net.emit('enter', { v: v.id }); audio.play('switch', 0.5); }
+  }
+}
+
+/** Zu Fuss nicht durch Jeeps laufen. */
+function collideWithVehicles() {
+  const V = C.VEHICLE;
+  for (const v of game.vehicles.values()) {
+    if (v.dead || player.pos.y > v.s.y + 1.4) continue;
+    const c = Math.cos(v.s.yaw), sn = Math.sin(v.s.yaw);
+    const dx = player.pos.x - v.s.x, dz = player.pos.z - v.s.z;
+    const lx = dx * c - dz * sn, lz = dx * sn + dz * c;
+    const ex = V.halfW + 0.4 - Math.abs(lx), ez = V.halfL + 0.4 - Math.abs(lz);
+    if (ex <= 0 || ez <= 0) continue;
+    if (ex < ez) { const d = Math.sign(lx || 1) * ex; player.pos.x += d * c; player.pos.z -= d * sn; }
+    else { const d = Math.sign(lz || 1) * ez; player.pos.x += d * sn; player.pos.z += d * c; }
+  }
+}
 
 // ================================================================ Objekte
 function addRemote(id, meta) {
@@ -545,6 +662,11 @@ function clearWorldObjects() {
   for (const id of [...game.pickups.keys()]) removePickup(id);
   game.enemies.clear();
   game.dying = [];
+  for (const v of game.vehicles.values()) v.dispose();
+  game.vehicles.clear();
+  game.myVeh = null;
+  player.inVehicle = false;
+  engine.stop();
 }
 
 // ================================================================ Spielstart / -ende
@@ -672,6 +794,7 @@ document.addEventListener('keydown', (e) => {
     case 'KeyC': case 'ControlLeft': if (act) player.toggleStance('crouch'); break;
     case 'KeyX': case 'KeyZ': if (act) player.toggleStance('prone'); break;
     case 'Space': e.preventDefault(); if (act) player.jump(); break;
+    case 'KeyF': toggleVehicle(); break;
     case 'KeyV':
       player.view = player.view === 'first' ? 'third' : 'first';
       hud.notify(player.view === 'first' ? 'EGO-ANSICHT' : '3RD-PERSON', 1); break;
@@ -798,9 +921,35 @@ function frame() {
   const alive = !me.downed && !me.dead;
   const controls = inputActive();
   player.aiming = game.aiming && alive;
+  const inVeh = game.myVeh && game.vehicles.get(game.myVeh.id);
+  const driver = !!inVeh && game.myVeh.seat === 0;
+  if (inVeh && (!alive || inVeh.dead)) { setMyVehicle(null); }
   player.update(dt, controls && alive);
-  weapons.update(dt, game.firing && controls, game.aiming && controls, alive);
-  const fpVisible = alive && player.view === 'first' && !weapons.scoped;
+  if (!player.inVehicle) collideWithVehicles();
+  // Jeep fahren (nur der Fahrer rechnet die Physik)
+  if (inVeh && driver) {
+    const k = player.keys, st = touch.stick;
+    driveInput = controls ? {
+      throttle: (k.has('KeyW') ? 1 : 0) - (k.has('KeyS') ? 1 : 0) || -(st.z || 0),
+      steer: (k.has('KeyA') ? 1 : 0) - (k.has('KeyD') ? 1 : 0) || -(st.x || 0),
+      handbrake: k.has('Space'),
+    } : { throttle: 0, steer: 0, handbrake: true };
+    driveStep(drive, driveInput, dt, layout);
+    inVeh.update(dt, drive);
+    // Kamera dreht langsam hinter den Jeep zurueck
+    if (Math.abs(drive.speed) > 2) {
+      const want = drive.yaw + Math.PI, d = Math.atan2(Math.sin(want - player.yaw), Math.cos(want - player.yaw));
+      player.yaw += d * Math.min(1, dt * 1.6);
+    }
+  }
+  for (const v of game.vehicles.values()) if (!(driver && v === inVeh)) v.update(dt);
+  if (inVeh) {
+    const seat = inVeh.seatWorld(game.myVeh.seat);
+    player.pos.set(seat.x, seat.y - 0.18, seat.z);
+    engine.update(driver ? drive.speed : inVeh.s.speed, driver ? driveInput.throttle : 0);
+  }
+  weapons.update(dt, game.firing && controls && !driver, game.aiming && controls && !driver, alive && !driver);
+  const fpVisible = alive && player.view === 'first' && !weapons.scoped && !driver;
   player.scoped = weapons.scoped;
 
   let focus;
@@ -818,7 +967,20 @@ function frame() {
     }
   } else {
     focus = player.placeCamera(me.downed ? 'downed' : 'normal');
+    if (driver) {
+      // Verfolger-Kamera hinter dem Jeep (Maus schaut sich um)
+      const target = new THREE.Vector3(drive.x, drive.y + 1.7, drive.z);
+      const dir = new THREE.Vector3(); camera.getWorldDirection(dir);
+      // nicht durch Felsen/Haeuser hindurch: Abstand per Strahl begrenzen
+      const back = dir.clone().negate();
+      const hit = rayWorld(layout, target.x, target.y, target.z, back.x, back.y, back.z, 7);
+      camera.position.copy(target).addScaledVector(back, Math.min(7, hit - 0.4));
+      const gy = heightAt(camera.position.x, camera.position.z) + 0.6;
+      if (camera.position.y < gy) camera.position.y = gy;
+      focus = target;
+    }
   }
+  if (driver) weapons.holder.visible = false;
   // Sichtfeld beim Zielen
   const spec = weapons.spec;
   const fov = THREE.MathUtils.lerp(C.FOV_NORMAL, spec.scope ? C.FOV_SCOPE : C.FOV_AIM, weapons.aim) + (player.sprinting ? 6 : 0);
@@ -828,7 +990,7 @@ function frame() {
 
   // eigene Figur (nur in 3rd-Person sichtbar)
   if (localModel) {
-    localModel.root.visible = player.view === 'third' && !me.dead;
+    localModel.root.visible = (player.view === 'third' || driver) && !me.dead;
     localModel.setWeapon?.(weapons.spec.name);
     localModel.root.position.copy(player.pos);
     localModel.root.rotation.set(0, player.yaw + Math.PI, 0);
@@ -855,7 +1017,14 @@ function frame() {
     const name = game.room?.players.find((p) => p.id === near.id)?.name || 'Mitspieler';
     hud.prompt(using ? `Belebe ${esc(name)} wieder …<div class="bar"><div style="width:${Math.round(near.revive * 100)}%"></div></div>`
       : `<b>E</b> halten: ${esc(name)} wiederbeleben`);
-  } else hud.prompt('');
+  } else if (inVeh) {
+    const kmh = Math.round(Math.abs((driver ? drive.speed : inVeh.s.speed) * 3.6));
+    hud.prompt(`${driver ? 'FAHRER' : 'MITFAHRER'} · <b>${kmh} km/h</b> · <b>F</b> aussteigen · Jeep ${Math.max(0, Math.round((inVeh.hp / C.VEHICLE.hp) * 100))} %`);
+  } else {
+    const nv = alive && nearestVehicle();
+    hud.prompt(nv ? '<b>F</b>: in den Jeep einsteigen' : '');
+  }
+  if (touchMode) touch.showVehicle(inVeh ? 'AUSSTEIGEN' : (alive && nearestVehicle()) ? 'JEEP' : '');
 
   // Position an den Server
   sendAcc += dt;
@@ -865,6 +1034,7 @@ function frame() {
       p: [+player.pos.x.toFixed(2), +player.pos.y.toFixed(2), +player.pos.z.toFixed(2)],
       yaw: +player.yaw.toFixed(3), pitch: +player.pitch.toFixed(3), st: player.stance,
       sp: player.sprinting, w: weapons.index, u: using,
+      v: driver ? [drive.x, drive.y, drive.z, drive.yaw, drive.pitch, drive.roll, drive.speed].map((n) => +n.toFixed(3)) : undefined,
     });
   }
 

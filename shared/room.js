@@ -46,12 +46,16 @@ export class Room {
       case 'hit': return this.onHit(id, data || {});
       case 'boom': return this.onBoom(id, data);
       case 'chat': return this.onChat(id, data);
+      case 'enter': return this.enterVehicle(id, data);
+      case 'exit': return this.leaveVehicle(this.players.get(id));
       default: return undefined;
     }
   }
 
   resetGame() {
     this.wave = 0;
+    this.vehicles = new Map();
+    (this.layout.vehicleSpots || []).forEach((sp, i) => this.vehicles.set(i + 1, this.newVehicle(i + 1, i)));
     this.enemies = new Map();
     this.pickups = new Map();
     this.spawnQueue = 0;
@@ -60,6 +64,86 @@ export class Room {
     this.teamScore = 0;
     this.time = 0;
     this.lastCount = null;
+  }
+
+  // ------------------------------------------------------------ Fahrzeuge
+  newVehicle(id, spot) {
+    const sp = this.layout.vehicleSpots[spot];
+    return { id, spot, x: sp.x, y: heightAt(sp.x, sp.z), z: sp.z, yaw: sp.yaw, pitch: 0, roll: 0, speed: 0, steer: 0,
+      hp: C.VEHICLE.hp, dead: false, seats: [null, null, null, null] };
+  }
+
+  vehicleLocal(v, x, z) {
+    const dx = x - v.x, dz = z - v.z, c = Math.cos(v.yaw), s = Math.sin(v.yaw);
+    return [dx * c - dz * s, dx * s + dz * c];      // [seitlich, vorwaerts]
+  }
+
+  enterVehicle(id, d) {
+    const p = this.players.get(id);
+    const v = this.vehicles.get(d?.v | 0);
+    if (!p || !v || v.dead || p.downed || p.dead || p.vehicle) return;
+    if (Math.hypot(p.x - v.x, p.z - v.z) > C.VEHICLE.enterRadius + 0.5) return;
+    const seat = d.seat !== undefined && v.seats[d.seat] === null ? d.seat | 0 : v.seats.indexOf(null);
+    if (seat < 0) return;
+    v.seats[seat] = id;
+    p.vehicle = v.id; p.seat = seat;
+    this.emit('vseat', { v: v.id, seats: v.seats });
+  }
+
+  leaveVehicle(p) {
+    if (!p?.vehicle) return;
+    const v = this.vehicles.get(p.vehicle);
+    if (v) { v.seats = v.seats.map((s) => (s === p.id ? null : s)); this.emit('vseat', { v: v.id, seats: v.seats }); }
+    p.vehicle = null; p.seat = -1;
+  }
+
+  damageVehicle(v, amount) {
+    if (v.dead) return;
+    v.hp -= amount;
+    if (v.hp > 0) return;
+    v.dead = true; v.speed = 0;
+    this.emit('vboom', { v: v.id, x: r2(v.x), y: r2(v.y + 1), z: r2(v.z) });
+    for (const pid of v.seats) {
+      const p = pid && this.players.get(pid);
+      if (!p) continue;
+      this.leaveVehicle(p);
+      this.emitTo(p.id, 'ejected', { v: v.id });
+      this.damagePlayer(p, 45 / this.difficulty.dmg, v);
+    }
+    v.seats = [null, null, null, null];
+  }
+
+  updateVehicles(dt) {
+    const V = C.VEHICLE;
+    for (const v of this.vehicles.values()) {
+      if (v.dead) continue;
+      if (!v.seats[0]) v.speed *= Math.max(0, 1 - dt * 2);          // ohne Fahrer rollt er aus
+      if (Math.abs(v.speed) < V.runOverSpeed) continue;
+      const driver = this.players.get(v.seats[0]);
+      if (!driver) continue;
+      for (const e of this.enemies.values()) {
+        if (e.dying || Math.abs(e.y - v.y) > 2) continue;
+        const [lx, lz] = this.vehicleLocal(v, e.x, e.z);
+        if (Math.abs(lx) < V.halfW + 0.45 * e.scale && Math.abs(lz) < V.halfL + 0.5 * e.scale) {
+          if (!e.boss) this.damageEnemy(e, 999, driver, false);                  // ueberfahren
+          else { this.damageEnemy(e, 4 * dt * Math.abs(v.speed), driver, false); v.speed *= 0.5; }
+        }
+      }
+    }
+  }
+
+  /** Gegner nicht durch Fahrzeuge laufen lassen. */
+  pushFromVehicles(e) {
+    const V = C.VEHICLE;
+    for (const v of this.vehicles.values()) {
+      const [lx, lz] = this.vehicleLocal(v, e.x, e.z);
+      const ex = V.halfW + 0.4 - Math.abs(lx), ez = V.halfL + 0.4 - Math.abs(lz);
+      if (ex <= 0 || ez <= 0 || Math.abs(e.y - v.y) > 2) continue;
+      const c = Math.cos(v.yaw), s = Math.sin(v.yaw);
+      // auf der kuerzeren Achse hinausschieben (lokal -> Welt: x = lx*c + lz*s, z = -lx*s + lz*c)
+      if (ex < ez) { const d = Math.sign(lx || 1) * ex; e.x += d * c; e.z -= d * s; }
+      else { const d = Math.sign(lz || 1) * ez; e.x += d * s; e.z += d * c; }
+    }
   }
 
   // ------------------------------------------------------------ Spieler
@@ -72,7 +156,7 @@ export class Room {
       x: 0, y: heightAt(0, 0), z: 0, yaw: 0, pitch: 0, stance: 'stand', sprint: false, weapon: 0,
       use: false, hp: C.PLAYER_MAX_HEALTH, downed: false, downedT: 0, dead: false, revive: 0,
       kills: 0, headshots: 0, score: 0, combo: 0, lastKill: -99, bestCombo: 0, shots: 0, hits: 0,
-      revives: 0, downs: 0,
+      revives: 0, downs: 0, vehicle: null, seat: -1,
     };
     this.players.set(id, p);
     if (!this.host) this.host = id;
@@ -84,6 +168,7 @@ export class Room {
   removePlayer(id) {
     const p = this.players.get(id);
     if (!p) return;
+    this.leaveVehicle(p);
     this.colorsUsed.delete(p.colorIdx);
     this.players.delete(id);
     if (this.host === id) this.host = this.players.keys().next().value || null;
@@ -145,6 +230,11 @@ export class Room {
     p.sprint = !!s.sp;
     p.weapon = Math.max(0, Math.min(C.WEAPONS.length - 1, s.w | 0));
     p.use = !!s.u;
+    // Fahrer meldet die Lage des Fahrzeugs
+    if (p.vehicle && p.seat === 0 && Array.isArray(s.v) && s.v.length === 7 && s.v.every(Number.isFinite)) {
+      const v = this.vehicles.get(p.vehicle);
+      if (v && !v.dead) [v.x, v.y, v.z, v.yaw, v.pitch, v.roll, v.speed] = s.v;
+    }
   }
 
   onShot(id, s) {
@@ -207,6 +297,8 @@ export class Room {
     const boss = C.BOSS_WAVES.includes(this.wave);
     if (boss) { this.spawnEnemy(true); this.waveTotal++; }
     this.restockWeapons();
+    // zerstoerte Jeeps stehen zur neuen Welle wieder am Parkplatz
+    for (const [id, v] of this.vehicles) if (v.dead) this.vehicles.set(id, this.newVehicle(id, v.spot));
     this.spawnTimer = 0;
     this.emit('wave', { wave: this.wave, total: this.waveTotal, boss, final: this.wave >= C.WIN_WAVE });
   }
@@ -319,6 +411,7 @@ export class Room {
 
   damagePlayer(p, amount, src) {
     if (p.downed || p.dead) return;
+    if (p.vehicle) amount *= C.VEHICLE.occupantDamage;
     p.hp -= amount * this.difficulty.dmg;
     this.emitTo(p.id, 'hurt', { amt: r2(amount), x: r2(src.x), z: r2(src.z) });
     if (p.hp <= 0) {
@@ -327,6 +420,7 @@ export class Room {
       p.downs++;
       p.downedT = C.BLEEDOUT_TIME;
       p.revive = 0;
+      if (p.vehicle) { this.leaveVehicle(p); this.emitTo(p.id, 'ejected', {}); }
       this.emit('downed', { id: p.id, name: p.name });
       this.checkAllDown();
     }
@@ -371,6 +465,7 @@ export class Room {
       }
     }
 
+    this.updateVehicles(dt);
     for (const e of this.enemies.values()) this.updateEnemy(e, dt);
     this.updatePlayers(dt);
     this.updatePickups(dt);
@@ -530,6 +625,7 @@ export class Room {
     const bx = e.x, bz = e.z;
     e.x += e.vx * dt; e.z += e.vz * dt;
     [e.x, e.z] = resolveCircle(this.layout, e.x, e.z, 0.4 * e.scale, e.y + 0.1);
+    this.pushFromVehicles(e);
     // an Hindernissen abgebremst? -> Geschwindigkeit an die echte Bewegung angleichen
     if (dt > 0 && Math.hypot(e.x - bx - e.vx * dt, e.z - bz - e.vz * dt) > 1e-4) {
       e.vx = (e.x - bx) / dt; e.vz = (e.z - bz) / dt;
@@ -576,6 +672,7 @@ export class Room {
       const a = Math.random() * Math.PI * 2, r = rnd(1.8, 3.5);
       const bx = p.x + Math.cos(a) * r, bz = p.z + Math.sin(a) * r;
       boom = [r2(bx), r2(heightAt(bx, bz) + 0.3), r2(bz)];
+      for (const v of this.vehicles.values()) if (Math.hypot(v.x - bx, v.z - bz) < 3.5) this.damageVehicle(v, 30);
     }
     this.emit('eshot', { e: e.id, t: p.id, hit, n: spec.pellets || 1, boom, seed: Math.floor(Math.random() * 1e6) });
     if (hit) this.damagePlayer(p, spec.damage, e);
@@ -593,7 +690,10 @@ export class Room {
         e.w, e.maxHp, e.scale, r2(e.aim)]);
     }
     const pickups = [...this.pickups.values()].map((k) => [k.id, k.kind, r2(k.x), r2(k.y), r2(k.z), r2(k.age), k.w ?? -1, k.spot !== undefined ? 1 : 0]);
+    const vehicles = [...this.vehicles.values()].map((v) => [v.id, r2(v.x), r2(v.y), r2(v.z), r2(v.yaw), r2(v.pitch), r2(v.roll),
+      r2(v.speed), Math.ceil(v.hp), v.dead ? 1 : 0, ...v.seats.map((q) => q || '')]);
     this.emit('snap', {
+      vehicles,
       t: Date.now(), wave: this.wave, left: this.enemies.size + this.spawnQueue, score: this.teamScore,
       players, enemies, pickups, boss: this.bossInfo(),
     });

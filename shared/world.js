@@ -205,7 +205,9 @@ export function buildLayout(seed = C.WORLD_SEED) {
   const grid = buildGrid(obstacles);
   const nav = buildNav(BUILDINGS);
   const weaponSpots = buildWeaponSpots(nav);
-  return { obstacles, trees, rocks, bushes, crates, barrels, buildings: BUILDINGS, grid, nav, weaponSpots };
+  const layout = { obstacles, trees, rocks, bushes, crates, barrels, buildings: BUILDINGS, grid, nav, weaponSpots };
+  layout.vehicleSpots = buildVehicleSpots(layout);
+  return layout;
 }
 
 // ---------------------------------------------------------------- Begehbare Gebaeude
@@ -547,6 +549,28 @@ function buildWeaponSpots(nav) {
       spots.push({ x: st.nb.x, y: st.nb.y, z: st.nb.z, w: idx('SCHARFSCHÜTZE') });
       spots.push({ ...inside, w: idx(ground[k++ % 3]) });
     } else if (k++ % 2 === 0) spots.push({ ...inside, w: idx(ground[k % 3]) });
+  }
+  return spots;
+}
+
+/** Parkplaetze fuer Jeeps: am Rand der Doerfer und bei den Militaerposten, auf freiem Gelaende. */
+function buildVehicleSpots(layout) {
+  const rng = mulberry32(77);
+  const centers = [...VILLAGES, ...OUTPOSTS, [0, 16]];
+  const spots = [];
+  for (const [cx, cz] of centers) {
+    for (let k = 0; k < 40; k++) {
+      const a = rng() * Math.PI * 2, d = 18 + rng() * 14;
+      const x = cx + Math.cos(a) * d, z = cz + Math.sin(a) * d;
+      if (Math.hypot(x, z) > C.ISLAND_RADIUS - 12 || heightAt(x, z) < 0.5) continue;
+      // frei? (keine Hindernisse in 3,5 m, ebener Boden)
+      const [rx, rz] = resolveCircle(layout, x, z, 3.5, heightAt(x, z));
+      if (Math.hypot(rx - x, rz - z) > 0.01) continue;
+      const slope = Math.abs(heightAt(x + 2, z) - heightAt(x - 2, z)) + Math.abs(heightAt(x, z + 2) - heightAt(x, z - 2));
+      if (slope > 1.0 || spots.some((s) => Math.hypot(s.x - x, s.z - z) < 12)) continue;
+      spots.push({ x, z, yaw: rng() * Math.PI * 2 });
+      break;
+    }
   }
   return spots;
 }

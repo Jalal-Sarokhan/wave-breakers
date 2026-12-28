@@ -232,3 +232,5 @@ body.touch .desk-only { display: none; }
 
 .slot.locked { opacity: .18; filter: grayscale(1); border-style: dashed; }
 .slot { width: 56px; }
+
+#t-veh { left: 50%; bottom: 24%; transform: translateX(-50%); background: rgba(90,180,255,0.35); border-color: #5ab4ff; }

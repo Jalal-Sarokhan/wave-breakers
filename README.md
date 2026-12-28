@@ -41,6 +41,12 @@ Kurz den Tab wechseln ist in Ordnung, dann läuft die Simulation weiter.
 - Einfach drüberlaufen: neue Waffe wird ausgerüstet, eine schon vorhandene gibt Munition.
 - Aufgehobene Waffen liegen zur nächsten Welle wieder am Fundort. Wer fällt, kommt nur mit der Pistole zurück.
 
+**Jeeps**
+- 11 Militär-Jeeps stehen an den Dörfern, Militärposten und nahe beim Start.
+- 4 Plätze: der Erste ist Fahrer, die anderen sind Mitfahrer und **können aus dem Jeep schießen**.
+- Gegner kann man **überfahren**. Mitfahrer sind halb gedeckt, aber Explosionen beschädigen den Jeep –
+  wird er zerstört, fliegen alle heraus. Zerstörte Jeeps stehen zur nächsten Welle wieder am Parkplatz.
+
 **Koop-Regeln**
 - Gegner greifen immer den nächsten Spieler an. Je mehr Spieler, desto mehr Gegner und desto zäher der Boss.
 - Wer kein Leben mehr hat, liegt **am Boden**. Ein Mitspieler stellt sich daneben und hält **E** gedrückt (3 s), um ihn wiederzubeleben.
@@ -62,6 +68,8 @@ Kurz den Tab wechseln ist in Ordnung, dann läuft die Simulation weiter.
 | C | ducken |
 | X | hinlegen |
 | E (halten) | Mitspieler wiederbeleben |
+| F | in den Jeep ein-/aussteigen |
+| im Jeep: W/S, A/D, Leertaste | Gas/Bremse/rückwärts, lenken, Handbremse (Maus schaut sich um) |
 | V | Ego- / 3rd-Person-Ansicht |
 | Tab | Punktetabelle |
 | T / Enter | Chat |
@@ -131,6 +139,7 @@ Dann <http://localhost:5173> öffnen. Mitspieler im selben WLAN kommen über
 |---|---|---|
 | Soldat (Modell + Animationen Idle/Walk/Run) | three.js-Beispielmodell `Soldier.glb`, Charakter und Animationen von [Mixamo](https://www.mixamo.com) | Mixamo-Nutzungsbedingungen (frei in eigenen Spielen nutzbar) |
 | Repetiergewehr, Dienstpistole, Munitionskiste, Fass, Felsen; Texturen für Boden, Gebirge, Schnee, Ziegel, Putz, Dachziegel, Beton, Wellblech, Holz | [Poly Haven](https://polyhaven.com) | CC0 (gemeinfrei) |
+| Jeep | Karosserie selbst modelliert (`client/src/vehicles.js`), Reifen und Benzinkanister von Poly Haven | CC0 |
 | MP, Schrotflinte, Raketenwerfer | selbst modelliert (`client/src/guns.js`) nach echten Vorbildern (MP5, Vorderschaft-Repetierflinte, RPG-7); Walnuss-, Metall- und Oliv-Texturen von Poly Haven | CC0 |
 | Bäume und Büsche (inkl. Rinden- und Blatt-Texturen) | [ez-tree](https://github.com/dgreenheck/ez-tree) von Daniel Greenheck | MIT |
 | Sounds und Musik | aus dem Original-Spiel (selbst erzeugt) | — |

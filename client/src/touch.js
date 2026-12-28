@@ -34,7 +34,8 @@ export class TouchControls {
       <button class="tb" id="t-crouch">DUCK</button>
       <button class="tb" id="t-prone">LIEG</button>
       <button class="tb wide" id="t-weapon">WAFFE</button>
-      <button class="tb wide hidden" id="t-use">E HELFEN</button>`;
+      <button class="tb wide hidden" id="t-use">E HELFEN</button>
+      <button class="tb wide hidden" id="t-veh">JEEP</button>`;
     document.body.appendChild(root);
     this.root = root;
     this.stickEl = root.querySelector('#t-stick');
@@ -59,6 +60,8 @@ export class TouchControls {
     tap('#t-crouch', () => this.h.crouch());
     tap('#t-prone', () => this.h.prone());
     tap('#t-weapon', () => this.h.weapon());
+    tap('#t-veh', () => this.h.vehicle?.());
+    this.vehBtn = root.querySelector('#t-veh');
     this.useBtn.addEventListener('touchstart', (e) => { e.preventDefault(); this.use = true; this.useBtn.classList.add('on'); }, opts);
     const useEnd = () => { this.use = false; this.useBtn.classList.remove('on'); };
     this.useBtn.addEventListener('touchend', useEnd);
@@ -86,6 +89,7 @@ export class TouchControls {
 
   setAim(on) { this.aimOn = on; this.aimBtn.classList.toggle('on', on); }
   setWeaponName(name) { if (this.weaponBtn.textContent !== name) this.weaponBtn.textContent = name; }
+  showVehicle(label) { this.vehBtn.classList.toggle('hidden', !label); if (label && this.vehBtn.textContent !== label) this.vehBtn.textContent = label; }
   showUse(v) { this.useBtn.classList.toggle('hidden', !v); if (!v) this.use = false; }
 
   stickStart(e) {

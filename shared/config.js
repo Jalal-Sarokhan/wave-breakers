@@ -136,3 +136,21 @@ export const DEFAULT_DIFFICULTY = 'NORMAL';
 
 // Farben der Spieler (fuer Figur, Namensschild, Teamliste)
 export const PLAYER_COLORS = [0x3fa9f5, 0x7ed957, 0xffc93c, 0xff6fb5];
+
+// ---------- Fahrzeuge (Jeep) ----------
+export const VEHICLE = {
+  maxSpeed: 21,          // m/s (~75 km/h)
+  maxReverse: 7,
+  accel: 8.5,
+  brake: 18,
+  drag: 2.2,
+  wheelbase: 2.5,
+  maxSteer: 0.55,        // Radiant
+  hp: 160,
+  runOverSpeed: 4.5,     // ab hier werden Gegner ueberfahren
+  halfW: 0.95, halfL: 2.0,
+  // Sitze (lokal: +Z vorne, +X links): Fahrer links vorne, Beifahrer, zwei hinten
+  seats: [[0.42, 0.95, 0.15], [-0.42, 0.95, 0.15], [0.42, 1.0, -0.95], [-0.42, 1.0, -0.95]],
+  enterRadius: 3.6,
+  occupantDamage: 0.55,  // Mitfahrer sind teilweise gedeckt
+};

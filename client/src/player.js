@@ -73,6 +73,15 @@ export class LocalPlayer {
   }
 
   update(dt, canMove) {
+    if (this.inVehicle) {
+      // sitzt im Jeep: Position kommt vom Fahrzeug
+      this.recoil = Math.max(0, this.recoil - dt * (2.2 + this.recoil * 5));
+      this.stamina = Math.min(C.STAMINA_MAX, this.stamina + C.STAMINA_REGEN * dt);
+      this.vel.set(0, 0); this.moving = false; this.speedNow = 0; this.sprinting = false;
+      this.stance = 'crouch'; this.eye = C.PLAYER_EYE.crouch; this.onGround = true; this.velY = 0;
+      this.time += dt;
+      return;
+    }
     const k = this.keys;
     let mx = 0, mz = 0;
     const st = this.stick;            // Handy: virtueller Joystick (x, z je -1..1)
