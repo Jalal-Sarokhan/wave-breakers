@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import * as C from '../../shared/config.js';
 import { heightAt, mulberry32 } from '../../shared/world.js';
-import { makeBuildings } from './buildings.js';
+import { makeBuildings, setWindowGlow } from './buildings.js';
 import { makePhysicalSky, makeOcean, makeClouds, makeWindGrass, makeGroundPlants, makeLogs } from './environment.js';
 import { addEnvironment, makeRealTerrain, makeRealTrees, makeRealRocks, makeRealBarrels, makeRealBushes, makeRealMountains } from './realworld.js';
 
@@ -28,7 +28,8 @@ export function buildWorld(scene, layout, { low = false, assets = null, renderer
   // Dunst in Horizontfarbe -> Luftperspektive (ferne Berge blasser und blaeulich)
   scene.fog = real ? new THREE.FogExp2(0xa9bfd4, 0.00085) : new THREE.Fog(SKY_HORIZON, 140, 900);
   scene.background = SKY_HORIZON.clone();
-  scene.add(real ? makePhysicalSky(renderer, scene) : makeSky());
+  const sky = real ? makePhysicalSky(renderer, scene) : makeSky();
+  scene.add(sky);
   const clouds = null;   // Wolken kommen jetzt aus dem Himmels-Shader
   if (clouds) scene.add(clouds);
 
@@ -62,12 +63,12 @@ export function buildWorld(scene, layout, { low = false, assets = null, renderer
   if (real) { scene.add(makeGroundPlants(layout, assets, low)); scene.add(makeLogs(layout, assets)); }
   let lastT = 0;
 
+  const sunDir = new THREE.Vector3(60, 90, 40).normalize();
   return {
-    sun,
-    water,
+    sun, hemi, sky, water, sunDir, setWindowGlow,
     update(t, focus) {
-      // Schatten folgen dem Spieler
-      sun.position.set(focus.x + 60, focus.y + 90, focus.z + 40);
+      // Schatten folgen dem Spieler, Richtung kommt vom Tag/Nacht-System
+      sun.position.set(focus.x + sunDir.x * 120, focus.y + Math.max(8, sunDir.y * 120), focus.z + sunDir.z * 120);
       sun.target.position.set(focus.x, focus.y, focus.z);
       water.material.uniforms.uTime.value = t;
       trees.userData.update?.(t);

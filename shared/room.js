@@ -54,6 +54,9 @@ export class Room {
 
   resetGame() {
     this.wave = 0;
+    this.hour = C.START_HOUR;
+    this.weather = 'clear'; this.prevWeather = 'clear'; this.weatherBlend = 1;
+    this.weatherTimer = C.WEATHER_MIN_S;
     this.vehicles = new Map();
     (this.layout.vehicleSpots || []).forEach((sp, i) => this.vehicles.set(i + 1, this.newVehicle(i + 1, i)));
     this.enemies = new Map();
@@ -64,6 +67,26 @@ export class Room {
     this.teamScore = 0;
     this.time = 0;
     this.lastCount = null;
+  }
+
+  // ------------------------------------------------------------ Tageszeit + Wetter
+  updateSky(dt) {
+    this.hour = (this.hour + (dt * 24) / (C.DAY_MINUTES * 60)) % 24;
+    this.weatherBlend = Math.min(1, this.weatherBlend + dt / C.WEATHER_BLEND_S);
+    this.weatherTimer -= dt;
+    if (this.weatherTimer <= 0) {
+      this.weatherTimer = rnd(C.WEATHER_MIN_S, C.WEATHER_MAX_S);
+      let r = Math.random(), next = 'clear';
+      for (const w of C.WEATHERS) { r -= C.WEATHER_WEIGHTS[w]; if (r <= 0) { next = w; break; } }
+      if (next !== this.weather) { this.prevWeather = this.weather; this.weather = next; this.weatherBlend = 0; }
+    }
+  }
+
+  /** Aktuelle Sichtweite der Gegner (fliessender Uebergang beim Wetterwechsel). */
+  enemyVisibility() {
+    const night = C.nightFactor(this.hour);
+    const a = C.visibility(this.prevWeather, night), b = C.visibility(this.weather, night);
+    return a + (b - a) * this.weatherBlend;
   }
 
   // ------------------------------------------------------------ Fahrzeuge
@@ -468,6 +491,7 @@ export class Room {
       }
     }
 
+    this.updateSky(dt);
     this.updateVehicles(dt);
     for (const e of this.enemies.values()) this.updateEnemy(e, dt);
     this.updatePlayers(dt);
@@ -648,7 +672,8 @@ export class Room {
       e.los = dist <= e.spec.range && lineOfSight(this.layout, e.x, chestY, e.z, ax, ay, az);
       e.losTimer = rnd(0.15, 0.25);
     }
-    if (dist <= e.spec.range && e.los) {
+    const vis = this.enemyVisibility();
+    if (dist <= Math.min(e.spec.range, vis) && e.los) {
       e.shootTimer -= dt;
       if (e.shootTimer <= 0) {
         this.enemyShoot(e, p, dist);
@@ -669,6 +694,9 @@ export class Room {
     let acc = spec.accuracy * this.difficulty.acc * (1 - (0.3 * dist) / Math.max(1, spec.range));
     if (p.sprint) acc *= 0.65;
     if (p.stance === 'prone') acc *= 0.8;
+    // Nebel/Regen/Nacht: schlechter zielen
+    const vis = this.enemyVisibility();
+    if (vis < 999) acc *= 0.65 + 0.35 * Math.min(1, vis / 120);
     const hit = Math.random() < acc;
     let boom = null;
     if (spec.explosive) {
@@ -696,6 +724,7 @@ export class Room {
     const vehicles = [...this.vehicles.values()].map((v) => [v.id, r2(v.x), r2(v.y), r2(v.z), r2(v.yaw), r2(v.pitch), r2(v.roll),
       r2(v.speed), Math.ceil(v.hp), v.dead ? 1 : 0, ...v.seats.map((q) => q || '')]);
     this.emit('snap', {
+      env: [r2(this.hour), C.WEATHERS.indexOf(this.weather), C.WEATHERS.indexOf(this.prevWeather), r2(this.weatherBlend)],
       vehicles,
       t: Date.now(), wave: this.wave, left: this.enemies.size + this.spawnQueue, score: this.teamScore,
       players, enemies, pickups, boss: this.bossInfo(),

@@ -55,7 +55,12 @@ function mesh(geo, m, x, y, z, parent) {
 
 // Glas leicht durchsichtig: man sieht hinein und hinaus (Schuesse gehen durch)
 const glassMat = new THREE.MeshStandardMaterial({ color: 0x2a3a44, roughness: 0.08, metalness: 0.2, transparent: true,
-  opacity: 0.28, depthWrite: false, envMapIntensity: 1.6 });
+  opacity: 0.28, depthWrite: false, envMapIntensity: 1.6, emissive: 0xffb860, emissiveIntensity: 0 });
+/** Nachts leuchten die Fenster warm (0..1). */
+export function setWindowGlow(k) {
+  glassMat.emissiveIntensity = k * 1.6;
+  glassMat.opacity = 0.28 + k * 0.45;
+}
 const frameMat = () => mat('planks', 0xd9d2c5);
 const darkMat = new THREE.MeshStandardMaterial({ color: 0x15171a, roughness: 1 });
 

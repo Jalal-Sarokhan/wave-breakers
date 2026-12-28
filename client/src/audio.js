@@ -63,11 +63,11 @@ export const audio = {
       s.connect(f).connect(g).connect(master); s.start(Math.random());
       return { s, f, g };
     };
-    this.amb = { wind: src(420, false), sea: src(650, true), birdT: 2 };
+    this.amb = { wind: src(420, false), sea: src(650, true), rain: src(2600, true), birdT: 2, cricketT: 1 };
   },
 
   /** shore: 0..1 Naehe zur Kueste, land: auf der Insel, inside: in Gebaeuden (gedaempft). */
-  updateAmbient(dt, { shore = 0, land = 1, inside = false, height = 0 } = {}) {
+  updateAmbient(dt, { shore = 0, land = 1, inside = false, height = 0, rain = 0, night = 0 } = {}) {
     if (!ctx || !this.amb) return;
     const t = ctx.currentTime, on = this.enabled ? 1 : 0, damp = inside ? 0.35 : 1;
     const gust = 0.6 + 0.4 * Math.sin(t * 0.23) * Math.sin(t * 0.071 + 1.3);
@@ -75,12 +75,44 @@ export const audio = {
     this.amb.wind.f.frequency.setTargetAtTime(300 + gust * 380, t, 0.5);
     const surf = 0.55 + 0.45 * Math.sin(t * 0.55) ** 2;                    // Wellen rollen an und ziehen zurueck
     this.amb.sea.g.gain.setTargetAtTime(on * damp * (0.012 + shore * 0.13 * surf), t, 0.3);
-    // Voegel zwitschern ab und zu (nur an Land)
+    // Regen prasselt (drinnen auf dem Dach leiser)
+    this.amb.rain.g.gain.setTargetAtTime(on * rain * (inside ? 0.05 : 0.11), t, 0.6);
+    // Voegel zwitschern tagsueber, nachts zirpen Grillen (nicht bei Regen)
     this.amb.birdT -= dt;
     if (this.amb.birdT <= 0) {
       this.amb.birdT = 2.5 + Math.random() * 6;
-      if (on && land > 0.5 && !inside) this.chirp();
+      if (on && land > 0.5 && !inside && night < 0.5 && rain < 0.3) this.chirp();
     }
+    this.amb.cricketT -= dt;
+    if (this.amb.cricketT <= 0) {
+      this.amb.cricketT = 0.6 + Math.random() * 1.4;
+      if (on && land > 0.5 && night > 0.5 && rain < 0.3) this.cricket(inside ? 0.3 : 1);
+    }
+  },
+
+  cricket(vol = 1) {
+    const t0 = ctx.currentTime, f = 4300 + Math.random() * 600;
+    for (let i = 0; i < 3; i++) {
+      const o = ctx.createOscillator(), g = ctx.createGain(), s = t0 + i * 0.07;
+      o.type = 'square'; o.frequency.value = f;
+      g.gain.setValueAtTime(0, s); g.gain.linearRampToValueAtTime(0.006 * vol, s + 0.008);
+      g.gain.exponentialRampToValueAtTime(0.0001, s + 0.05);
+      o.connect(g).connect(master); o.start(s); o.stop(s + 0.06);
+    }
+  },
+
+  /** Donner: tiefes, langes Grollen. */
+  thunder() {
+    if (!ctx || !this.enabled) return;
+    const len = 3.5, buf = ctx.createBuffer(1, ctx.sampleRate * len, ctx.sampleRate), d = buf.getChannelData(0);
+    let b = 0;
+    for (let i = 0; i < d.length; i++) { b = 0.995 * b + (Math.random() * 2 - 1) * 0.08; d[i] = b; }
+    const s = ctx.createBufferSource(); s.buffer = buf;
+    const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 220;
+    const g = ctx.createGain(), t = ctx.currentTime;
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.9, t + 0.08);
+    g.gain.exponentialRampToValueAtTime(0.25, t + 0.9); g.gain.exponentialRampToValueAtTime(0.001, t + len);
+    s.connect(f).connect(g).connect(master); s.start();
   },
 
   chirp() {

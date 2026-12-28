@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import * as C from '../../shared/config.js';
 import { heightAt, mulberry32 } from '../../shared/world.js';
+import { envUniforms } from './weather.js';
 
 /** Weiches Umgebungslicht, damit die PBR-Modelle (Metall, Holz) natuerlich aussehen. */
 export function addEnvironment(renderer, scene) {
@@ -51,11 +52,12 @@ export function makeRealTerrain(assets) {
     sh.uniforms.tGrass = { value: g.grass };
     sh.uniforms.tSand = { value: g.sand };
     sh.uniforms.tRock = { value: g.rock };
+    sh.uniforms.uWet = envUniforms.uWet;
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec3 splat;\nvarying vec3 vSplat;\nvarying vec3 vWPos;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSplat = splat;\nvWPos = (modelMatrix * vec4(position, 1.0)).xyz;');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform sampler2D tGrass;\nuniform sampler2D tSand;\nuniform sampler2D tRock;\nvarying vec3 vSplat;\nvarying vec3 vWPos;')
+      .replace('#include <common>', '#include <common>\nuniform sampler2D tGrass;\nuniform sampler2D tSand;\nuniform sampler2D tRock;\nuniform float uWet;\nvarying vec3 vSplat;\nvarying vec3 vWPos;')
       .replace('#include <map_fragment>', `
         vec2 uvw = vWPos.xz;
         // zwei Massstaebe mischen -> keine sichtbaren Kachel-Muster
@@ -66,7 +68,9 @@ export function makeRealTerrain(assets) {
         gr *= vec3(0.78, 1.0, 0.62);   // etwas saftigeres Gruen
         sa *= vec3(0.82, 0.76, 0.64);  // warmer, nicht weiss ueberstrahlter Sand
         diffuseColor.rgb *= gr * w.x + sa * w.y + ro * w.z;
-      `);
+        diffuseColor.rgb *= 1.0 - uWet * 0.38;          // nasser Boden ist dunkler
+      `)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n        roughnessFactor = mix(roughnessFactor, 0.35, uWet * 0.8);');
   };
   const mesh = new THREE.Mesh(geo, mat);
   mesh.receiveShadow = true;

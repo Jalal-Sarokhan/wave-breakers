@@ -55,6 +55,14 @@ Kurz den Tab wechseln ist in Ordnung, dann läuft die Simulation weiter.
 - Das Boot gleitet und driftet in Kurven, schaukelt auf den Wellen, hebt bei Tempo den Bug und zieht Kielwasser.
 - Am Strand läuft es auf Grund. 4 Plätze, Mitfahrer können schießen.
 
+**Tag, Nacht und Wetter**
+- Ein ganzer Tag dauert 14 Minuten: Sonne von 5 bis 21 Uhr, Morgen- und Abendrot, nachts Sterne, Mond
+  und beleuchtete Fenster. Taschenlampe mit **L**.
+- Das Wetter wechselt alle 2–4 Minuten fließend: **sonnig, bewölkt, Regen (mit Gewitter) oder Nebel**.
+  Bei Regen wird der Boden nass, im Nebel sieht man nur ~60 m weit.
+- Gegner sehen bei Nebel, Regen und nachts schlechter (geringere Reichweite, treffen seltener).
+- Uhrzeit und Wetter gibt der Host vor – alle Spieler erleben dasselbe.
+
 **Koop-Regeln**
 - Gegner greifen immer den nächsten Spieler an. Je mehr Spieler, desto mehr Gegner und desto zäher der Boss.
 - Wer kein Leben mehr hat, liegt **am Boden**. Ein Mitspieler stellt sich daneben und hält **E** gedrückt (3 s), um ihn wiederzubeleben.
@@ -77,6 +85,7 @@ Kurz den Tab wechseln ist in Ordnung, dann läuft die Simulation weiter.
 | X | hinlegen |
 | E (halten) | Mitspieler wiederbeleben |
 | F | in Jeep oder Boot ein-/aussteigen |
+| L | Taschenlampe an/aus |
 | im Jeep: W/S, A/D, Leertaste | Gas/Bremse/rückwärts, lenken, Handbremse (Maus schaut sich um) |
 | V | Ego- / 3rd-Person-Ansicht |
 | Tab | Punktetabelle |

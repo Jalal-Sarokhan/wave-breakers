@@ -22,9 +22,11 @@ export function makePhysicalSky(renderer, scene) {
   if (u.cloudCoverage) { u.cloudCoverage.value = 0.32; u.cloudDensity.value = 0.55; u.cloudScale.value = 0.00022; u.cloudSpeed.value = 0.00003; }
   // Himmel fuer unsere Belichtung abdunkeln (sonst fast weiss)
   sky.material.uniforms.uSkyGain = { value: 0.5 };
+  sky.material.uniforms.uSkyFog = { value: 0 };
+  sky.material.uniforms.uFogCol = { value: new THREE.Color(0.6, 0.65, 0.7) };
   sky.material.fragmentShader = sky.material.fragmentShader
-    .replace('void main() {', 'uniform float uSkyGain;\nvoid main() {')
-    .replace('gl_FragColor = vec4( texColor, 1.0 );', 'gl_FragColor = vec4( texColor * uSkyGain, 1.0 );');
+    .replace('void main() {', 'uniform float uSkyGain;\nuniform float uSkyFog;\nuniform vec3 uFogCol;\nvoid main() {')
+    .replace('gl_FragColor = vec4( texColor, 1.0 );', 'gl_FragColor = vec4( mix( texColor * uSkyGain, uFogCol, uSkyFog ), 1.0 );');
   sky.frustumCulled = false;
   const origBefore = sky.onBeforeRender.bind(sky);      // Sky backt dort sein Wolken-Rauschen -> beibehalten
   sky.onBeforeRender = (r, s, cam, ...rest) => { sky.position.copy(cam.position); origBefore(r, s, cam, ...rest); };
@@ -75,7 +77,7 @@ export function makeOcean(low) {
     transparent: true, fog: true,
     uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, {
       uTime: { value: 0 }, uSun: { value: SUN_DIR.clone() }, uExtent: { value: extent }, uWL: { value: C.WATER_LEVEL },
-      uZenith: { value: new THREE.Color(0x3a6fb8) }, uHorizon: { value: new THREE.Color(0xb8cddc) },
+      uZenith: { value: new THREE.Color(0x3a6fb8) }, uHorizon: { value: new THREE.Color(0xb8cddc) }, uSpec: { value: 1 },
     }]),
     vertexShader: `
       uniform float uTime;
@@ -94,7 +96,7 @@ export function makeOcean(low) {
       }`,
     fragmentShader: `
       uniform float uTime; uniform vec3 uSun; uniform float uExtent; uniform float uWL;
-      uniform vec3 uZenith; uniform vec3 uHorizon;
+      uniform vec3 uZenith; uniform vec3 uHorizon; uniform float uSpec;
       uniform sampler2D uDepth;
       varying vec3 vW;
 #include <fog_pars_fragment>
@@ -132,7 +134,8 @@ export function makeOcean(low) {
         vec3 shallow = vec3(0.16, 0.62, 0.6), mid = vec3(0.04, 0.33, 0.42), deep = vec3(0.015, 0.09, 0.17);
         vec3 body = mix(shallow, mid, smoothstep(0.0, 1.5, depth));
         body = mix(body, deep, smoothstep(1.5, 2.9, depth));
-        vec3 col = mix(body, skyc, fres) + vec3(1.0, 0.95, 0.85) * spec;
+        body *= 0.25 + 0.75 * clamp(uSpec + 0.15, 0.0, 1.0);        // nachts / bei Regen dunkler
+        vec3 col = mix(body, skyc, fres) + vec3(1.0, 0.95, 0.85) * spec * uSpec;
         // Schaum: Brandung an der Kueste, wandert mit den Wellen
         float surf = smoothstep(0.38, 0.0, depth) * (0.5 + 0.5 * sin(depth * 18.0 - uTime * 2.2 + n2(vW.xz * 0.4) * 4.0));
         float foam = clamp(surf * (0.6 + n2(vW.xz * 3.0 + uTime * 0.3) * 0.8), 0.0, 1.0);

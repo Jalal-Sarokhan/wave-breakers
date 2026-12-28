@@ -9,6 +9,7 @@ import { makeRealSoldier } from './soldier.js';
 import { FirstPersonArms } from './fparms.js';
 import { makeGun } from './guns.js';
 import { VehicleView, driveStep, boatStep, Engine } from './vehicles.js';
+import { WeatherSystem, clockText } from './weather.js';
 import { initEffects, updateEffects, tracer, explosion, particles, rocket } from './effects.js';
 import { LocalPlayer } from './player.js';
 import { Weapons } from './weapons.js';
@@ -47,6 +48,7 @@ $('menu').classList.remove('hidden');
 const makeFigure = (o) => (realAssets ? makeRealSoldier(o) : makeSoldier(o));
 const fpArms = new FirstPersonArms(scene);
 const world = buildWorld(scene, layout, { low: touchMode, assets: realAssets, renderer });
+const weather = new WeatherSystem({ scene, camera, world, renderer, low: touchMode });
 initEffects(scene);
 const hud = new HUD();
 const net = new Net();
@@ -64,6 +66,7 @@ game.player = player;
 const weapons = new Weapons(game);
 game.weapons = weapons;
 game.fpArms = fpArms;
+game.weather = weather;
 game.vehicles = new Map();      // id -> VehicleView
 game.myVeh = null;              // { id, seat } wenn ich im Jeep sitze
 const drive = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, speed: 0, steer: 0 };
@@ -294,6 +297,7 @@ net.on('finish', (f) => {
 
 net.on('snap', (s) => {
   if (game.state !== 'PLAYING') return;
+  weather.setState(s.env);
   game.wave = s.wave;
   game.left = s.left;
   game.teamScore = s.score;
@@ -796,6 +800,7 @@ document.addEventListener('keydown', (e) => {
     case 'KeyX': case 'KeyZ': if (act) player.toggleStance('prone'); break;
     case 'Space': e.preventDefault(); if (act) player.jump(); break;
     case 'KeyF': toggleVehicle(); break;
+    case 'KeyL': hud.notify(weather.toggleTorch() ? 'TASCHENLAMPE AN' : 'TASCHENLAMPE AUS', 1); audio.play('switch', 0.4); break;
     case 'KeyV':
       player.view = player.view === 'first' ? 'third' : 'first';
       hud.notify(player.view === 'first' ? 'EGO-ANSICHT' : '3RD-PERSON', 1); break;
@@ -911,6 +916,7 @@ function frame() {
     camera.position.set(Math.cos(menuAngle) * 175, 70, Math.sin(menuAngle) * 175);
     if (fpArms.rig) fpArms.rig.visible = false;
     camera.lookAt(0, 2, 0);
+    weather.update(dt, t);
     world.update(t, { x: 0, y: 0, z: 0 });
     if (localModel) localModel.root.visible = false;
     weapons.holder.visible = false;
@@ -1006,11 +1012,12 @@ function frame() {
     const r = Math.hypot(camera.position.x, camera.position.z);
     const shore = Math.max(0, 1 - Math.abs(r - (C.ISLAND_RADIUS + 1)) / 28);
     const inside = zoneOf(layout, player.pos.x, player.pos.y, player.pos.z) !== 'out';
-    audio.updateAmbient(dt, { shore, land: r < C.ISLAND_RADIUS - 4 ? 1 : 0, inside, height: camera.position.y });
+    audio.updateAmbient(dt, { shore, land: r < C.ISLAND_RADIUS - 4 ? 1 : 0, inside, height: camera.position.y, rain: weather.info.rain, night: weather.info.night });
   }
   updateRemotes(dt);
   updateEnemies(dt);
   updatePickups(dt, t);
+  const env = weather.update(dt, t);
   world.update(t, focus);
 
   // Wiederbeleben-Hinweis
@@ -1056,6 +1063,8 @@ function frame() {
     hud.setStamina(player.stamina);
     hud.setStance(player.stance, player.sprinting);
     hud.setWave(game.wave, game.left);
+    { const ic = { clear: '☀', cloudy: '☁', rain: '🌧', fog: '🌫' }[env.weather] || ''; const nm = C.WEATHER_NAMES[env.weather] || '';
+      document.getElementById('clock').textContent = `${clockText(env.hour)} · ${env.night > 0.5 ? '☾ Nacht' : ic + ' ' + nm}${env.night > 0.5 && env.rain > 0.5 ? ' · 🌧 Regen' : ''}${env.night > 0.6 && !weather.torchOn ? ' · L = Taschenlampe' : ''}`; }
     hud.setScores(game.teamScore, me.score, me.combo);
     hud.setBoss(game.boss);
     hud.team(game.playersInfo, game.myId);

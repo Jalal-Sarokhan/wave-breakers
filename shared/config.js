@@ -166,3 +166,27 @@ export const BOAT = {
 };
 /** Daten je Fahrzeugtyp. */
 export const vehicleType = (type) => (type === 'boat' ? BOAT : VEHICLE);
+
+// ---------- Tageszeit + Wetter ----------
+export const DAY_MINUTES = 14;          // ein ganzer Tag dauert so viele echte Minuten
+export const START_HOUR = 8.5;
+export const WEATHERS = ['clear', 'cloudy', 'rain', 'fog'];
+export const WEATHER_NAMES = { clear: 'Sonnig', cloudy: 'Bewölkt', rain: 'Regen', fog: 'Nebel' };
+export const WEATHER_WEIGHTS = { clear: 0.38, cloudy: 0.27, rain: 0.2, fog: 0.15 };
+export const WEATHER_MIN_S = 120, WEATHER_MAX_S = 240, WEATHER_BLEND_S = 25;
+/** Wie weit Gegner sehen koennen (m) - Nebel, Regen und Nacht schraenken ein. */
+export function visibility(weather, night) {
+  const w = { clear: 999, cloudy: 999, rain: 90, fog: 55 }[weather] ?? 999;
+  return Math.min(w, night > 0.5 ? 60 : 999);
+}
+/** 0 = Tag, 1 = tiefe Nacht (aus der Uhrzeit in Stunden). */
+export function nightFactor(hour) {
+  return Math.min(1, Math.max(0, (-sunElevation(hour) + 0.08) / 0.3));
+}
+/** Sonnenhoehe -1..1: Tag von 5 bis 21 Uhr (16 h), Nacht 8 h -> Naechte sind kuerzer. */
+export function sunElevation(hour) {
+  const h = ((hour % 24) + 24) % 24;
+  if (h >= 5 && h <= 21) return Math.sin(((h - 5) / 16) * Math.PI);
+  const n = h > 21 ? h - 21 : h + 3;          // 0..8 Stunden Nacht
+  return -Math.sin((n / 8) * Math.PI);
+}
