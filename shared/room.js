@@ -1,7 +1,9 @@
 // Ein Spielraum: Lobby, Wellen, Gegner-KI, Drops, Punkte.
-// Der Server ist "Chef" ueber Gegner, Leben und Punkte -> alle sehen dasselbe.
-import * as C from '../shared/config.js';
-import { heightAt, rayObstacles, lineOfSight, resolveCircle } from '../shared/world.js';
+// Laeuft im Browser des Hosts (Web Worker). Der Host ist "Chef" ueber Gegner,
+// Leben und Punkte -> alle sehen dasselbe.
+// send(to, except, ev, data): to = Spieler-ID oder null (= alle), except = auszulassende ID.
+import * as C from './config.js';
+import { heightAt, rayObstacles, lineOfSight, resolveCircle } from './world.js';
 
 const rnd = (a, b) => a + Math.random() * (b - a);
 const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
@@ -13,8 +15,8 @@ function rotY(x, z, deg) {
 }
 
 export class Room {
-  constructor(io, code, layout) {
-    this.io = io;
+  constructor(code, layout, send) {
+    this.send = send;
     this.code = code;
     this.layout = layout;
     this.players = new Map();
@@ -31,7 +33,22 @@ export class Room {
   }
 
   get difficulty() { return C.DIFFICULTIES[this.difficultyName]; }
-  emit(ev, data) { this.io.to(this.code).emit(ev, data); }
+  emit(ev, data) { this.send(null, null, ev, data); }
+  emitTo(id, ev, data) { this.send(id, null, ev, data); }
+  emitExcept(id, ev, data) { this.send(null, id, ev, data); }
+
+  handle(id, ev, data) {
+    switch (ev) {
+      case 'difficulty': return this.setDifficulty(id, data);
+      case 'start': return this.start(id);
+      case 'state': return this.onState(id, data);
+      case 'shot': return this.onShot(id, data || {});
+      case 'hit': return this.onHit(id, data || {});
+      case 'boom': return this.onBoom(id, data);
+      case 'chat': return this.onChat(id, data);
+      default: return undefined;
+    }
+  }
 
   resetGame() {
     this.wave = 0;
@@ -46,20 +63,19 @@ export class Room {
   }
 
   // ------------------------------------------------------------ Spieler
-  addPlayer(socket, name) {
+  addPlayer(id, name) {
     let colorIdx = 0;
     while (this.colorsUsed.has(colorIdx)) colorIdx++;
     this.colorsUsed.add(colorIdx);
     const p = {
-      id: socket.id, name, colorIdx, color: C.PLAYER_COLORS[colorIdx % C.PLAYER_COLORS.length],
+      id, name, colorIdx, color: C.PLAYER_COLORS[colorIdx % C.PLAYER_COLORS.length],
       x: 0, y: heightAt(0, 0), z: 0, yaw: 0, pitch: 0, stance: 'stand', sprint: false, weapon: 0,
       use: false, hp: C.PLAYER_MAX_HEALTH, downed: false, downedT: 0, dead: false, revive: 0,
       kills: 0, headshots: 0, score: 0, combo: 0, lastKill: -99, bestCombo: 0, shots: 0, hits: 0,
       revives: 0, downs: 0,
     };
-    this.players.set(socket.id, p);
-    if (!this.host) this.host = socket.id;
-    socket.join(this.code);
+    this.players.set(id, p);
+    if (!this.host) this.host = id;
     if (this.state === 'PLAYING') this.spawnPlayer(p, true);
     this.broadcastRoom();
     return p;
@@ -95,7 +111,7 @@ export class Room {
     const a = Math.random() * Math.PI * 2;
     const x = base[0] + Math.cos(a) * 2.5, z = base[1] + Math.sin(a) * 2.5;
     Object.assign(p, { x, z, y: heightAt(x, z), hp: C.PLAYER_MAX_HEALTH, downed: false, dead: false, revive: 0 });
-    this.io.to(p.id).emit('respawn', { x, y: p.y, z });
+    this.emitTo(p.id, 'respawn', { x, y: p.y, z });
   }
 
   setDifficulty(id, name) {
@@ -135,7 +151,7 @@ export class Room {
     const p = this.players.get(id);
     if (!p || p.downed || p.dead || this.state !== 'PLAYING') return;
     p.shots++;
-    this.io.to(this.code).except(id).emit('pshot', { id, w: s.w | 0, o: s.o, e: s.e });
+    this.emitExcept(id, 'pshot', { id, w: s.w | 0, o: s.o, e: s.e });
   }
 
   onHit(id, h) {
@@ -154,7 +170,7 @@ export class Room {
     const p = this.players.get(id);
     if (!p || this.state !== 'PLAYING' || !b || ![b.x, b.y, b.z].every(Number.isFinite)) return;
     const spec = C.WEAPONS.find((w) => w.splash > 0);
-    this.io.to(this.code).except(id).emit('boom', { x: b.x, y: b.y, z: b.z });
+    this.emitExcept(id, 'boom', { x: b.x, y: b.y, z: b.z });
     let any = false;
     for (const e of this.enemies.values()) {
       if (e.dying) continue;
@@ -273,7 +289,7 @@ export class Room {
   damagePlayer(p, amount, src) {
     if (p.downed || p.dead) return;
     p.hp -= amount * this.difficulty.dmg;
-    this.io.to(p.id).emit('hurt', { amt: r2(amount), x: r2(src.x), z: r2(src.z) });
+    this.emitTo(p.id, 'hurt', { amt: r2(amount), x: r2(src.x), z: r2(src.z) });
     if (p.hp <= 0) {
       p.hp = 0;
       p.downed = true;

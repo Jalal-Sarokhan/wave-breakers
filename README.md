@@ -3,16 +3,22 @@
 Koop-Shooter im Browser: Bis zu **4 Spieler** halten zusammen eine Insel gegen
 **10 Wellen** von Soldaten, mit **Bossen in Welle 5 und 10**.
 
+**Kein eigener Server nötig.** Die Spieler verbinden sich direkt Browser-zu-Browser (WebRTC).
+Der Browser des Spielers, der den Raum erstellt (Host), berechnet Gegner, Wellen und Punkte.
+
 Die Browser-Version basiert auf dem Python/Ursina-Spiel „Mein erstes Shooter-Spiel“
 (*developed by Hüseyin*). Werte, Waffen, Gegner-KI, Wellen und Drops wurden von dort übernommen.
 
 ## So spielt man zusammen
 
-1. Einer öffnet das Spiel, gibt einen Namen ein und klickt **NEUEN RAUM ERSTELLEN**.
+1. Einer öffnet das Spiel, gibt einen Namen ein und klickt **NEUEN RAUM ERSTELLEN**. Er ist dann der **Host**.
 2. Über **Einladungslink kopieren** schickt er den Link an die Freunde
    (oder sagt ihnen den 4-stelligen **Code**).
 3. Wenn alle da sind, wählt der Host die Schwierigkeit und klickt **SPIEL STARTEN**.
    Man kann auch noch beitreten, während das Spiel schon läuft.
+
+**Wichtig:** Der Host muss das Spiel offen lassen. Schließt er den Tab, endet die Runde für alle.
+Kurz den Tab wechseln ist in Ordnung, dann läuft die Simulation weiter.
 
 **Koop-Regeln**
 - Gegner greifen immer den nächsten Spieler an. Je mehr Spieler, desto mehr Gegner und desto zäher der Boss.
@@ -41,7 +47,15 @@ Die Browser-Version basiert auf dem Python/Ursina-Spiel „Mein erstes Shooter-S
 | M / N | Ton / Musik an/aus |
 | Esc | Menü (das Spiel läuft weiter) |
 
-## Lokal starten
+## Online stellen mit GitHub Pages (kostenlos, einmalig)
+
+1. Im Repo auf GitHub: **Settings → Pages → Source: „GitHub Actions“** wählen.
+2. Fertig. Bei jedem Push auf `main` baut GitHub das Spiel automatisch (siehe *Actions*-Tab)
+   und stellt es unter **https://jalal-sarokhan.github.io/wave-breakers/** bereit.
+
+GitHub Pages liefert nur die Dateien aus, dort läuft kein Spielserver.
+
+## Lokal starten (zum Entwickeln)
 
 Voraussetzung: [Node.js](https://nodejs.org) 20 oder neuer.
 
@@ -50,34 +64,23 @@ npm install
 npm run dev
 ```
 
-Dann <http://localhost:5173> öffnen. Mitspieler im selben WLAN können über
-`http://<deine-IP>:5173` beitreten.
+Dann <http://localhost:5173> öffnen. Mitspieler im selben WLAN kommen über
+`http://<deine-IP>:5173` rein.
 
-Produktions-Build (genau so läuft es auch online):
+## Wie die Verbindung funktioniert
 
-```bash
-npm run build
-npm start          # http://localhost:3000
-```
-
-## Online stellen (Render, kostenlos)
-
-1. Auf <https://render.com> mit GitHub anmelden.
-2. **New → Blueprint** wählen und dieses Repo auswählen. Render liest die Datei `render.yaml`.
-3. Nach dem Build ist das Spiel unter `https://wave-breakers-xxxx.onrender.com` erreichbar.
-
-Hinweis: Der kostenlose Render-Plan legt den Server nach ca. 15 min ohne Besucher schlafen.
-Der erste Aufruf danach dauert dann etwa 30–60 s.
-
-Jeder andere Node-Host mit WebSocket-Unterstützung geht auch (Railway, Fly.io, eigener VPS).
-Eine reine Static-Seite wie GitHub Pages reicht nicht, weil der Spielserver mitlaufen muss.
+- Für das **Kennenlernen** der Browser (Signaling) nutzt [PeerJS](https://peerjs.com) seinen kostenlosen
+  öffentlichen Vermittlungsdienst `0.peerjs.com`. Danach laufen die Spieldaten **direkt** zwischen den Browsern.
+- Lässt eine strenge Firewall (z. B. in manchen Firmen- oder Schulnetzen) keine direkte Verbindung zu,
+  springen automatisch die TURN-Relays von PeerJS ein.
 
 ## Aufbau
 
-| Ordner | Inhalt |
+| Ordner / Datei | Inhalt |
 |---|---|
-| `shared/` | Einstellungen (`config.js`) und Insel/Kollision (`world.js`). Läuft auf Server **und** Client, gleicher Seed bedeutet gleiche Insel für alle |
-| `server/` | Node + Socket.IO: Räume, Wellen, Gegner-KI, Leben, Punkte, Drops, Wiederbeleben (der Server hat das letzte Wort) |
-| `client/` | Three.js: 3D-Welt, Figuren, Waffen, HUD, Menüs, Ton |
-
-Balancing (Leben, Schaden, Wellen, Waffen …) lässt sich in `shared/config.js` anpassen.
+| `shared/config.js` | alle Einstellungen (Leben, Schaden, Wellen, Waffen …), hier wird balanciert |
+| `shared/world.js` | Insel, Hindernisse, Kollision, Sichtlinien. Gleicher Seed bedeutet gleiche Insel für alle |
+| `shared/room.js` | Spiellogik: Wellen, Gegner-KI, Leben, Punkte, Drops, Wiederbeleben |
+| `client/src/host.worker.js` | lässt `room.js` beim Host in einem Web Worker laufen |
+| `client/src/net.js` | Peer-to-Peer-Verbindung (PeerJS / WebRTC) |
+| `client/src/*` | Three.js: 3D-Welt, Figuren, Waffen, HUD, Menüs, Ton |

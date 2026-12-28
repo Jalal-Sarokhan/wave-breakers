@@ -1,6 +1,5 @@
 // Wave Breakers - Client: Menues, Netzwerk, Spielschleife.
 import * as THREE from 'three';
-import { io } from 'socket.io-client';
 import * as C from '../../shared/config.js';
 import { buildLayout, heightAt } from '../../shared/world.js';
 import { createRenderer, buildWorld } from './scene.js';
@@ -10,6 +9,7 @@ import { LocalPlayer } from './player.js';
 import { Weapons } from './weapons.js';
 import { HUD, esc, hex } from './hud.js';
 import { audio } from './audio.js';
+import { Net } from './net.js';
 
 const $ = (id) => document.getElementById(id);
 const store = {
@@ -26,7 +26,7 @@ scene.add(camera);
 const world = buildWorld(scene, layout);
 initEffects(scene);
 const hud = new HUD();
-const net = io({ transports: ['websocket', 'polling'] });
+const net = new Net();
 
 const game = {
   camera, scene, layout, hud, net,
@@ -69,15 +69,16 @@ function playerName() {
 }
 
 async function firstGesture() {
-  await audio.init();
+  audio.init();       // Sounds laden im Hintergrund
   if (game.state !== 'PLAYING') audio.setMusic('music_menu');
 }
 
 $('btn-create').onclick = async () => {
   await firstGesture();
   audio.play('ui_click', 0.6);
+  showScreen('loading');
   net.emit('create', { name: playerName() }, (res) => {
-    if (!res.ok) return ($('menu-error').textContent = res.error);
+    if (!res.ok) { showScreen('menu'); return ($('menu-error').textContent = res.error); }
     enterLobby(res);
   });
 };
@@ -86,8 +87,9 @@ const doJoin = async () => {
   audio.play('ui_click', 0.6);
   const code = $('code-input').value.trim().toUpperCase();
   if (code.length !== 4) return ($('menu-error').textContent = 'Bitte den 4-stelligen Raum-Code eingeben.');
+  showScreen('loading');
   net.emit('join', { code, name: playerName() }, (res) => {
-    if (!res.ok) return ($('menu-error').textContent = res.error);
+    if (!res.ok) { showScreen('menu'); return ($('menu-error').textContent = res.error); }
     enterLobby(res);
     if (res.state === 'PLAYING') startPlaying();
   });
@@ -98,8 +100,10 @@ $('code-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') doJo
 function enterLobby(res) {
   game.myId = res.id;
   $('menu-error').textContent = '';
+  if (game.room) renderLobby(game.room);
   history.replaceState(null, '', `?room=${res.code}`);
   if (game.state !== 'PLAYING') { game.state = 'LOBBY'; showScreen('lobby'); }
+  else showScreen(null);
 }
 
 $('btn-copy').onclick = () => {
@@ -163,13 +167,15 @@ function showResults(f) {
 }
 
 // ================================================================ Netzwerk-Ereignisse
-net.on('connect', () => { game.myId = net.id; });
 net.on('disconnect', () => {
   if (game.state !== 'MENU') {
+    game.room = null;
+    history.replaceState(null, '', location.pathname);
+    $('results').classList.add('hidden');
     exitPlaying();
     game.state = 'MENU';
     showScreen('menu');
-    $('menu-error').textContent = 'Verbindung zum Server verloren.';
+    $('menu-error').textContent = 'Verbindung zum Host verloren (hat er das Spiel geschlossen?).';
   }
 });
 

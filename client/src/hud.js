@@ -11,7 +11,7 @@ export class HUD {
     this.timers = {};
     const slots = $('slots');
     slots.innerHTML = C.WEAPONS.map((w, i) =>
-      `<div class="slot" id="slot${i}" style="background-image:url(/img/${w.image}.png)"><b>${i + 1}</b></div>`).join('');
+      `<div class="slot" id="slot${i}" style="background-image:url(${import.meta.env.BASE_URL}img/${w.image}.png)"><b>${i + 1}</b></div>`).join('');
     this.radar = $('radar').getContext('2d');
   }
 

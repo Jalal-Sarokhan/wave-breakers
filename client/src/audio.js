@@ -1,4 +1,5 @@
 // Ton: Effekte ueber Web Audio (leiser je weiter weg), Musik als Endlosschleife.
+const BASE = import.meta.env.BASE_URL;
 const NAMES = ['boss', 'countdown', 'crawl', 'empty', 'enemy_shot', 'explosion', 'gameover', 'headshot', 'hit',
   'hurt', 'kill', 'land', 'pickup_ammo', 'pickup_health', 'reload', 'shot_rifle', 'shot_rocket', 'shot_shotgun',
   'shot_smg', 'shot_sniper', 'step1', 'step2', 'step3', 'step4', 'switch', 'ui_click', 'wave_clear', 'wave_start', 'win'];
@@ -22,7 +23,7 @@ export const audio = {
     master.connect(ctx.destination);
     await Promise.all(NAMES.map(async (n) => {
       try {
-        const res = await fetch(`/sounds/${n}.wav`);
+        const res = await fetch(`${BASE}sounds/${n}.wav`);
         buffers[n] = await ctx.decodeAudioData(await res.arrayBuffer());
       } catch { /* Ton fehlt -> still */ }
     }));
@@ -53,7 +54,7 @@ export const audio = {
     if (old) fadeTo(old, 0, fade, () => old.pause());
     this.music = { name, el: null };
     if (!name) return;
-    const el = new Audio(`/sounds/${name}.mp3`);
+    const el = new Audio(`${BASE}sounds/${name}.mp3`);
     el.loop = true;
     el.volume = 0;
     this.music.el = el;

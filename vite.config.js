@@ -1,13 +1,12 @@
 import { defineConfig } from 'vite';
 
-// Client liegt in client/, gebaut wird nach dist/ (wird vom Node-Server ausgeliefert).
-// Im Dev-Modus leitet Vite die WebSocket-Verbindung an den Spielserver (Port 3000) weiter.
+// Reine Browser-App (kein eigener Server). base './' -> laeuft in jedem Unterordner,
+// z. B. auf GitHub Pages unter https://<name>.github.io/wave-breakers/
 export default defineConfig({
   root: 'client',
+  base: './',
   build: { outDir: '../dist', emptyOutDir: true, chunkSizeWarningLimit: 1500 },
-  server: {
-    port: 5173,
-    host: true,
-    proxy: { '/socket.io': { target: 'http://localhost:3000', ws: true } },
-  },
+  worker: { format: 'es' },
+  server: { port: 5173, host: true },
+  preview: { port: 4173, host: true },
 });
