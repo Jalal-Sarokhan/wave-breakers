@@ -16,6 +16,9 @@ Die Browser-Version basiert auf dem Python/Ursina-Spiel „Mein erstes Shooter-S
 - **4 Militärposten** mit Bunker, Wachturm und Sandsack-Stellungen, dazu verstreute Deckung
 - **Häuser, Bunker und Schuppen sind begehbar:** echte Türöffnungen und Fenster (man kann hinein- und hinausschießen),
   zweistöckige Häuser mit Treppe und Obergeschoss, Zwischenwände mit Durchgang, Bunker mit Sehschlitz
+- **Eingerichtet:** Tische mit Stühlen, Küchenzeilen, Sofas, Regale, Betten, Nachttische, Schränke;
+  im Bunker Munitionskisten, Metallregal und Funktisch, im Schuppen eine Werkbank. Möbel sind Deckung.
+- **Gegner stürmen Häuser:** Sie suchen den Weg durch Tür, Durchgang und Treppe bis zu dir
 - über 300 Bäume, Felsen, Büsche, Kisten und Fässer
 - Gegner tauchen 50–80 m von euch entfernt auf und rücken dann vor
 

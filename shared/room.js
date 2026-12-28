@@ -258,7 +258,7 @@ export class Room {
       steerAngle: 0, target: null, targetTimer: 0, moving: false, aim: 0, stepAcc: 0,
       // Haeuser stuermen: MP + Schrotflinte immer, Scharfschuetzen nie, sonst meistens (Boss passt nicht durch Tueren)
       storm: !e.boss && (e.w === 1 || e.w === 2 || (e.w !== 3 && Math.random() < 0.65)),
-      zone: 'out', lastZone: 'out', wp: null, committed: null, navTimer: Math.random() * 0.3,
+      zone: 'out', lastZone: 'out', wp: null, committed: null, navTimer: Math.random() * 0.3, vx: 0, vz: 0,
     });
     this.enemies.set(e.id, e);
     return e;
@@ -509,12 +509,20 @@ export class Room {
         mx += (dx / d) * (2 - d); mz += (dz / d) * (2 - d);
       }
     }
-    e.x += mx * dt; e.z += mz * dt;
+    // weich beschleunigen / abbremsen statt ruckartiger Richtungswechsel
+    const acc = Math.min(1, dt * (Math.hypot(mx, mz) > Math.hypot(e.vx, e.vz) ? 5 : 8));
+    e.vx += (mx - e.vx) * acc; e.vz += (mz - e.vz) * acc;
+    const bx = e.x, bz = e.z;
+    e.x += e.vx * dt; e.z += e.vz * dt;
     [e.x, e.z] = resolveCircle(this.layout, e.x, e.z, 0.4 * e.scale, e.y + 0.1);
+    // an Hindernissen abgebremst? -> Geschwindigkeit an die echte Bewegung angleichen
+    if (dt > 0 && Math.hypot(e.x - bx - e.vx * dt, e.z - bz - e.vz * dt) > 1e-4) {
+      e.vx = (e.x - bx) / dt; e.vz = (e.z - bz) / dt;
+    }
     const lim = C.ISLAND_RADIUS - 2, rr = Math.hypot(e.x, e.z);
     if (rr > lim) { e.x *= lim / rr; e.z *= lim / rr; }
     e.y = groundAt(this.layout, e.x, e.z, e.y);
-    e.moving = Math.hypot(mx, mz) > 0.4;
+    e.moving = Math.hypot(e.vx, e.vz) > 0.4;
 
     const chestY = e.y + 1.2 * e.scale;
     const [ax, ay, az] = this.aimPoint(p);

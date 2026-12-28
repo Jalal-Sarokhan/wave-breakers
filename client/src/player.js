@@ -23,6 +23,12 @@ export class LocalPlayer {
     this.view = 'first';
     this.keys = new Set();
     this.stick = null;
+    this.vel = new THREE.Vector2();      // horizontale Geschwindigkeit (Traegheit)
+    this.swayX = 0; this.swayY = 0;      // Waffen-Nachschwingen
+    this.roll = 0;                       // Neigen beim Seitwaertsgehen
+    this.dip = 0; this.dipV = 0;         // Einfedern bei der Landung
+    this.lastStepPhase = 0;
+    this.time = 0;
     this.bob = 0;
     this.stepT = 0;
     this.sensitivity = 1;
@@ -35,12 +41,16 @@ export class LocalPlayer {
     this.stance = 'stand';
     this.stamina = C.STAMINA_MAX;
     this.exhausted = false;
+    this.vel?.set(0, 0);
   }
 
   onMouse(dx, dy) {
     const k = 0.0022 * this.sensitivity;
     this.yaw -= dx * k;
     this.pitch = THREE.MathUtils.clamp(this.pitch - dy * k, -1.5, 1.5);
+    // Waffe schwingt der Bewegung leicht hinterher
+    this.swayX = THREE.MathUtils.clamp(this.swayX + dx * k, -0.12, 0.12);
+    this.swayY = THREE.MathUtils.clamp(this.swayY + dy * k, -0.12, 0.12);
   }
 
   toggleStance(s) {
@@ -49,7 +59,13 @@ export class LocalPlayer {
 
   jump() {
     if (this.stance !== 'stand') { this.stance = 'stand'; return; }
-    if (this.onGround) { this.velY = C.JUMP_SPEED; this.onGround = false; }
+    // Springen kostet Ausdauer; erschoepft geht es nicht
+    if (this.onGround && this.stamina >= 12) {
+      this.velY = C.JUMP_SPEED;
+      this.onGround = false;
+      this.stamina -= 12;
+      this.vel.multiplyScalar(1.05);
+    }
   }
 
   forward() {
@@ -83,16 +99,33 @@ export class LocalPlayer {
     }
     let speed = C.PLAYER_SPEED * C.STANCE_SPEED[this.stance] * (this.sprinting ? C.PLAYER_SPRINT_FACTOR : 1);
     if (this.aiming) speed *= 0.6;
+    // Rueckwaerts und seitwaerts ist man langsamer als vorwaerts
+    let tx = 0, tz = 0;
     if (len > 0) {
       const amount = Math.min(1, len);  // Joystick halb gedrueckt = langsamer
       mx = (mx / len) * amount; mz = (mz / len) * amount;
+      const dirK = mz > 0.3 ? 0.72 : Math.abs(mx) > 0.7 && Math.abs(mz) < 0.3 ? 0.86 : 1;
       const s = Math.sin(this.yaw), c = Math.cos(this.yaw);
-      const wx = mx * c + mz * s, wz = -mx * s + mz * c;
-      this.pos.x += wx * speed * dt;
-      this.pos.z += wz * speed * dt;
+      tx = (mx * c + mz * s) * speed * dirK;
+      tz = (-mx * s + mz * c) * speed * dirK;
     }
-    this.speedNow = len > 0 ? speed : 0;
+    // Traegheit: am Boden schnelles, in der Luft kaum Umsteuern
+    const accel = this.onGround ? (len > 0 ? 9 : 12) : 1.6;
+    const a = Math.min(1, accel * dt);
+    this.vel.x += (tx - this.vel.x) * a;
+    this.vel.y += (tz - this.vel.y) * a;
+    this.pos.x += this.vel.x * dt;
+    this.pos.z += this.vel.y * dt;
+    const vNow = this.vel.length();
+    this.moving = vNow > 0.35;
+    this.speedNow = vNow;
+    // seitliche Geschwindigkeit relativ zur Blickrichtung -> leichtes Neigen
+    const side = this.vel.x * Math.cos(this.yaw) - this.vel.y * Math.sin(this.yaw);
+    this.roll += (-side * 0.006 - this.roll) * Math.min(1, dt * 6);
+    const bx = this.pos.x, bz = this.pos.z;
     [this.pos.x, this.pos.z] = resolveCircle(this.layout, this.pos.x, this.pos.z, C.PLAYER_RADIUS, this.pos.y);
+    // an Waenden Geschwindigkeit abbauen (kein "Kleben" mit voller Wucht)
+    if (dt > 0) { this.vel.x += ((this.pos.x - bx) / dt) * 0.5; this.vel.y += ((this.pos.z - bz) / dt) * 0.5; }
 
     // Schwerkraft + Boden
     const g = groundAt(this.layout, this.pos.x, this.pos.z, this.pos.y);
@@ -100,6 +133,7 @@ export class LocalPlayer {
     this.pos.y += this.velY * dt;
     if (this.pos.y <= g) {
       if (!this.onGround && this.velY < -6) audio.play('land', 0.4);
+      if (!this.onGround && this.velY < -2.5) this.dipV -= Math.min(2.2, -this.velY * 0.22);   // Einfedern
       this.pos.y = g;
       this.velY = 0;
       this.onGround = true;
@@ -109,16 +143,24 @@ export class LocalPlayer {
     // nicht ins tiefe Wasser
     if (this.pos.y < C.WATER_LEVEL - 0.6) this.pos.y = C.WATER_LEVEL - 0.6;
 
-    // Schritte
-    if (this.onGround && len > 0) {
-      this.bob += dt * speed * 1.6;
-      this.stepT -= dt * speed;
-      if (this.stepT <= 0) {
-        this.stepT = 2.6;
+    // Schritte: Kopf-Phase laeuft mit der zurueckgelegten Strecke (ca. 0,75 m pro Schritt)
+    this.time += dt;
+    if (this.onGround && this.moving) {
+      const stride = this.stance === 'prone' ? 0.45 : this.sprinting ? 1.0 : 0.75;
+      this.bob += (vNow * dt * Math.PI) / stride;
+      const phase = Math.floor(this.bob / Math.PI);
+      if (phase !== this.lastStepPhase) {
+        this.lastStepPhase = phase;
         if (this.stance === 'prone') audio.play('crawl', 0.25);
-        else audio.play(`step${1 + Math.floor(Math.random() * 4)}`, this.sprinting ? 0.35 : 0.22);
+        else audio.play(`step${1 + Math.floor(Math.random() * 4)}`, (this.sprinting ? 0.35 : 0.22) * (this.stance === 'crouch' ? 0.5 : 1));
       }
     }
+    // Landung federt nach (gedaempfte Feder)
+    this.dipV += (-this.dip * 60 - this.dipV * 11) * dt;
+    this.dip += this.dipV * dt;
+    // Waffen-Nachschwingen klingt ab
+    const sd = Math.min(1, dt * 7);
+    this.swayX -= this.swayX * sd; this.swayY -= this.swayY * sd;
 
     this.recoil = Math.max(0, this.recoil - dt * (2.2 + this.recoil * 5));
     this.eye += (C.PLAYER_EYE[this.stance] - this.eye) * Math.min(1, dt * 10);
@@ -127,11 +169,20 @@ export class LocalPlayer {
   /** Kamera setzen. dead/downed -> tiefer bzw. Zuschauer. */
   placeCamera(mode = 'normal') {
     const cam = this.camera;
-    const bobY = this.moving && this.onGround ? Math.abs(Math.sin(this.bob)) * 0.05 : 0;
+    // Kopfbewegung: hoch/runter je Schritt, leicht seitlich je Doppelschritt; weniger beim Zielen
+    const k = (this.onGround ? Math.min(1, this.speedNow / 5) : 0) * (this.aiming ? 0.25 : 1);
+    const amp = this.sprinting ? 0.065 : this.stance === 'crouch' ? 0.025 : 0.04;
+    const bobY = -Math.abs(Math.sin(this.bob)) * amp * k + amp * 0.5 * k;
+    const bobX = Math.sin(this.bob * 0.5) * amp * 0.6 * k;
     const eye = mode === 'downed' ? 0.35 : this.eye;
-    const head = new THREE.Vector3(this.pos.x, this.pos.y + eye + bobY, this.pos.z);
+    const sx = Math.cos(this.yaw), sz = -Math.sin(this.yaw);
+    const head = new THREE.Vector3(this.pos.x + sx * bobX, this.pos.y + eye + bobY + this.dip, this.pos.z + sz * bobX);
+    // Atmen: beim Zielen (v. a. Zielfernrohr) wandert das Fadenkreuz ganz leicht
+    const breath = this.aiming ? (this.scoped ? 1 : 0.35) * (this.exhausted ? 2.5 : 1) : 0;
+    const bp = Math.sin(this.time * 1.25) * 0.0022 * breath, by = Math.sin(this.time * 0.8 + 1) * 0.0018 * breath;
+    const roll = this.roll + Math.sin(this.bob * 0.5) * 0.004 * k;
     cam.rotation.order = 'YXZ';
-    cam.rotation.set(this.pitch + this.recoil, this.yaw, mode === 'downed' ? 0.25 : 0);
+    cam.rotation.set(this.pitch + this.recoil + bp, this.yaw + by, mode === 'downed' ? 0.25 : roll);
     if (this.view === 'third' && mode === 'normal') {
       const back = new THREE.Vector3(0.7, 0.35, 3.2).applyEuler(cam.rotation);
       const L = back.length();

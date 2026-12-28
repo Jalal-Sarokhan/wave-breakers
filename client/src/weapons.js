@@ -270,14 +270,16 @@ export class Weapons {
     const pos = hip.lerp(ads, this.aim);
     const t = performance.now() / 1000;
     const bob = p.moving && p.onGround ? 1 : 0;
-    pos.x += Math.sin(p.bob) * 0.012 * bob * (1 - this.aim);
-    pos.y += Math.abs(Math.cos(p.bob)) * 0.012 * bob * (1 - this.aim) + Math.sin(t * 1.6) * 0.003;
+    // Waffe im Schritt-Takt (liegende Acht) + Nachschwingen hinter der Maus + leichtes Atmen
+    const wk = Math.min(1, p.speedNow / 5) * (p.onGround ? 1 : 0) * (1 - this.aim * 0.85);
+    pos.x += Math.sin(p.bob * 0.5) * 0.014 * wk - p.swayX * 0.35 * (1 - this.aim * 0.7);
+    pos.y += -Math.abs(Math.sin(p.bob)) * 0.012 * wk + p.swayY * 0.3 * (1 - this.aim * 0.7) + Math.sin(t * 1.6) * 0.002 + p.dip * 0.4;
     pos.z += this.kick * 0.04;
     pos.y -= this.switchAnim * 0.3;
     if (this.reloading > 0) pos.y -= 0.12 * Math.sin(Math.PI * Math.min(1, 1 - this.reloading / this.spec.reload));
     if (p.sprinting) { pos.x -= 0.02; pos.y -= 0.08; }
     h.position.copy(pos);
-    h.rotation.set(this.kick * 0.12 + (p.sprinting ? -0.3 : 0), p.sprinting ? 0.5 : 0, 0);
+    h.rotation.set(this.kick * 0.12 + (p.sprinting ? -0.3 : 0) - p.swayY * 0.6, (p.sprinting ? 0.5 : 0) - p.swayX * 0.8, -p.swayX * 0.6 + Math.sin(p.bob * 0.5) * 0.02 * wk);
     h.visible = !this.scoped && p.view === 'first';
     this.flash.material.opacity = this.kick > 0.6 ? 1 : 0;
     this.flash.scale.setScalar(0.7 + Math.random() * 0.8);

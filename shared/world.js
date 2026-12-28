@@ -326,6 +326,133 @@ export function buildingParts(b) {
   return { parts, openings, H, t, floors };
 }
 
+
+// ---------------------------------------------------------------- Moebel
+// Deterministisch pro Gebaeude. Moebel sind echte Deckung (Kollision + Schuesse).
+// Wege zwischen Tuer, Durchgang und Treppe bleiben frei, damit Gegner weiter stuermen koennen.
+const FURN = {
+  table: { w: 1.4, d: 0.8, h: 0.76 }, chair: { w: 0.46, d: 0.46, h: 0.92 }, bed: { w: 0.98, d: 2.0, h: 0.6 },
+  wardrobe: { w: 1.1, d: 0.58, h: 1.95 }, shelf: { w: 0.95, d: 0.36, h: 1.8 }, sofa: { w: 1.9, d: 0.86, h: 0.85 },
+  counter: { w: 1.9, d: 0.62, h: 0.92 }, desk: { w: 1.2, d: 0.62, h: 0.76 }, nightstand: { w: 0.45, d: 0.4, h: 0.55 },
+  crate: { w: 0.9, d: 0.6, h: 0.7 }, metalshelf: { w: 1.2, d: 0.45, h: 1.9 }, radiotable: { w: 1.3, d: 0.7, h: 0.78 },
+  workbench: { w: 1.8, d: 0.7, h: 0.92 },
+};
+
+function segRectHit(ax, az, bx, bz, x0, x1, z0, z1) {
+  let t0 = 0, t1 = 1;
+  for (const [p, d, lo, hi] of [[ax, bx - ax, x0, x1], [az, bz - az, z0, z1]]) {
+    if (Math.abs(d) < 1e-9) { if (p < lo || p > hi) return false; continue; }
+    let u0 = (lo - p) / d, u1 = (hi - p) / d;
+    if (u0 > u1) [u0, u1] = [u1, u0];
+    t0 = Math.max(t0, u0); t1 = Math.min(t1, u1);
+    if (t0 > t1) return false;
+  }
+  return true;
+}
+
+/** Moebel eines Gebaeudes: [{type, x, z, rot, floor, y, hx, hz, h}] (lokal; hx/hz = halbe Ausdehnung in x/z). */
+export function furnitureFor(b) {
+  const bp = buildingParts(b);
+  if (!bp) return [];
+  const rng = mulberry32(Math.floor(Math.abs(b.x * 73.1 + b.z * 19.7)) + 7);
+  const ix = b.hw - bp.t, iz = b.hd - bp.t;
+  const partition = (b.type === 'house' || b.type === 'house2') && b.hw >= 3.9;
+  const xw = bp.floors === 2 ? b.hw * 0.45 : b.hw * 0.15;
+  const door = bp.openings.find((o) => o.kind === 'door');
+  const dz = door.side === 'front' ? 1 : -1;
+  const x0 = -ix + 1.0, zs = -iz + 0.5, stairEnd = x0 + STAIR_STEPS * STAIR_RUN;
+  const dIn = [door.u, dz * (iz - 0.8)], pA = [xw - 0.75, 0.5], pB = [xw + 0.75, 0.5];
+  const sb = [x0 - 0.55, zs], st = [stairEnd + 0.6, zs];
+  // freizuhaltende Wege und Flaechen je Stockwerk
+  const paths = [[[door.u, dz * iz], dIn]];
+  const keep = [[], []];
+  if (partition) paths.push([dIn, pA], [pA, pB]);
+  if (bp.floors === 2) {
+    paths.push([dIn, sb]);
+    if (partition) paths.push([pA, sb]);
+    keep[0].push([x0 - 1.3, stairEnd + 1.1, -iz, -iz + 1.6]);
+    keep[1].push([x0 - 0.3, stairEnd + 1.2, -iz, -iz + 1.6]);
+  }
+  const paths1 = bp.floors === 2 ? [[st, partition ? pA : [0, 0]], ...(partition ? [[pA, pB]] : [])] : [];
+  const rooms = [];
+  for (let f = 0; f < bp.floors; f++) {
+    rooms.push({ f, x0: -ix, x1: partition ? xw - 0.08 : ix });
+    if (partition) rooms.push({ f, x0: xw + 0.08, x1: ix });
+  }
+  const items = [];
+  const fits = (f, cx, cz, hx, hz, room, ignore = null) => {
+    if (cx - hx < room.x0 + 0.02 || cx + hx > room.x1 - 0.02 || cz - hz < -iz + 0.02 || cz + hz > iz - 0.02) return false;
+    for (const it of items) if (it !== ignore && it.floor === f && Math.abs(it.x - cx) < it.hx + hx + 0.3 && Math.abs(it.z - cz) < it.hz + hz + 0.3) return false;
+    for (const [a0, a1, c0, c1] of keep[f]) if (cx + hx > a0 && cx - hx < a1 && cz + hz > c0 && cz - hz < c1) return false;
+    const m = 0.62;
+    for (const [a, c] of f === 0 ? paths : paths1) if (segRectHit(a[0], a[1], c[0], c[1], cx - hx - m, cx + hx + m, cz - hz - m, cz + hz + m)) return false;
+    return true;
+  };
+  const place = (type, room, opts = {}) => {
+    const F = FURN[type];
+    for (let k = 0; k < 30; k++) {
+      let cx, cz, rot;
+      if (opts.center) {
+        rot = rng() < 0.5 ? 0 : Math.PI / 2;
+        cx = room.x0 + 1.2 + rng() * Math.max(0.01, room.x1 - room.x0 - 2.4);
+        cz = -iz + 1.3 + rng() * Math.max(0.01, 2 * iz - 2.6);
+      } else {
+        const wall = Math.floor(rng() * 4);   // 0 hinten, 1 vorne, 2 links, 3 rechts
+        if (wall < 2) {
+          rot = wall === 0 ? 0 : Math.PI;
+          cx = room.x0 + F.w / 2 + rng() * Math.max(0.01, room.x1 - room.x0 - F.w);
+          cz = wall === 0 ? -iz + F.d / 2 + 0.02 : iz - F.d / 2 - 0.02;
+        } else {
+          rot = wall === 2 ? Math.PI / 2 : -Math.PI / 2;
+          cx = wall === 2 ? room.x0 + F.d / 2 + 0.02 : room.x1 - F.d / 2 - 0.02;
+          cz = -iz + F.w / 2 + rng() * Math.max(0.01, 2 * iz - F.w);
+        }
+      }
+      const side = Math.abs(Math.sin(rot)) > 0.5;
+      const hx = (side ? F.d : F.w) / 2, hz = (side ? F.w : F.d) / 2;
+      if (!fits(room.f, cx, cz, hx, hz, room)) continue;
+      const it = { type, x: cx, z: cz, rot, floor: room.f, y: room.f ? STORY + SLAB / 2 : 0.06, hx, hz, h: F.h };
+      items.push(it);
+      return it;
+    }
+    return null;
+  };
+  const chairsAround = (t, room) => {
+    const side = t.hx > t.hz;   // lange Seite entlang x?
+    const spots = side ? [[0, -t.hz - 0.35, 0], [0, t.hz + 0.35, Math.PI], [-t.hx - 0.35, 0, Math.PI / 2], [t.hx + 0.35, 0, -Math.PI / 2]]
+      : [[-t.hx - 0.35, 0, Math.PI / 2], [t.hx + 0.35, 0, -Math.PI / 2], [0, -t.hz - 0.35, 0], [0, t.hz + 0.35, Math.PI]];
+    for (const [ox, oz, r] of spots) {
+      const cx = t.x + ox, cz = t.z + oz;
+      if (fits(room.f, cx, cz, 0.23, 0.23, room, t)) items.push({ type: 'chair', x: cx, z: cz, rot: r, floor: room.f, y: t.y, hx: 0.23, hz: 0.23, h: FURN.chair.h });
+    }
+  };
+
+  if (b.type === 'bunker') {
+    const r = rooms[0];
+    place('metalshelf', r); place('radiotable', r); place('crate', r); place('crate', r); place('crate', r);
+  } else if (b.type === 'shed') {
+    const r = rooms[0];
+    place('workbench', r); place('shelf', r); place('crate', r);
+  } else {
+    for (const r of rooms) {
+      const living = r.f === 0 && (r.x0 < 0 || !partition);
+      if (living) {
+        const t = place('table', r, { center: true });
+        if (t) chairsAround(t, r);
+        place('counter', r); place('shelf', r);
+        if (rng() < 0.6) place('sofa', r);
+      } else {
+        const bed = place('bed', r);
+        if (bed) place('nightstand', r);
+        place('wardrobe', r);
+        if (rng() < 0.7) place(rng() < 0.5 ? 'desk' : 'sofa', r);
+        if (rng() < 0.5) place('shelf', r);
+      }
+    }
+  }
+  return items;
+}
+
 /** Kollisions-Koerper eines Gebaeudes. */
 function buildingObstacles(b, out) {
   const y = heightAt(b.x, b.z);
@@ -339,6 +466,11 @@ function buildingObstacles(b, out) {
         // Fundament/Waende reichen etwas in den Boden (kein Spalt am Hang)
         const extra = p.kind === 'wall' && p.y - p.hy < 0.01 ? 0.6 : 0;
         box(p.x, p.z, p.hx, p.hz, y + p.y - p.hy - extra, p.hy * 2 + extra);
+      }
+      // Moebel = Deckung
+      for (const f of furnitureFor(b)) {
+        const cx = b.x + f.x * Math.cos(b.rot) - f.z * Math.sin(b.rot), cz = b.z + f.x * Math.sin(b.rot) + f.z * Math.cos(b.rot);
+        out.push({ t: 'box', x: cx, z: cz, hw: f.hx, hd: f.hz, rot: b.rot, y0: y + f.y, h: f.h });
       }
       // Dachgiebel ueber der Decke (blockiert Schuesse, nicht begehbar)
       if (b.type === 'house' || b.type === 'house2') box(0, 0, b.hw * 0.7, b.hd * 0.6, y + bp.H + 0.15, Math.min(b.hw, b.hd) * 0.6);

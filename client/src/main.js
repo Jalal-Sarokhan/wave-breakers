@@ -764,6 +764,7 @@ function frame() {
   player.update(dt, controls && alive);
   weapons.update(dt, game.firing && controls, game.aiming && controls, alive);
   const fpVisible = alive && player.view === 'first' && !weapons.scoped;
+  player.scoped = weapons.scoped;
 
   let focus;
   if (me.dead) {

@@ -317,7 +317,11 @@ function makeGrass(layout, count) {
   for (let i = 0; i < count; i++) {
     const r = Math.sqrt(rng()) * (C.ISLAND_RADIUS - 10), ang = rng() * Math.PI * 2;
     const x = r * Math.cos(ang), z = r * Math.sin(ang);
-    if (layout.buildings.some((b) => (x - b.x) ** 2 + (z - b.z) ** 2 < (b.rad + 0.5) ** 2)) continue;
+    // kein Gras in/unter Gebaeuden (genauer Rechteck-Test im Gebaeude-System)
+    if (layout.buildings.some((b) => {
+      const rx = x - b.x, rz = z - b.z, c = Math.cos(b.rot), sn = Math.sin(b.rot);
+      return Math.abs(rx * c + rz * sn) < b.hw + 0.6 && Math.abs(-rx * sn + rz * c) < b.hd + 0.6;
+    })) continue;
     const sc = 0.22 + rng() * 0.3;
     list.push(m.clone().compose(p.set(x, heightAt(x, z) - 0.03, z), q.setFromAxisAngle(up, rng() * 3), s.set(sc * 1.6, sc, sc * 1.6)));
   }
