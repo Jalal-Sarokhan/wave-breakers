@@ -224,12 +224,14 @@ export function waveAt(x, z, t) {
 export function boatStep(v, input, dt, t) {
   const B = C.BOAT;
   v.vx ??= 0; v.vz ??= 0;
+  const motors = 2 - ((v.flat || 0) & 1) - (((v.flat || 0) >> 1) & 1);
+  const thrust = motors === 2 ? 1 : motors === 1 ? 0.55 : 0.06;
   const fx = Math.sin(v.yaw), fz = Math.cos(v.yaw);
   let fwd = v.vx * fx + v.vz * fz;
   const side = v.vx * fz - v.vz * fx;
   // Schub / Rueckwaerts
-  if (input.throttle > 0) fwd += B.accel * input.throttle * (1 - Math.max(0, fwd) / B.maxSpeed) * dt;
-  else if (input.throttle < 0) fwd += B.accel * 0.55 * input.throttle * dt;
+  if (input.throttle > 0) fwd += B.accel * thrust * input.throttle * (1 - Math.max(0, fwd) / (B.maxSpeed * (motors === 2 ? 1 : 0.62))) * dt;
+  else if (input.throttle < 0) fwd += B.accel * thrust * 0.55 * input.throttle * dt;
   fwd -= fwd * B.drag * dt * (input.handbrake ? 4 : 1);
   fwd = THREE.MathUtils.clamp(fwd, -B.maxReverse, B.maxSpeed);
   // seitliches Gleiten wird langsam vom Wasser abgebremst -> Driften in Kurven
@@ -296,7 +298,17 @@ export class VehicleView {
     this.spin = 0;
     this.steer = 0;
     this.seats = this.T.seats.map(() => '');
+    this.flat = 0;                       // Bitmaske: kaputte Reifen bzw. Motoren
     this.dead = false;
+  }
+
+  /** Trefferzonen fuer Schuesse: Reifen bzw. Aussenborder (Weltposition + Radius) */
+  hitTargets() {
+    this.model.root.updateMatrixWorld(true);
+    if (this.type === 'boat') {
+      return [this.model.motor, this.model.motor2].map((m, k) => m && ({ k, r: 0.42, pos: m.localToWorld(new THREE.Vector3(0, 0.3, 0)) })).filter(Boolean);
+    }
+    return this.model.wheels.map((w, k) => ({ k, r: this.wheelR + 0.04, pos: w.pivot.getWorldPosition(new THREE.Vector3()) }));
   }
 
   setTarget(t) { if (!this.target) Object.assign(this.s, t); this.target = t; }
@@ -342,7 +354,10 @@ export class VehicleView {
       const lx = w.pivot.position.x, lz = w.pivot.position.z;
       const wx = s.x + lx * cy + lz * sy, wz = s.z - lx * sy + lz * cy;
       const R0 = this.wheelR;
-      const target = THREE.MathUtils.clamp(heightAt(wx, wz) - s.y + R0 - (local?.air ? 0.12 : 0), R0 - 0.18, R0 + 0.2);
+      const isFlat = (this.flat >> i) & 1;
+      const target = THREE.MathUtils.clamp(heightAt(wx, wz) - s.y + R0 - (local?.air ? 0.12 : 0) - (isFlat ? 0.13 : 0), R0 - 0.3, R0 + 0.2);
+      w.tire.rotation.z = isFlat ? Math.sin(this.spin * 1.3) * 0.05 : 0;          // platter Reifen eiert
+      w.tire.scale.y = isFlat ? 0.86 : 1;
       this.wheelY[i] += (target - this.wheelY[i]) * Math.min(1, dt * 18);
       w.pivot.position.y = this.wheelY[i];
     });
@@ -393,7 +408,15 @@ export class VehicleView {
       this.model.body.position.y = (w0 + w1) / 2;
       this.model.body.rotation.x = -(Math.atan2(w0 - w1, 3.6) + s.pitch);
     } else this.model.body.position.y = 0;
-    if (this.model.prop) this.model.prop.rotation.z += s.speed * dt * 3;
+    const motorsDead = (this.flat & 1) + ((this.flat >> 1) & 1);
+    if (this.model.prop && motorsDead < 2) this.model.prop.rotation.z += s.speed * dt * 3;
+    // kaputter Aussenborder qualmt
+    if (FX && this.flat & 3 && !this.dead && Math.random() < dt * 6) {
+      for (const [k, m] of [[0, this.model.motor], [1, this.model.motor2]]) {
+        if (!m || !((this.flat >> k) & 1)) continue;
+        FX.spawn(m.localToWorld(new THREE.Vector3(0, 0.6, 0)), new THREE.Vector3((Math.random() - 0.5) * 0.4, 1.2, (Math.random() - 0.5) * 0.4), { size: 0.3, grow: 4, life: 2, color: 0x2a2a2a, opacity: 0.45, drag: 0.6 });
+      }
+    }
     if (this.model.nav) {
       const n = VehicleView.night;
       this.model.nav.red.emissiveIntensity = 0.2 + n * 3; this.model.nav.green.emissiveIntensity = 0.2 + n * 3; this.model.nav.top.emissiveIntensity = 0.1 + n * 3;
@@ -446,6 +469,12 @@ export class VehicleView {
 // ---------------------------------------------------------------- Fahrphysik (nur der Fahrer)
 export function driveStep(v, input, dt, layout, V = C.VEHICLE) {
   const bike = V === C.BIKE;
+  // platte Reifen: langsamer, zieht zur Seite (Jeep) bzw. eiert (Motorrad)
+  const F = v.flat || 0, bit = (k) => (F >> k) & 1;
+  const nFlat = bit(0) + bit(1) + bit(2) + bit(3);
+  const speedK = bike ? (bit(0) || bit(1) ? 0.42 : 1) : 1 - 0.17 * nFlat;
+  const pull = bike ? (bit(0) ? Math.sin(performance.now() / 110) * 0.12 : 0) : (bit(0) + bit(2) - bit(1) - bit(3)) * 0.1;
+  V = { ...V, maxSpeed: V.maxSpeed * speedK, accel: V.accel * (1 - 0.1 * nFlat) };
   v.vx ??= Math.sin(v.yaw) * v.speed; v.vz ??= Math.cos(v.yaw) * v.speed; v.vy ??= 0;
   let fx = Math.sin(v.yaw), fz = Math.cos(v.yaw);
   const lx = Math.cos(v.yaw), lz = -Math.sin(v.yaw);           // lokal +X (links)
@@ -471,7 +500,7 @@ export function driveStep(v, input, dt, layout, V = C.VEHICLE) {
   fwd = THREE.MathUtils.clamp(fwd, -V.maxReverse, V.maxSpeed);
   // Lenkung: bei Tempo weniger Einschlag; in der Luft keine Wirkung
   const maxSteer = V.maxSteer * (1 - Math.min(0.6, Math.abs(fwd) / V.maxSpeed * 0.6));
-  v.steer += (input.steer * maxSteer - v.steer) * Math.min(1, dt * 6);
+  v.steer += (input.steer * maxSteer + (Math.abs(fwd) > 1 ? pull : 0) - v.steer) * Math.min(1, dt * 6);
   if (grounded) v.yaw += (fwd * Math.tan(v.steer) / V.wheelbase) * dt * (input.handbrake ? 1.6 : 1);
   fx = Math.sin(v.yaw); fz = Math.cos(v.yaw);
   const nlx = Math.cos(v.yaw), nlz = -Math.sin(v.yaw);
@@ -498,7 +527,8 @@ export function driveStep(v, input, dt, layout, V = C.VEHICLE) {
   // Gelaende unter den Raedern -> Hoehe, Nicken, Rollen; ueber Kuppen hebt er ab
   const h = (llx, llz) => heightAt(v.x + nlx * llx + fx * llz, v.z + nlz * llx + fz * llz);
   const wx = bike ? 0 : 0.86, wf = bike ? 0.72 : 1.3, wb = bike ? -0.72 : -1.2;
-  const fl = h(wx, wf), fr = h(-wx, wf), bl = h(wx, wb), br = h(-wx, wb);
+  const sink = (k) => (bit(k) ? 0.12 : 0);
+  const fl = h(wx, wf) - sink(0), fr = h(-wx, wf) - sink(bike ? 0 : 1), bl = h(wx, wb) - sink(bike ? 1 : 2), br = h(-wx, wb) - sink(bike ? 1 : 3);
   const ground = (fl + fr + bl + br) / 4;
   if (!v.air) {
     const vyTerrain = (ground - v.y) / Math.max(dt, 1e-3);

@@ -1,7 +1,8 @@
 // Waffen des lokalen Spielers: Magazin, Reserve, Nachladen, Streuung, Treffer-Erkennung, Waffe in der Hand.
 import * as THREE from 'three';
 import * as C from '../../shared/config.js';
-import { rayWorld } from '../../shared/world.js';
+import { rayWorld, rayWindows } from '../../shared/world.js';
+import { glassIntact, shatterGlass } from './buildings.js';
 import { audio } from './audio.js';
 import { tracer, particles, explosion, rocket } from './effects.js';
 import { assets } from './assets.js';
@@ -174,7 +175,30 @@ export class Weapons {
         const t = rayEnemy(origin, d, e);
         if (t < bestT) { bestT = t; best = e; }
       }
+      // Reifen / Aussenborder getroffen?
+      let tyreHit = null;
+      for (const v of g.vehicles.values()) {
+        if (v.dead || v.s && Math.hypot(v.s.x - origin.x, v.s.z - origin.z) > spec.range + 5) continue;
+        for (const tg of v.hitTargets()) {
+          if ((v.flat >> tg.k) & 1) continue;
+          const oc = tg.pos.clone().sub(origin), tc = oc.dot(d);
+          if (tc < 0) continue;
+          const d2 = oc.lengthSq() - tc * tc;
+          if (d2 > tg.r * tg.r) continue;
+          const th = tc - Math.sqrt(tg.r * tg.r - d2);
+          if (th < bestT) { bestT = th; best = null; tyreHit = { v: v.id, k: tg.k }; }
+        }
+      }
+      // Glasscheiben auf dem Weg zersplittern
+      for (const { w } of rayWindows(origin.x, origin.y, origin.z, d.x, d.y, d.z, bestT)) {
+        if (glassIntact(w.id)) { shatterGlass(w.id); g.net.emit('glass', { w: w.id }); }
+      }
       const hitPoint = origin.clone().addScaledVector(d, bestT);
+      if (tyreHit && spec.splash === 0) {
+        g.net.emit('tyre', { ...tyreHit, dmg: spec.damage });
+        particles(hitPoint, 0x1a1a1a, 8, 3, 0.06);
+        audio.play('hit', 0.35, 0.3);
+      }
       ends.push([+hitPoint.x.toFixed(2), +hitPoint.y.toFixed(2), +hitPoint.z.toFixed(2)]);
 
       if (spec.splash > 0) {
@@ -197,7 +221,7 @@ export class Weapons {
         particles(hitPoint, 0xb81c1c, 6, 3.5, 0.07);
         anyHit = true;
         head = head || isHead;
-      } else if (worldT < spec.range) {
+      } else if (!tyreHit && worldT < spec.range) {
         const o = objI >= 0 ? g.layout.obstacles[objI] : null;
         if (o?.brk) {
           objHits.set(objI, (objHits.get(objI) || 0) + spec.damage);

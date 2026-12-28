@@ -852,6 +852,65 @@ export function rayWorld(layout, ox, oy, oz, dx, dy, dz, maxT, out = null) {
   return Math.min(a, b);
 }
 
+// ---------------------------------------------------------------- Fenster (Glas, Durchsteigen)
+let WINDOWS = null;
+/** Alle Fenster der begehbaren Gebaeude in Weltkoordinaten (id = Gebaeude*16 + Oeffnung). */
+export function windowList() {
+  if (WINDOWS) return WINDOWS;
+  WINDOWS = [];
+  BUILDINGS.forEach((b, bi) => {
+    const bp = buildingParts(b);
+    if (!bp) return;
+    const y = heightAt(b.x, b.z), t = bp.t, c = Math.cos(b.rot), s = Math.sin(b.rot);
+    const W = (lx, lz) => [b.x + lx * c - lz * s, b.z + lx * s + lz * c];
+    bp.openings.forEach((o, k) => {
+      if (o.kind !== 'window') return;
+      let lx, lz, nx, nz, ax, az;
+      if (o.side === 'front') { lx = o.u; lz = b.hd - t / 2; nx = 0; nz = 1; ax = 1; az = 0; }
+      else if (o.side === 'back') { lx = o.u; lz = -(b.hd - t / 2); nx = 0; nz = -1; ax = 1; az = 0; }
+      else if (o.side === 'right') { lx = b.hw - t / 2; lz = o.u; nx = 1; nz = 0; ax = 0; az = 1; }
+      else { lx = -(b.hw - t / 2); lz = o.u; nx = -1; nz = 0; ax = 0; az = 1; }
+      const [cx, cz] = W(lx, lz);
+      WINDOWS.push({ id: bi * 16 + k, b: bi, cx, cz, nx: nx * c - nz * s, nz: nx * s + nz * c, ax: ax * c - az * s, az: ax * s + az * c,
+        hw: o.w / 2, bottom: y + o.bottom, top: y + o.top, t });
+    });
+  });
+  return WINDOWS;
+}
+export const windowById = (id) => windowList().find((w) => w.id === id);
+
+/** Fenster, durch die ein Strahl (bis maxT) hindurchgeht -> [{w, t}] sortiert. */
+export function rayWindows(ox, oy, oz, dx, dy, dz, maxT) {
+  const out = [];
+  for (const w of windowList()) {
+    const den = dx * w.nx + dz * w.nz;
+    if (Math.abs(den) < 1e-4) continue;
+    const t = ((w.cx - ox) * w.nx + (w.cz - oz) * w.nz) / den;
+    if (t <= 0 || t > maxT) continue;
+    const px = ox + dx * t, py = oy + dy * t, pz = oz + dz * t;
+    if (Math.abs((px - w.cx) * w.ax + (pz - w.cz) * w.az) > w.hw || py < w.bottom || py > w.top) continue;
+    out.push({ w, t });
+  }
+  return out.sort((a, b) => a.t - b.t);
+}
+
+/** Fenster vor dem Spieler, durch das er klettern kann (Bruestung 0,4-1,4 m ueber den Fuessen). */
+export function vaultWindow(x, feetY, z, fx, fz) {
+  let best = null, bd = Infinity;
+  for (const w of windowList()) {
+    if (w.top - w.bottom < 0.9) continue;
+    const dn = (x - w.cx) * w.nx + (z - w.cz) * w.nz;           // Abstand vor/hinter der Wand
+    const da = (x - w.cx) * w.ax + (z - w.cz) * w.az;           // seitlich
+    if (Math.abs(dn) > 1.1 || Math.abs(da) > w.hw - 0.05) continue;
+    const sill = w.bottom - feetY;
+    if (sill < 0.35 || sill > 1.45) continue;
+    const side = Math.sign(dn) || 1;
+    if (-(fx * w.nx + fz * w.nz) * side < 0.45) continue;      // muss zum Fenster schauen
+    if (Math.abs(dn) < bd) { bd = Math.abs(dn); best = { w, side }; }
+  }
+  return best;
+}
+
 /** Freie Sicht zwischen zwei Punkten? */
 export function lineOfSight(layout, ax, ay, az, bx, by, bz) {
   const dx = bx - ax, dy = by - ay, dz = bz - az;

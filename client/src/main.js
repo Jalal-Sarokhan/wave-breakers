@@ -10,6 +10,7 @@ import { FirstPersonArms } from './fparms.js';
 import { makeGun } from './guns.js';
 import { VehicleView, driveStep, boatStep, Engine, updateVehicleFx } from './vehicles.js';
 import { Breakables } from './breakables.js';
+import { shatterGlass, resetGlass, glassIntact } from './buildings.js';
 import { breakablesNear } from '../../shared/world.js';
 import { WeatherSystem, clockText } from './weather.js';
 import { initEffects, updateEffects, tracer, explosion, particles, rocket } from './effects.js';
@@ -69,6 +70,8 @@ const game = {
   firing: false, aiming: false, showScores: false, chatting: false,
 };
 const player = new LocalPlayer(camera, layout);
+// durchs Fenster steigen zerbricht die Scheibe
+player.onVault = (w) => { if (glassIntact(w.id)) { shatterGlass(w.id); net.emit('glass', { w: w.id }); } };
 game.player = player;
 const weapons = new Weapons(game);
 game.weapons = weapons;
@@ -352,11 +355,11 @@ net.on('snap', (s) => {
   const seenV = new Set();
   let mineV = null;
   for (const a of s.vehicles || []) {
-    const [id, x, y, z, yaw, pitch, roll, speed, hp, dead, ...seats] = a;
+    const [id, x, y, z, yaw, pitch, roll, speed, hp, dead, flat, ...seats] = a;
     seenV.add(id);
     let v = game.vehicles.get(id);
     if (!v) { if (!realAssets) continue; v = new VehicleView(scene, id, layout.vehicleSpots[id - 1]?.type); game.vehicles.set(id, v); }
-    v.hp = hp; v.dead = !!dead; v.seats = seats;
+    v.hp = hp; v.dead = !!dead; v.seats = seats; v.flat = flat | 0;
     const amDriver = game.myVeh?.id === id && game.myVeh.seat === 0;
     if (!amDriver || v.dead) v.setTarget({ x, y, z, yaw, pitch, roll, speed });
     const si = seats.indexOf(game.myId);
@@ -487,7 +490,19 @@ net.on('died', ({ id, name }) => {
 });
 net.on('chat', ({ name, color, text }) => hud.chat(name, color, text));
 net.on('broken', ({ i, dx, dz, sp, ex }) => breakables.breakIt(i, dx, dz, sp, false, !!ex));
-net.on('brokenAll', ({ list }) => breakables.reset(list || []));
+net.on('brokenAll', ({ list, glass }) => { breakables.reset(list || []); resetGlass(glass || []); });
+net.on('glass', ({ w }) => shatterGlass(w));
+net.on('tyre', ({ v, k }) => {
+  const view = game.vehicles.get(v);
+  if (!view) return;
+  view.flat |= 1 << k;
+  const tg = view.hitTargets().find((x) => x.k === k);
+  if (tg) {
+    particles(tg.pos, view.type === 'boat' ? 0x333333 : 0x1a1a1a, 12, 3.5, 0.07);
+    audio.playAt(view.type === 'boat' ? 'explosion' : 'hit', tg.pos.x, tg.pos.y, tg.pos.z, { volume: view.type === 'boat' ? 0.3 : 0.8, maxDist: 60 });
+  }
+  if (game.myVeh?.id === v) hud.banner(view.type === 'boat' ? 'MOTOR GETROFFEN!' : 'REIFEN PLATT!', '#ffb347', 1.4);
+});
 net.on('vseat', ({ v, seats }) => {
   const view = game.vehicles.get(v);
   if (view) view.seats = seats;
@@ -953,6 +968,7 @@ function frame() {
       steer: (k.has('KeyA') ? 1 : 0) - (k.has('KeyD') ? 1 : 0) || -(st.x || 0),
       handbrake: k.has('Space'),
     } : { throttle: 0, steer: 0, handbrake: true };
+    drive.flat = inVeh.flat;
     if (inVeh.type === 'boat') boatStep(drive, driveInput, dt, performance.now() / 1000);
     else {
       // kleine Baeume, Kisten, Faesser umfahren (vor der Kollision pruefen)
@@ -1084,6 +1100,7 @@ function frame() {
   } else {
     const nv = alive && nearestVehicle();
     hud.prompt(nv ? `<b>F</b>: ${nv.type === 'boat' ? 'ins Boot' : nv.type === 'bike' ? 'aufs Motorrad' : 'in den Jeep'} ${nv.type === 'bike' ? 'aufsteigen' : 'einsteigen'}${nv.seats.filter((q) => q).length ? ` (${nv.seats.filter((q) => !q).length} frei)` : ''}`
+      : alive && player.windowAhead() ? `<b>${touchMode ? 'Springen' : 'Leertaste'}</b>: durchs Fenster klettern`
       : swim && alive ? (player.underwater ? `TAUCHEN · <b>${touchMode ? '⤒' : 'Leertaste'}</b> auftauchen` : `SCHWIMMEN · <b>${touchMode ? 'Ducken' : 'C'}</b> abtauchen`) : '');
   }
   if (touchMode) { const nv2 = !inVeh && alive && nearestVehicle(); touch.showVehicle(inVeh ? 'AUSSTEIGEN' : nv2 ? (nv2.type === 'boat' ? 'BOOT' : nv2.type === 'bike' ? 'MOTORRAD' : 'JEEP') : ''); }

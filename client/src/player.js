@@ -1,7 +1,7 @@
 // Lokaler Spieler: Laufen, Sprinten, Springen, Ducken/Hinlegen, Kamera, Maus.
 import * as THREE from 'three';
 import * as C from '../../shared/config.js';
-import { heightAt, resolveCircle, groundAt, rayWorld } from '../../shared/world.js';
+import { heightAt, resolveCircle, groundAt, rayWorld, vaultWindow } from '../../shared/world.js';
 import { audio } from './audio.js';
 
 export class LocalPlayer {
@@ -64,7 +64,29 @@ export class LocalPlayer {
     this.stance = this.stance === s ? 'stand' : s;
   }
 
+  /** Fenster vor mir, durch das ich klettern kann (oder null) */
+  windowAhead() {
+    if (this.inVehicle || this.swimming || this.vault || !this.onGround) return null;
+    return vaultWindow(this.pos.x, this.pos.y, this.pos.z, -Math.sin(this.yaw), -Math.cos(this.yaw));
+  }
+
+  /** Durchs Fenster steigen: Haende auf die Bruestung, Beine durch, auf der anderen Seite runter */
+  startVault(hit) {
+    const { w, side } = hit;
+    const out = -side;                                  // auf die andere Seite
+    const da = (this.pos.x - w.cx) * w.ax + (this.pos.z - w.cz) * w.az;
+    const ex = w.cx + w.ax * da + w.nx * out * 0.75, ez = w.cz + w.az * da + w.nz * out * 0.75;
+    const ey = groundAt(this.layout, ex, ez, w.bottom + 0.3);
+    this.vault = { t: 0, w, sx: this.pos.x, sy: this.pos.y, sz: this.pos.z, ex, ey, ez, peak: w.bottom + 0.12 };
+    this.vel.set(0, 0); this.velY = 0;
+    this.stamina = Math.max(0, this.stamina - 8);
+    audio.play('crawl', 0.45);
+    return w;
+  }
+
   jump() {
+    const win = this.windowAhead();
+    if (win) { this.onVault?.(this.startVault(win)); return; }
     if (this.swimming) { this.diving = false; this.velY = Math.max(this.velY, 1.5); return; }
     if (this.stance !== 'stand') { this.stance = 'stand'; return; }
     // Springen kostet Ausdauer; erschoepft geht es nicht
@@ -89,6 +111,26 @@ export class LocalPlayer {
       this.stance = 'crouch'; this.eye = C.PLAYER_EYE.crouch; this.onGround = true; this.velY = 0;
       this.swimming = this.diving = this.underwater = false; this.air = Math.min(C.AIR_TIME, this.air + dt * 4);
       this.time += dt;
+      return;
+    }
+    if (this.vault) {
+      // 0..0,45: hoch auf die Bruestung, 0,45..1: hinueber und auf der anderen Seite runter
+      const V = this.vault;
+      V.t += dt / 0.8;
+      const k = Math.min(1, V.t), sm = (x) => x * x * (3 - 2 * x);
+      const hk = sm(Math.min(1, Math.max(0, (k - 0.15) / 0.75)));
+      this.pos.x = V.sx + (V.ex - V.sx) * hk;
+      this.pos.z = V.sz + (V.ez - V.sz) * hk;
+      const endY = Math.max(V.ey, V.peak - 0.7);
+      this.pos.y = k < 0.45 ? V.sy + (V.peak - V.sy) * sm(k / 0.45) : V.peak + (endY - V.peak) * sm((k - 0.45) / 0.55);
+      this.stance = 'crouch';
+      this.eye += (0.95 - this.eye) * Math.min(1, dt * 12);
+      this.dip = Math.sin(k * Math.PI) * -0.08;
+      this.time += dt; this.moving = false; this.speedNow = 0;
+      if (k >= 1) {
+        this.vault = null; this.stance = 'stand'; this.onGround = this.pos.y <= V.ey + 0.05;
+        [this.pos.x, this.pos.z] = resolveCircle(this.layout, this.pos.x, this.pos.z, C.PLAYER_RADIUS, this.pos.y);   // nicht in Moebeln landen
+      }
       return;
     }
     const k = this.keys;

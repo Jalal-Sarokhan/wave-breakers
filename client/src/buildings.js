@@ -1,7 +1,9 @@
 // Gebaeude mit echten Texturen (Poly Haven, CC0): Ziegel, Putz, Dachziegel, Beton,
 // Wellblech, Holz. Maße und Positionen kommen aus shared/world.js (BUILDINGS).
 import * as THREE from 'three';
-import { heightAt, buildingParts, furnitureFor } from '../../shared/world.js';
+import { heightAt, buildingParts, furnitureFor, windowList } from '../../shared/world.js';
+import { particles } from './effects.js';
+import { audio } from './audio.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const BASE = import.meta.env.BASE_URL;
@@ -68,14 +70,12 @@ function windowAt(parent, x, y, z, rotY, w = 1.1, h = 1.2) {
   const g = new THREE.Group();
   g.position.set(x, y, z);
   g.rotation.y = rotY;
-  mesh(new THREE.BoxGeometry(w, h, 0.06), glassMat, 0, 0, 0, g);
+  // Glas + Fensterkreuz: eigene Instanzen (zerschiessbar), siehe makeGlass
   const f = frameMat();
   mesh(new THREE.BoxGeometry(w + 0.16, 0.08, 0.12), f, 0, h / 2 + 0.04, 0, g);
   mesh(new THREE.BoxGeometry(w + 0.22, 0.08, 0.2), f, 0, -h / 2 - 0.04, 0.04, g);
   mesh(new THREE.BoxGeometry(0.08, h, 0.12), f, -w / 2 - 0.04, 0, 0, g);
   mesh(new THREE.BoxGeometry(0.08, h, 0.12), f, w / 2 + 0.04, 0, 0, g);
-  mesh(new THREE.BoxGeometry(0.05, h, 0.08), f, 0, 0, 0.01, g);
-  mesh(new THREE.BoxGeometry(w, 0.05, 0.08), f, 0, 0, 0.01, g);
   parent.add(g);
 }
 
@@ -334,6 +334,53 @@ function mergeStatic(root) {
     for (const g2 of geos) g2.dispose();
   }
   return out;
+}
+
+// ---------------------------------------------------------------- Glasscheiben
+const HIDE = new THREE.Matrix4().makeScale(0, 0, 0);
+const glass = { ims: [], orig: [], index: new Map(), broken: new Set() };
+/** Alle Scheiben + Fensterkreuze als Instanzen (einzeln zerbrechbar). */
+export function makeGlass() {
+  const wins = windowList();
+  const pane = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 0.05), glassMat, wins.length);
+  const barMat = new THREE.MeshStandardMaterial({ color: 0xd9d2c5, roughness: 0.8 });
+  const barV = new THREE.InstancedMesh(new THREE.BoxGeometry(0.05, 1, 0.08), barMat, wins.length);
+  const barH = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 0.05, 0.08), barMat, wins.length);
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
+  wins.forEach((w, i) => {
+    const h = w.top - w.bottom, cy = (w.top + w.bottom) / 2;
+    q.setFromAxisAngle(up, Math.atan2(w.nx, w.nz));
+    const p = new THREE.Vector3(w.cx, cy, w.cz);
+    pane.setMatrixAt(i, m.compose(p, q, new THREE.Vector3(w.hw * 2, h, 1)));
+    barV.setMatrixAt(i, m.compose(p, q, new THREE.Vector3(1, h, 1)));
+    barH.setMatrixAt(i, m.compose(p, q, new THREE.Vector3(w.hw * 2, 1, 1)));
+    glass.index.set(w.id, { i, w });
+  });
+  const g = new THREE.Group();
+  for (const im of [pane, barV, barH]) {
+    im.instanceMatrix.needsUpdate = true; im.computeBoundingSphere();
+    im.receiveShadow = true; im.castShadow = im !== pane;
+    glass.ims.push(im); glass.orig.push(im.instanceMatrix.array.slice());
+    g.add(im);
+  }
+  return g;
+}
+export const glassIntact = (id) => glass.index.has(id) && !glass.broken.has(id);
+export function shatterGlass(id, fx = true) {
+  const e = glass.index.get(id);
+  if (!e || glass.broken.has(id)) return;
+  glass.broken.add(id);
+  for (const im of glass.ims) { im.setMatrixAt(e.i, HIDE); im.instanceMatrix.needsUpdate = true; }
+  if (!fx) return;
+  const c = new THREE.Vector3(e.w.cx, (e.w.top + e.w.bottom) / 2, e.w.cz);
+  particles(c, 0xcfe8f2, 16, 3.2, 0.05);
+  particles(c.clone().setY(e.w.bottom + 0.1), 0xe8f6fb, 8, 1.5, 0.035);
+  audio.playAt('hit', c.x, c.y, c.z, { volume: 0.7, maxDist: 60 });
+}
+export function resetGlass(list = []) {
+  glass.ims.forEach((im, k) => { im.instanceMatrix.array.set(glass.orig[k]); im.instanceMatrix.needsUpdate = true; });
+  glass.broken.clear();
+  for (const id of list) shatterGlass(id, false);
 }
 
 export function makeBuildings(layout) {

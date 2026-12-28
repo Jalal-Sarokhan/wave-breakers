@@ -3,7 +3,7 @@
 // Leben und Punkte -> alle sehen dasselbe.
 // send(to, except, ev, data): to = Spieler-ID oder null (= alle), except = auszulassende ID.
 import * as C from './config.js';
-import { heightAt, groundAt, rayObstacles, lineOfSight, resolveCircle, zoneOf, navStep } from './world.js';
+import { heightAt, groundAt, rayObstacles, lineOfSight, resolveCircle, zoneOf, navStep, rayWindows, windowById } from './world.js';
 
 const rnd = (a, b) => a + Math.random() * (b - a);
 const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
@@ -50,6 +50,8 @@ export class Room {
       case 'exit': return this.leaveVehicle(this.players.get(id));
       case 'break': return this.onBreak(id, data || {});
       case 'shotobj': return this.onShotObj(id, data || {});
+      case 'glass': return this.onGlass(data?.w);
+      case 'tyre': return this.onTyre(id, data || {});
       default: return undefined;
     }
   }
@@ -71,7 +73,33 @@ export class Room {
     this.lastCount = null;
     // zerstoerte Baeume/Kisten/Faesser wieder aufstellen
     this.broken = new Set();
+    this.glass = new Set();
     for (const o of this.layout.obstacles) { if (o.dead) delete o.dead; if (o.dmg) delete o.dmg; }
+  }
+
+  onGlass(w) {
+    if (this.state !== 'PLAYING' || !Number.isInteger(w) || this.glass.has(w) || !windowById(w)) return;
+    this.glass.add(w);
+    this.emit('glass', { w });
+  }
+
+  /** Reifen/Motor k von Fahrzeug v getroffen */
+  onTyre(id, d) {
+    const p = this.players.get(id), v = this.vehicles.get(d.v | 0);
+    if (!p || p.dead || !v || v.dead || this.state !== 'PLAYING') return;
+    this.hitTyre(v, d.k | 0, Math.min(6, Math.max(0.5, +d.dmg || 1)));
+  }
+  hitTyre(v, k, dmg = 1) {
+    if (!v.tyres || !(v.tyres[k] > 0)) return;
+    v.tyres[k] = Math.max(0, v.tyres[k] - dmg);
+    if (v.tyres[k] === 0) this.emit('tyre', { v: v.id, k, x: r2(v.x), y: r2(v.y), z: r2(v.z) });
+  }
+  /** Explosion: Reifen/Motoren in der Naehe gehen kaputt */
+  blastTyres(x, z, radius) {
+    for (const v of this.vehicles.values()) {
+      if (v.dead || Math.hypot(v.x - x, v.z - z) > radius + 1.5) continue;
+      v.tyres.forEach((_, k) => { if (Math.random() < 0.7) this.hitTyre(v, k, 9); });
+    }
   }
 
   /** Treffer auf zerstoerbare Dinge: h = [[Index, Schaden], ...] */
@@ -107,6 +135,15 @@ export class Room {
         if (dd < B.radius) this.damagePlayer(q, (B.playerDamage * (1 - dd / B.radius)) / this.difficulty.dmg, { x: o.x, z: o.z });
       }
       setTimeout(() => this.blastObjects(o.x, y, o.z, B.radius * 0.8, by), 120);   // Kettenreaktion
+      this.blastTyres(o.x, o.z, B.radius * 0.6);
+      this.blastGlass(o.x, y, o.z, B.radius);
+    }
+  }
+
+  blastGlass(x, y, z, radius) {
+    for (let a = 0; a < 16; a++) {
+      const dx = Math.cos((a / 16) * Math.PI * 2), dz = Math.sin((a / 16) * Math.PI * 2);
+      for (const { w } of rayWindows(x, y, z, dx, 0, dz, radius)) this.onGlass(w.id);
     }
   }
 
@@ -153,8 +190,9 @@ export class Room {
     const sp = this.layout.vehicleSpots[spot];
     const T = C.vehicleType(sp.type);
     const y = sp.type === 'boat' ? C.WATER_LEVEL : heightAt(sp.x, sp.z);
+    const nT = sp.type === 'boat' ? 2 : T.seats.length === 2 ? 2 : 4;   // Reifen bzw. Motoren
     return { id, spot, type: sp.type, x: sp.x, y, z: sp.z, yaw: sp.yaw, pitch: 0, roll: 0, speed: 0, steer: 0,
-      hp: T.hp, dead: false, seats: T.seats.map(() => null) };
+      hp: T.hp, dead: false, seats: T.seats.map(() => null), tyres: new Array(nT).fill(C.TYRE_HP[sp.type] || 1) };
   }
 
   vehicleLocal(v, x, z) {
@@ -244,7 +282,7 @@ export class Room {
       revives: 0, downs: 0, vehicle: null, seat: -1, uw: false, air: C.AIR_TIME,
     };
     this.players.set(id, p);
-    if (this.broken?.size) this.emitTo(id, 'brokenAll', { list: [...this.broken] });
+    if (this.broken?.size || this.glass?.size) this.emitTo(id, 'brokenAll', { list: [...this.broken], glass: [...this.glass] });
     if (!this.host) this.host = id;
     if (this.state === 'PLAYING') this.spawnPlayer(p, true);
     this.broadcastRoom();
@@ -295,7 +333,7 @@ export class Room {
     if (id !== this.host || this.state === 'PLAYING') return;
     this.resetGame();
     this.state = 'PLAYING';
-    this.emit('brokenAll', { list: [] });
+    this.emit('brokenAll', { list: [], glass: [] });
     for (const p of this.players.values()) {
       Object.assign(p, { kills: 0, headshots: 0, score: 0, combo: 0, lastKill: -99, bestCombo: 0,
         shots: 0, hits: 0, revives: 0, downs: 0 });
@@ -360,6 +398,8 @@ export class Room {
     }
     if (any) p.hits++;
     this.blastObjects(b.x, b.y, b.z, spec.splash * 0.8, p);       // Rakete zerlegt Kisten, Faesser, Baeume
+    this.blastTyres(b.x, b.z, spec.splash * 0.6);
+    this.blastGlass(b.x, b.y, b.z, spec.splash);
   }
 
   onChat(id, text) {
@@ -387,7 +427,10 @@ export class Room {
     if (boss) { this.spawnEnemy(true); this.waveTotal++; }
     this.restockWeapons();
     // zerstoerte Jeeps stehen zur neuen Welle wieder am Parkplatz
-    for (const [id, v] of this.vehicles) if (v.dead) this.vehicles.set(id, this.newVehicle(id, v.spot));
+    for (const [id, v] of this.vehicles) {
+      if (v.dead) this.vehicles.set(id, this.newVehicle(id, v.spot));
+      else v.tyres = v.tyres.map(() => C.TYRE_HP[v.type] || 1);           // neue Reifen / Motor repariert
+    }
     this.spawnTimer = 0;
     this.emit('wave', { wave: this.wave, total: this.waveTotal, boss, final: this.wave >= C.WIN_WAVE });
   }
@@ -779,6 +822,14 @@ export class Room {
       for (const v of this.vehicles.values()) if (Math.hypot(v.x - bx, v.z - bz) < 3.5) this.damageVehicle(v, 30);
     }
     this.emit('eshot', { e: e.id, t: p.id, hit, n: spec.pellets || 1, boom, seed: Math.floor(Math.random() * 1e6) });
+    {
+      const ey = e.y + 1.5 * e.scale, ty = p.y + 1.3, dx = p.x - e.x, dy = ty - ey, dz = p.z - e.z, L = Math.hypot(dx, dy, dz) || 1;
+      for (const { w } of rayWindows(e.x, ey, e.z, dx / L, dy / L, dz / L, L)) this.onGlass(w.id);
+    }
+    if (p.vehicle && !hit && Math.random() < 0.12) {
+      const v = this.vehicles.get(p.vehicle);
+      if (v) this.hitTyre(v, Math.floor(Math.random() * v.tyres.length), 1);
+    }
     if (hit) this.damagePlayer(p, spec.damage, e);
   }
 
@@ -795,7 +846,7 @@ export class Room {
     }
     const pickups = [...this.pickups.values()].map((k) => [k.id, k.kind, r2(k.x), r2(k.y), r2(k.z), r2(k.age), k.w ?? -1, k.spot !== undefined ? 1 : 0]);
     const vehicles = [...this.vehicles.values()].map((v) => [v.id, r2(v.x), r2(v.y), r2(v.z), r2(v.yaw), r2(v.pitch), r2(v.roll),
-      r2(v.speed), Math.ceil(v.hp), v.dead ? 1 : 0, ...v.seats.map((q) => q || '')]);
+      r2(v.speed), Math.ceil(v.hp), v.dead ? 1 : 0, v.tyres.reduce((m, h, k) => (h <= 0 ? m | (1 << k) : m), 0), ...v.seats.map((q) => q || '')]);
     this.emit('snap', {
       env: [r2(this.hour), C.WEATHERS.indexOf(this.weather), C.WEATHERS.indexOf(this.prevWeather), r2(this.weatherBlend)],
       vehicles,

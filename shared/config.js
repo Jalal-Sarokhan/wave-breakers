@@ -179,6 +179,8 @@ export const BIKE = {
   enterRadius: 2.6,
   occupantDamage: 1.0,   // keine Deckung
 };
+// Reifen (Jeep 4, Motorrad 2) bzw. Aussenborder (Boot 2) lassen sich zerschiessen
+export const TYRE_HP = { jeep: 1, bike: 1, boat: 3 };
 export const VEHICLE_NAMES = { jeep: 'Jeep', boat: 'Boot', bike: 'Motorrad' };
 /** Daten je Fahrzeugtyp. */
 export const vehicleType = (type) => (type === 'boat' ? BOAT : type === 'bike' ? BIKE : VEHICLE);

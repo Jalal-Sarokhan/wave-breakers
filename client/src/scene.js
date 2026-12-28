@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import * as C from '../../shared/config.js';
 import { heightAt, mulberry32 } from '../../shared/world.js';
-import { makeBuildings, setWindowGlow } from './buildings.js';
+import { makeBuildings, setWindowGlow, makeGlass } from './buildings.js';
 import { makePhysicalSky, makeOcean, makeClouds, makeWindGrass, makeGroundPlants, makeLogs } from './environment.js';
 import { addEnvironment, makeRealTerrain, makeRealTrees, makeRealRocks, makeRealBarrels, makeRealBushes, makeRealMountains } from './realworld.js';
 
@@ -66,6 +66,7 @@ export function buildWorld(scene, layout, { low = false, assets = null, renderer
     barrel: layout.barrels.map((_, j) => [{ im: barrels, j }]),
   };
   scene.add(makeBuildings(layout));
+  scene.add(makeGlass());
   const grass = real ? makeWindGrass(layout, low ? 7000 : 22000) : makeGrass(layout, low ? 5000 : 14000);
   scene.add(grass);
   if (real) { scene.add(makeGroundPlants(layout, assets, low)); scene.add(makeLogs(layout, assets)); }
