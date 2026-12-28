@@ -3,7 +3,7 @@
 // Leben und Punkte -> alle sehen dasselbe.
 // send(to, except, ev, data): to = Spieler-ID oder null (= alle), except = auszulassende ID.
 import * as C from './config.js';
-import { heightAt, rayObstacles, lineOfSight, resolveCircle } from './world.js';
+import { heightAt, groundAt, rayObstacles, lineOfSight, resolveCircle, zoneOf, navStep } from './world.js';
 
 const rnd = (a, b) => a + Math.random() * (b - a);
 const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
@@ -256,6 +256,9 @@ export class Room {
       shootTimer: rnd(0.8, e.spec.interval + 0.8), attackTimer: 0, strafeDir: pick([-1, 1]),
       strafeTimer: rnd(1, 3), los: false, losTimer: rnd(0, 0.2), steerTimer: 0, steerKey: null,
       steerAngle: 0, target: null, targetTimer: 0, moving: false, aim: 0, stepAcc: 0,
+      // Haeuser stuermen: MP + Schrotflinte immer, Scharfschuetzen nie, sonst meistens (Boss passt nicht durch Tueren)
+      storm: !e.boss && (e.w === 1 || e.w === 2 || (e.w !== 3 && Math.random() < 0.65)),
+      zone: 'out', lastZone: 'out', wp: null, committed: null, navTimer: Math.random() * 0.3,
     });
     this.enemies.set(e.id, e);
     return e;
@@ -444,13 +447,25 @@ export class Room {
       e.targetTimer = rnd(0.6, 1.2);
     }
     const p = e.target;
-    e.y = heightAt(e.x, e.z);
+    e.y = groundAt(this.layout, e.x, e.z, e.y);
     if (!p) { e.moving = false; return; }
 
     const tx = p.x - e.x, tz = p.z - e.z;
     const dist = Math.hypot(tx, tz);
     const fx = dist > 1e-3 ? tx / dist : 0, fz = dist > 1e-3 ? tz / dist : 1;
     e.yaw = Math.atan2(fx, fz);
+
+    // ---- Weg in / durch Gebaeude (Tuer, Zwischenwand, Treppe)
+    e.navTimer -= dt;
+    if (e.navTimer <= 0) {
+      e.navTimer = 0.25;
+      e.zone = zoneOf(this.layout, e.x, e.y, e.z);
+      if (e.zone !== e.lastZone) { e.committed = null; e.lastZone = e.zone; }
+      const tzone = zoneOf(this.layout, p.x, p.y, p.z);
+      e.wp = navStep(this.layout, e.x, e.z, e.zone, tzone, e.committed);
+      if (e.wp?.through) e.committed = e.wp.portal;
+    }
+    const inside = e.zone !== 'out';
 
     let mx = 0, mz = 0;
     const steer = (dx, dz, key) => {
@@ -462,9 +477,20 @@ export class Room {
       }
       return rotY(dx, dz, e.steerAngle);
     };
-    if (dist > e.spec.stop) {
-      const [sx, sz] = steer(fx, fz, 'chase');
+    const stop = inside ? (e.storm ? 1.6 : Math.min(e.spec.stop, 4)) : e.spec.stop;
+    if (e.wp && (e.storm || !e.los)) {
+      // zum naechsten Wegpunkt (Tuer / Treppe / Ecke ums Haus)
+      const wx = e.wp.x - e.x, wz = e.wp.z - e.z, wd = Math.hypot(wx, wz) || 1;
+      let [sx, sz] = [wx / wd, wz / wd];
+      if (!inside && !e.wp.through) [sx, sz] = steer(sx, sz, 'nav');
+      const sp = e.speed * (inside ? 0.85 : 1);
+      mx = sx * sp; mz = sz * sp;
+      if (!e.los) e.yaw = Math.atan2(sx, sz);          // ohne Sicht: in Laufrichtung schauen
+    } else if (dist > stop) {
+      const [sx, sz] = inside ? [fx, fz] : steer(fx, fz, 'chase');
       mx = sx * e.speed; mz = sz * e.speed;
+    } else if (inside) {
+      // im selben Raum: stehen bleiben und feuern
     } else {
       e.strafeTimer -= dt;
       if (e.strafeTimer <= 0) { e.strafeDir = pick([-1, 0, 1]); e.strafeTimer = rnd(1, 2.6); }
@@ -487,7 +513,7 @@ export class Room {
     [e.x, e.z] = resolveCircle(this.layout, e.x, e.z, 0.4 * e.scale, e.y + 0.1);
     const lim = C.ISLAND_RADIUS - 2, rr = Math.hypot(e.x, e.z);
     if (rr > lim) { e.x *= lim / rr; e.z *= lim / rr; }
-    e.y = heightAt(e.x, e.z);
+    e.y = groundAt(this.layout, e.x, e.z, e.y);
     e.moving = Math.hypot(mx, mz) > 0.4;
 
     const chestY = e.y + 1.2 * e.scale;
@@ -507,7 +533,7 @@ export class Room {
         e.shootTimer = e.spec.interval * rnd(0.85, 1.2);
       }
     }
-    if (dist <= C.ENEMY_ATTACK_RANGE * e.scale) {
+    if (dist <= C.ENEMY_ATTACK_RANGE * e.scale && Math.abs(p.y - e.y) < 1.5) {
       e.attackTimer -= dt;
       if (e.attackTimer <= 0) {
         this.damagePlayer(p, C.ENEMY_DAMAGE, e);

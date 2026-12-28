@@ -203,7 +203,8 @@ export function buildLayout(seed = C.WORLD_SEED) {
   }
 
   const grid = buildGrid(obstacles);
-  return { obstacles, trees, rocks, bushes, crates, barrels, buildings: BUILDINGS, grid };
+  const nav = buildNav(BUILDINGS);
+  return { obstacles, trees, rocks, bushes, crates, barrels, buildings: BUILDINGS, grid, nav };
 }
 
 // ---------------------------------------------------------------- Begehbare Gebaeude
@@ -355,6 +356,132 @@ function buildingObstacles(b, out) {
     case 'sandbags': box(0, 0, b.hw, b.hd, heightAt(b.x, b.z) - 0.5, b.h + 0.5); break;
     default: break;
   }
+}
+
+
+// ---------------------------------------------------------------- Navigation in Gebaeuden
+// Jedes begehbare Gebaeude ist in "Zonen" geteilt (Raum A/B je Stockwerk). Zonen sind ueber
+// "Portale" verbunden (Tuer, Durchgang in der Zwischenwand, Treppe). Gegner suchen damit
+// den Weg zu einem Spieler im Haus: aussen zur Tuer, durch den Raum, die Treppe hoch.
+function buildNav(buildings) {
+  const list = [];
+  buildings.forEach((b, i) => {
+    const bp = buildingParts(b);
+    if (!bp) return;
+    const base = heightAt(b.x, b.z);
+    const ix = b.hw - bp.t, iz = b.hd - bp.t;
+    const cs = Math.cos(b.rot), sn = Math.sin(b.rot);
+    const toW = (lx, lz) => [b.x + lx * cs - lz * sn, b.z + lx * sn + lz * cs];
+    const partition = (b.type === 'house' || b.type === 'house2') && b.hw >= 3.9;
+    const xw = bp.floors === 2 ? b.hw * 0.45 : b.hw * 0.15;
+    const z = (n) => `${i}:${n}`;
+    const node = (lx, lz, floor) => { const [x, zz] = toW(lx, lz); return { x, z: zz, y: base + (floor ? STORY + SLAB / 2 : 0.06) }; };
+    const door = bp.openings.find((o) => o.kind === 'door');
+    const dsgn = door.side === 'front' ? 1 : -1;
+    const portals = [];
+    portals.push({ a: 'out', b: z('A0'), na: node(door.u, dsgn * (b.hd + 1.1), 0), nb: node(door.u, dsgn * (iz - 0.8), 0), door: true });
+    if (partition) {
+      portals.push({ a: z('A0'), b: z('B0'), na: node(xw - 0.75, 0.5, 0), nb: node(xw + 0.75, 0.5, 0) });
+      if (bp.floors === 2) portals.push({ a: z('A1'), b: z('B1'), na: node(xw - 0.75, 0.5, 1), nb: node(xw + 0.75, 0.5, 1) });
+    }
+    if (bp.floors === 2) {
+      const x0 = -ix + 1.0, zs = -iz + 0.5;
+      portals.push({ a: z('A0'), b: z('A1'), na: node(x0 - 0.55, zs, 0), nb: node(x0 + STAIR_STEPS * STAIR_RUN + 0.6, zs, 1), stairs: true });
+    }
+    list.push({ i, b, base, ix, iz, cs, sn, partition, xw, portals, rect: { hw: b.hw + 0.45, hd: b.hd + 0.45 } });
+  });
+  return list;
+}
+
+/** In welcher Zone steht ein Punkt? 'out' oder z. B. '12:A1' (Gebaeude 12, Raum A, Obergeschoss). */
+export function zoneOf(layout, x, y, z) {
+  for (const n of layout.nav) {
+    const rx = x - n.b.x, rz = z - n.b.z;
+    const lx = rx * n.cs + rz * n.sn, lz = -rx * n.sn + rz * n.cs;
+    if (Math.abs(lx) > n.ix || Math.abs(lz) > n.iz) continue;
+    const floor = y - n.base > 1.6 ? 1 : 0;
+    const room = n.partition && lx > n.xw ? 'B' : 'A';
+    return `${n.i}:${room}${floor}`;
+  }
+  return 'out';
+}
+
+/** Schneidet die Strecke a->b das Gebaeude-Rechteck (fuer Umwege um Haeuser herum)? */
+function segHitsRect(n, ax, az, bx, bz) {
+  const tl = (x, z) => { const rx = x - n.b.x, rz = z - n.b.z; return [rx * n.cs + rz * n.sn, -rx * n.sn + rz * n.cs]; };
+  const [x0, z0] = tl(ax, az), [x1, z1] = tl(bx, bz);
+  let t0 = 0, t1 = 1;
+  for (const [p, d, h] of [[x0, x1 - x0, n.rect.hw], [z0, z1 - z0, n.rect.hd]]) {
+    if (Math.abs(d) < 1e-9) { if (Math.abs(p) > h) return false; continue; }
+    let u0 = (-h - p) / d, u1 = (h - p) / d;
+    if (u0 > u1) [u0, u1] = [u1, u0];
+    t0 = Math.max(t0, u0); t1 = Math.min(t1, u1);
+    if (t0 > t1) return false;
+  }
+  return true;
+}
+
+/** Umweg um das erste Gebaeude, das die Strecke blockiert (oder null). */
+function detour(layout, ex, ez, tx, tz) {
+  let block = null, bd = Infinity;
+  for (const n of layout.nav) {
+    const dn = Math.hypot(n.b.x - ex, n.b.z - ez);
+    if (dn > Math.hypot(tx - ex, tz - ez) + 15) continue;
+    if (segHitsRect(n, ex, ez, tx, tz) && dn < bd) { bd = dn; block = n; }
+  }
+  if (!block) return null;
+  const n = block;
+  const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sx, sz]) => {
+    const lx = sx * (n.rect.hw + 0.9), lz = sz * (n.rect.hd + 0.9);
+    return { x: n.b.x + lx * n.cs - lz * n.sn, z: n.b.z + lx * n.sn + lz * n.cs, portal: null };
+  });
+  let best = null, bestD = Infinity, fallback = null, fbD = Infinity;
+  for (const c of corners) {
+    const de = Math.hypot(c.x - ex, c.z - ez);
+    if (de < 0.7 || segHitsRect(n, ex, ez, c.x, c.z)) continue;       // schon dort / nicht direkt erreichbar
+    const dt = Math.hypot(tx - c.x, tz - c.z);
+    if (!segHitsRect(n, c.x, c.z, tx, tz) && de + dt < bestD) { bestD = de + dt; best = c; }
+    if (dt < fbD) { fbD = dt; fallback = c; }                           // naechste Ecke Richtung Ziel
+  }
+  return best || fallback;
+}
+
+/**
+ * Naechster Wegpunkt fuer einen Gegner auf dem Weg von Zone 'from' nach 'to'.
+ * Gibt {x, z, portal} zurueck oder null (gleiche Zone -> direkt zum Ziel).
+ */
+export function navStep(layout, ex, ez, from, to, committed) {
+  if (from === to) return null;
+  // Breitensuche ueber die Zonen
+  const edges = new Map();
+  const add = (a, b, p, rev) => { if (!edges.has(a)) edges.set(a, []); edges.get(a).push({ to: b, p, rev }); };
+  const bid = (zz) => (zz === 'out' ? -1 : Number(zz.split(':')[0]));
+  const relevant = new Set([bid(from), bid(to)]);
+  for (const n of layout.nav) {
+    if (!relevant.has(n.i)) continue;
+    for (const p of n.portals) { add(p.a, p.b, p, false); add(p.b, p.a, p, true); }
+  }
+  const prev = new Map([[from, null]]);
+  const queue = [from];
+  while (queue.length) {
+    const cur = queue.shift();
+    if (cur === to) break;
+    for (const e of edges.get(cur) || []) if (!prev.has(e.to)) { prev.set(e.to, { from: cur, e }); queue.push(e.to); }
+  }
+  if (!prev.has(to)) return null;
+  let step = prev.get(to);
+  while (step.from !== from) step = prev.get(step.from);
+  const p = step.e.p, rev = step.e.rev;
+  const near = rev ? p.nb : p.na, far = rev ? p.na : p.nb;
+  const key = `${p.a}>${p.b}`;
+  // schon am Portal angekommen -> hindurch zum gegenueberliegenden Punkt
+  if (committed === key || Math.hypot(near.x - ex, near.z - ez) < 0.6) return { x: far.x, z: far.z, portal: key, through: true };
+  // draussen: steht ein Haus im Weg (auch ein anderes), ueber dessen Ecken herumlaufen
+  if (from === 'out') {
+    const d = detour(layout, ex, ez, near.x, near.z);
+    if (d) return d;
+  }
+  return { x: near.x, z: near.z, portal: null };
 }
 
 // ---------------------------------------------------------------- Raster (schnellere Suche)
