@@ -85,7 +85,7 @@
   <!-- ============ Hauptmenü ============ -->
   <div id="menu" class="overlay">
     <div class="panel">
-      <h1>WAVE<br /><span>BREAKERS</span></h1>
+      <h1>WAVE <br /><span>BREAKERS</span></h1>
       <p class="tag">Haltet zusammen die Insel. 10 Wellen. 2 Bosse. Keiner bleibt zurück.</p>
       <label>Dein Name<input id="name-input" maxlength="16" placeholder="z. B. Hiro" /></label>
       <button id="btn-create" class="primary">NEUEN RAUM ERSTELLEN</button>
@@ -94,7 +94,8 @@
         <button id="btn-join">BEITRETEN</button>
       </div>
       <div id="menu-error" class="error"></div>
-      <details>
+      <p class="muted tiny touch-only">Handy: quer halten · links Joystick zum Laufen (ganz nach vorne = sprinten) · rechts wischen zum Umschauen · FEUER halten und dabei ziehen zum Zielen</p>
+      <details class="desk-only">
         <summary>Steuerung</summary>
         <div class="controls">
           <span>WASD</span>laufen · <span>Shift</span>sprinten · <span>Leertaste</span>springen<br />
@@ -126,6 +127,7 @@
     </div>
   </div>
 
+  <div id="rotate-hint"><b>⟳</b>Bitte das Handy quer halten</div>
   <div id="loading" class="overlay hidden"><div class="panel small"><h2>Verbinde …</h2></div></div>
 
   <script type="module" src="/src/main.js"></script>

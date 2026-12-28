@@ -3,9 +3,10 @@ import * as THREE from 'three';
 import * as C from '../../shared/config.js';
 import { heightAt, mulberry32, HOUSE_HW, HOUSE_HD, HOUSE_H } from '../../shared/world.js';
 
-export function createRenderer(container) {
-  const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
+// low = Handy: weniger Pixel, kleinere Schatten, weniger Gras -> fluessiger
+export function createRenderer(container, low = false) {
+  const renderer = new THREE.WebGLRenderer({ antialias: !low, powerPreference: 'high-performance' });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, low ? 1.25 : 1.75));
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -19,7 +20,7 @@ export function createRenderer(container) {
 const SKY_TOP = new THREE.Color(0x3d7fd1);
 const SKY_HORIZON = new THREE.Color(0xcfe3ee);
 
-export function buildWorld(scene, layout) {
+export function buildWorld(scene, layout, { low = false } = {}) {
   scene.fog = new THREE.Fog(SKY_HORIZON, 70, 320);
   scene.background = SKY_HORIZON.clone();
   scene.add(makeSky());
@@ -29,7 +30,7 @@ export function buildWorld(scene, layout) {
   const sun = new THREE.DirectionalLight(0xfff1d6, 2.4);
   sun.position.set(60, 90, 40);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.mapSize.set(low ? 1024 : 2048, low ? 1024 : 2048);
   const S = 55;
   Object.assign(sun.shadow.camera, { left: -S, right: S, top: S, bottom: -S, near: 1, far: 260 });
   sun.shadow.bias = -0.0004;
@@ -47,7 +48,7 @@ export function buildWorld(scene, layout) {
   scene.add(makeCrates(layout));
   scene.add(makeBarrels(layout));
   for (const h of layout.houses) scene.add(makeHouse(h));
-  scene.add(makeGrass(layout));
+  scene.add(makeGrass(layout, low ? 2200 : 6000));
 
   return {
     sun,
@@ -294,7 +295,7 @@ function grassTexture() {
   return t;
 }
 
-function makeGrass(layout) {
+function makeGrass(layout, count) {
   const rng = mulberry32(21);
   const a = new THREE.PlaneGeometry(1, 1).translate(0, 0.5, 0);
   const b = a.clone().rotateY(Math.PI / 2);
@@ -303,7 +304,7 @@ function makeGrass(layout) {
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3();
   const up = new THREE.Vector3(0, 1, 0);
   const list = [];
-  for (let i = 0; i < 6000; i++) {
+  for (let i = 0; i < count; i++) {
     const r = Math.sqrt(rng()) * (C.ISLAND_RADIUS - 10), ang = rng() * Math.PI * 2;
     const x = r * Math.cos(ang), z = r * Math.sin(ang);
     if (layout.houses.some((h) => (x - h.x) ** 2 + (z - h.z) ** 2 < 36)) continue;

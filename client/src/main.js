@@ -10,6 +10,7 @@ import { Weapons } from './weapons.js';
 import { HUD, esc, hex } from './hud.js';
 import { audio } from './audio.js';
 import { Net } from './net.js';
+import { TouchControls, isTouchDevice } from './touch.js';
 
 const $ = (id) => document.getElementById(id);
 const store = {
@@ -19,11 +20,13 @@ const store = {
 
 // ================================================================ Grundgeruest
 const layout = buildLayout(C.WORLD_SEED);
-const renderer = createRenderer($('game'));
+const touchMode = isTouchDevice();
+if (touchMode) document.body.classList.add('touch');
+const renderer = createRenderer($('game'), touchMode);
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(C.FOV_NORMAL, window.innerWidth / window.innerHeight, 0.05, 1500);
 scene.add(camera);
-const world = buildWorld(scene, layout);
+const world = buildWorld(scene, layout, { low: touchMode });
 initEffects(scene);
 const hud = new HUD();
 const net = new Net();
@@ -40,6 +43,32 @@ const player = new LocalPlayer(camera, layout);
 game.player = player;
 const weapons = new Weapons(game);
 game.weapons = weapons;
+
+// Handy-Steuerung (nur auf Touch-Geraeten sichtbar)
+const touch = new TouchControls({
+  look(dx, dy) {
+    if (!inputActive() || game.state !== 'PLAYING') return;
+    const k = weapons.scoped ? 0.3 : 1 - weapons.aim * 0.4;
+    player.onMouse(dx * k, dy * k);
+  },
+  fire(down) {
+    game.firing = down;
+    if (down && inputActive() && canAct()) weapons.tryShoot();
+  },
+  aim(on) { game.aiming = on; },
+  reload() { if (canAct()) weapons.reload(); },
+  jump() { if (canAct()) player.jump(); },
+  crouch() { if (canAct()) player.toggleStance('crouch'); },
+  prone() { if (canAct()) player.toggleStance('prone'); },
+  weapon() { weapons.cycle(1); },
+  menu() {
+    game.touchPaused = true;
+    game.firing = false;
+    touch.releaseAll();
+    showScreen('click-to-play');
+  },
+});
+player.stick = touch.stick;
 if (new URLSearchParams(location.search).has('debug')) window.wb = game;
 
 window.addEventListener('resize', () => {
@@ -482,13 +511,18 @@ function startPlaying() {
   hud.show(true);
   hud.countdown('');
   showScreen(null);
+  document.body.classList.add('playing');
+  if (touchMode) { touch.show(true); touch.setAim(false); game.aiming = false; }
   lockPointer();
 }
 
 function exitPlaying() {
   game.state = game.state === 'PLAYING' ? 'LOBBY' : game.state;
   game.firing = false;
+  game.aiming = false;
   hud.show(false);
+  touch.show(false);
+  document.body.classList.remove('playing');
   clearWorldObjects();
   if (document.pointerLockElement) document.exitPointerLock();
   camera.fov = C.FOV_NORMAL;
@@ -497,6 +531,16 @@ function exitPlaying() {
 
 // ================================================================ Eingabe
 function lockPointer() {
+  if (touchMode) {
+    // Handy: kein Mauszeiger zum Sperren -> Vollbild + Querformat versuchen
+    game.touchPaused = false;
+    showScreen(null);
+    const d = document.documentElement;
+    if (!document.fullscreenElement && d.requestFullscreen) {
+      d.requestFullscreen({ navigationUI: 'hide' }).then(() => screen.orientation?.lock?.('landscape').catch(() => {}), () => {});
+    }
+    return;
+  }
   const el = renderer.domElement;
   try {
     const p = el.requestPointerLock({ unadjustedMovement: true });
@@ -504,13 +548,15 @@ function lockPointer() {
   } catch { el.requestPointerLock(); }
 }
 const locked = () => document.pointerLockElement === renderer.domElement;
+// Eingaben aktiv? (PC: Maus gesperrt, Handy: nicht im Pause-Menue)
+const inputActive = () => (touchMode ? !game.touchPaused : locked()) && !game.chatting;
 
 document.addEventListener('pointerlockchange', () => {
   if (game.state !== 'PLAYING') return;
   if (locked()) showScreen(null);
   else if (!game.chatting) { showScreen('click-to-play'); game.firing = false; game.aiming = false; player.keys.clear(); }
 });
-renderer.domElement.addEventListener('click', () => { if (game.state === 'PLAYING' && !locked()) lockPointer(); });
+renderer.domElement.addEventListener('click', () => { if (!touchMode && game.state === 'PLAYING' && !locked()) lockPointer(); });
 
 document.addEventListener('mousemove', (e) => {
   if (!locked() || game.state !== 'PLAYING') return;
@@ -687,7 +733,7 @@ function frame() {
 
   const me = game.me;
   const alive = !me.downed && !me.dead;
-  const controls = locked() && !game.chatting;
+  const controls = inputActive();
   player.aiming = game.aiming && alive;
   player.update(dt, controls && alive);
   weapons.update(dt, game.firing && controls, game.aiming && controls, alive);
@@ -734,7 +780,8 @@ function frame() {
       if (r.downed && Math.hypot(r.pos.x - player.pos.x, r.pos.z - player.pos.z) <= C.REVIVE_RADIUS) { near = r; break; }
     }
   }
-  const using = !!near && player.keys.has('KeyE');
+  const using = !!near && (player.keys.has('KeyE') || touch.use);
+  if (touchMode) { touch.showUse(!!near); touch.setWeaponName(weapons.spec.name); }
   if (near) {
     const name = game.room?.players.find((p) => p.id === near.id)?.name || 'Mitspieler';
     hud.prompt(using ? `Belebe ${esc(name)} wieder …<div class="bar"><div style="width:${Math.round(near.revive * 100)}%"></div></div>`

@@ -47,6 +47,25 @@ Kurz den Tab wechseln ist in Ordnung, dann läuft die Simulation weiter.
 | M / N | Ton / Musik an/aus |
 | Esc | Menü (das Spiel läuft weiter) |
 
+## Handy / Tablet
+
+Das Spiel erkennt Touch-Geräte automatisch und blendet eine Touch-Steuerung ein. Das Handy **quer halten**.
+
+| Bedienung | Aktion |
+|---|---|
+| linke Hälfte: Finger ziehen | Joystick zum Laufen (ganz nach vorne ziehen = sprinten) |
+| rechte Hälfte: wischen | umschauen |
+| FEUER (halten, dabei ziehen) | schießen und gleichzeitig zielen |
+| ZIEL | anvisieren an/aus |
+| R / ⤒ / DUCK / LIEG | nachladen / springen / ducken / hinlegen |
+| Waffen-Knopf | nächste Waffe |
+| E HELFEN (erscheint neben Mitspielern am Boden) | halten zum Wiederbeleben |
+| II | Menü |
+
+Auf Handys wird die Grafik automatisch etwas reduziert (weniger Gras, kleinere Schatten), damit es flüssig läuft.
+Handy- und PC-Spieler können zusammen im selben Raum spielen.
+Zum Testen am PC lässt sich die Touch-Steuerung mit `?touch` an der Adresse erzwingen.
+
 ## Online stellen mit GitHub Pages (kostenlos, einmalig)
 
 1. Im Repo auf GitHub: **Settings → Pages → Source: „GitHub Actions“** wählen.

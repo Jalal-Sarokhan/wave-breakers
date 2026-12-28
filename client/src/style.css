@@ -169,3 +169,63 @@ summary { cursor: pointer; color: var(--muted); }
   #team-panel, #radar, #chat { display: none; }
   h1 { font-size: 42px; }
 }
+
+/* ---------- Handy-Steuerung ---------- */
+#touch { position: fixed; inset: 0; z-index: 12; touch-action: none; -webkit-user-select: none; }
+#t-look { position: absolute; left: 40%; right: 0; top: 0; bottom: 0; }
+#t-stick-zone { position: absolute; left: 0; top: 25%; bottom: 0; width: 40%; }
+#t-stick { position: absolute; width: 112px; height: 112px; margin: -56px 0 0 -56px; border-radius: 50%;
+  border: 2px solid rgba(255,255,255,0.35); background: rgba(0,0,0,0.18); pointer-events: none; }
+#t-stick.sprint { border-color: var(--accent); }
+#t-knob { position: absolute; left: 50%; top: 50%; width: 50px; height: 50px; border-radius: 50%;
+  background: rgba(255,255,255,0.55); transform: translate(-50%, -50%); }
+.tb { position: absolute; width: 54px; height: 54px; border-radius: 50%; padding: 0; font-size: 13px; font-weight: 700;
+  background: rgba(10,14,20,0.45); border: 2px solid rgba(255,255,255,0.35); color: #fff; touch-action: none; }
+.tb.on { background: rgba(255,178,46,0.55); border-color: var(--accent); }
+.tb.big { width: 84px; height: 84px; right: 22px; bottom: 30px; font-size: 14px; background: rgba(255,75,62,0.35); }
+.tb.wide { width: auto; height: 38px; border-radius: 19px; padding: 0 14px; }
+#t-aim { right: 118px; bottom: 34px; }
+#t-reload { right: 28px; bottom: 128px; }
+#t-jump { right: 92px; bottom: 108px; font-size: 22px; }
+#t-crouch { right: 178px; bottom: 30px; }
+#t-prone { right: 178px; bottom: 96px; }
+#t-weapon { right: 22px; bottom: 196px; }
+#t-use { left: 50%; bottom: 34%; transform: translateX(-50%); background: rgba(126,217,87,0.4); border-color: var(--ok); }
+#t-menu { left: 50%; top: 64px; width: 40px; height: 40px; margin-left: -20px; font-size: 14px; }
+
+body.touch #slots, body.touch #chat, body.touch #reload-hint, body.touch #stance { display: none; }
+body.touch #bottom-right { bottom: auto; top: 64px; right: 12px; }
+body.touch #top-right { top: 8px; right: 12px; }
+body.touch #top-right #killfeed { display: none; }
+body.touch #ammo-mag { font-size: 30px; }
+body.touch #weapon-name { font-size: 15px; }
+body.touch #bottom-left { left: 50%; bottom: 8px; transform: translateX(-50%); width: 240px; }
+body.touch #bottom-left .row { margin-bottom: 3px; }
+body.touch #bottom-left .lbl { display: none; }
+body.touch #radar { width: 96px; height: 96px; left: 10px; top: 10px; bottom: auto; }
+body.touch #team-panel { top: 112px; left: 10px; width: 150px; }
+body.touch .tm .n { font-size: 13px; }
+body.touch #wave-label { font-size: 20px; }
+body.touch #top-center { top: 6px; }
+body.touch #prompt { top: 52%; font-size: 17px; }
+.touch-only { display: none; }
+body.touch .touch-only { display: block; }
+body.touch .desk-only { display: none; }
+
+#rotate-hint { display: none; position: fixed; inset: 0; z-index: 40; background: #0a0e14; color: var(--text);
+  align-items: center; justify-content: center; text-align: center; padding: 24px; font-size: 20px; flex-direction: column; gap: 12px; }
+#rotate-hint b { font-size: 54px; }
+@media (orientation: portrait) {
+  body.touch.playing #rotate-hint { display: flex; }
+}
+
+/* niedrige Bildschirme (Handy quer): Menue kompakter */
+@media (max-height: 500px) {
+  .overlay { align-items: flex-start; padding: 8px; }
+  .panel { padding: 14px 18px; gap: 8px; }
+  h1 { font-size: 30px; }
+  h1 br { display: none; }
+  .tag, .credit { display: none; }
+  button { padding: 8px 12px; }
+  input { padding: 8px 10px; }
+}

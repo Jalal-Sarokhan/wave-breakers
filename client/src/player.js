@@ -22,6 +22,7 @@ export class LocalPlayer {
     this.moving = false;
     this.view = 'first';
     this.keys = new Set();
+    this.stick = null;
     this.bob = 0;
     this.stepT = 0;
     this.sensitivity = 1;
@@ -58,16 +59,20 @@ export class LocalPlayer {
   update(dt, canMove) {
     const k = this.keys;
     let mx = 0, mz = 0;
+    const st = this.stick;            // Handy: virtueller Joystick (x, z je -1..1)
     if (canMove) {
       if (k.has('KeyW')) mz -= 1;
       if (k.has('KeyS')) mz += 1;
       if (k.has('KeyA')) mx -= 1;
       if (k.has('KeyD')) mx += 1;
+      if (st && (st.x || st.z)) { mx = st.x; mz = st.z; }
     }
-    const len = Math.hypot(mx, mz);
+    let len = Math.hypot(mx, mz);
+    if (len < 0.12) { mx = 0; mz = 0; len = 0; }
     this.moving = len > 0;
-    // Sprinten + Ausdauer
-    const wantSprint = canMove && k.has('ShiftLeft') && mz < 0 && this.stance === 'stand';
+    // Sprinten + Ausdauer (Handy: Joystick ganz nach vorne druecken)
+    const stickSprint = st && st.sprint;
+    const wantSprint = canMove && (k.has('ShiftLeft') || stickSprint) && mz < 0 && this.stance === 'stand';
     if (this.exhausted && this.stamina >= C.STAMINA_MIN_TO_SPRINT) this.exhausted = false;
     this.sprinting = wantSprint && !this.exhausted && this.stamina > 0;
     if (this.sprinting) {
@@ -79,7 +84,8 @@ export class LocalPlayer {
     let speed = C.PLAYER_SPEED * C.STANCE_SPEED[this.stance] * (this.sprinting ? C.PLAYER_SPRINT_FACTOR : 1);
     if (this.aiming) speed *= 0.6;
     if (len > 0) {
-      mx /= len; mz /= len;
+      const amount = Math.min(1, len);  // Joystick halb gedrueckt = langsamer
+      mx = (mx / len) * amount; mz = (mz / len) * amount;
       const s = Math.sin(this.yaw), c = Math.cos(this.yaw);
       const wx = mx * c + mz * s, wz = -mx * s + mz * c;
       this.pos.x += wx * speed * dt;
