@@ -33,6 +33,14 @@ Die Browser-Version basiert auf dem Python/Ursina-Spiel „Mein erstes Shooter-S
 **Wichtig:** Der Host muss das Spiel offen lassen. Schließt er den Tab, endet die Runde für alle.
 Kurz den Tab wechseln ist in Ordnung, dann läuft die Simulation weiter.
 
+**Waffen sammeln**
+- Jeder startet **nur mit einer Pistole**.
+- Waffen liegen in Gebäuden: Gewehr, MP und Schrotflinte in Häusern, das **Scharfschützengewehr im Obergeschoss**
+  der zweistöckigen Häuser, Schrotflinten in Schuppen, **Raketenwerfer in Bunkern** (blau auf dem Radar).
+- Gefallene Gegner lassen manchmal ihre Waffe fallen, der Boss immer seinen Raketenwerfer.
+- Einfach drüberlaufen: neue Waffe wird ausgerüstet, eine schon vorhandene gibt Munition.
+- Aufgehobene Waffen liegen zur nächsten Welle wieder am Fundort. Wer fällt, kommt nur mit der Pistole zurück.
+
 **Koop-Regeln**
 - Gegner greifen immer den nächsten Spieler an. Je mehr Spieler, desto mehr Gegner und desto zäher der Boss.
 - Wer kein Leben mehr hat, liegt **am Boden**. Ein Mitspieler stellt sich daneben und hält **E** gedrückt (3 s), um ihn wiederzubeleben.
@@ -50,7 +58,7 @@ Kurz den Tab wechseln ist in Ordnung, dann läuft die Simulation weiter.
 | Maus / Linksklick | zielen / schießen |
 | Rechtsklick | anvisieren (Scharfschütze: Zielfernrohr) |
 | R | nachladen |
-| 1–5, Q, Mausrad | Waffe wechseln |
+| 1–6, Q, Mausrad | Waffe wechseln (nur gefundene Waffen) |
 | C | ducken |
 | X | hinlegen |
 | E (halten) | Mitspieler wiederbeleben |
@@ -122,7 +130,7 @@ Dann <http://localhost:5173> öffnen. Mitspieler im selben WLAN kommen über
 | Was | Quelle | Lizenz |
 |---|---|---|
 | Soldat (Modell + Animationen Idle/Walk/Run) | three.js-Beispielmodell `Soldier.glb`, Charakter und Animationen von [Mixamo](https://www.mixamo.com) | Mixamo-Nutzungsbedingungen (frei in eigenen Spielen nutzbar) |
-| Repetiergewehr, Munitionskiste, Fass, Felsen; Texturen für Boden, Gebirge, Schnee, Ziegel, Putz, Dachziegel, Beton, Wellblech, Holz | [Poly Haven](https://polyhaven.com) | CC0 (gemeinfrei) |
+| Repetiergewehr, Dienstpistole, Munitionskiste, Fass, Felsen; Texturen für Boden, Gebirge, Schnee, Ziegel, Putz, Dachziegel, Beton, Wellblech, Holz | [Poly Haven](https://polyhaven.com) | CC0 (gemeinfrei) |
 | MP, Schrotflinte, Raketenwerfer | selbst modelliert (`client/src/guns.js`) nach echten Vorbildern (MP5, Vorderschaft-Repetierflinte, RPG-7); Walnuss-, Metall- und Oliv-Texturen von Poly Haven | CC0 |
 | Bäume und Büsche (inkl. Rinden- und Blatt-Texturen) | [ez-tree](https://github.com/dgreenheck/ez-tree) von Daniel Greenheck | MIT |
 | Sounds und Musik | aus dem Original-Spiel (selbst erzeugt) | — |

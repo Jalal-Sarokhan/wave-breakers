@@ -42,11 +42,29 @@ export class Weapons {
 
   get spec() { return C.WEAPONS[this.index]; }
 
+  /** Neustart (Spielbeginn / Rueckkehr nach dem Tod): nur die Pistole. */
   reset() {
+    this.owned = C.WEAPONS.map((_, i) => i === C.START_WEAPON);
     this.mags = C.WEAPONS.map((w) => w.mag);
     this.reserves = C.WEAPONS.map((w) => w.reserve);
     this.reloading = 0;
     this.cooldown = 0;
+    this.index = C.START_WEAPON;
+  }
+
+  /** Waffe aufgehoben: neu -> ausruesten (volles Magazin + Startreserve), schon vorhanden -> Munition. */
+  give(i) {
+    const w = C.WEAPONS[i];
+    if (!w) return null;
+    if (!this.owned[i]) {
+      this.owned[i] = true;
+      this.mags[i] = w.mag;
+      this.reserves[i] = w.reserve;
+      this.switchTo(i);
+      return 'new';
+    }
+    if (this.reserves[i] !== null) this.reserves[i] = Math.min((w.reserve || 0) * 2, this.reserves[i] + (w.crate || w.mag) * 2);
+    return 'ammo';
   }
 
   totalLeft(i) {
@@ -54,7 +72,7 @@ export class Weapons {
   }
 
   switchTo(i) {
-    if (i === this.index || i < 0 || i >= C.WEAPONS.length) return;
+    if (i === this.index || i < 0 || i >= C.WEAPONS.length || !this.owned[i]) return;
     this.index = i;
     this.reloading = 0;
     this.cooldown = Math.max(this.cooldown, 0.25);
@@ -67,13 +85,13 @@ export class Weapons {
     const n = C.WEAPONS.length;
     for (let k = 1; k <= n; k++) {
       const i = (this.index + step * k + n * 10) % n;
-      if (this.totalLeft(i) > 0) return this.switchTo(i);
+      if (this.owned[i] && this.totalLeft(i) > 0) return this.switchTo(i);
     }
   }
 
   addCrate() {
     C.WEAPONS.forEach((w, i) => {
-      if (this.reserves[i] === null) return;
+      if (!this.owned[i] || this.reserves[i] === null) return;
       this.reserves[i] = Math.min((w.reserve || 0) * 2, this.reserves[i] + (w.crate || w.mag));
     });
   }

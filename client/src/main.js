@@ -7,6 +7,7 @@ import { makeSoldier, makeHpBar, makeNameTag } from './models.js';
 import { loadAssets, assets } from './assets.js';
 import { makeRealSoldier } from './soldier.js';
 import { FirstPersonArms } from './fparms.js';
+import { makeGun } from './guns.js';
 import { initEffects, updateEffects, tracer, explosion, particles, rocket } from './effects.js';
 import { LocalPlayer } from './player.js';
 import { Weapons } from './weapons.js';
@@ -325,9 +326,9 @@ net.on('snap', (s) => {
   for (const [id, e] of game.enemies) if (!seenE.has(id)) { scene.remove(e.model.root); game.enemies.delete(id); }
 
   const seenK = new Set();
-  for (const [id, kind, x, y, z, age] of s.pickups) {
+  for (const [id, kind, x, y, z, age, w, map] of s.pickups) {
     seenK.add(id);
-    if (!game.pickups.has(id)) addPickup({ id, kind, x, y, z, age });
+    if (!game.pickups.has(id)) addPickup({ id, kind, x, y, z, age, w, spot: map ? 1 : undefined });
     else game.pickups.get(id).age = age;
   }
   for (const id of [...game.pickups.keys()]) if (!seenK.has(id)) removePickup(id);
@@ -418,11 +419,16 @@ net.on('boom', ({ x, y, z }) => {
 });
 
 net.on('pickup', (pk) => { if (game.state === 'PLAYING') addPickup(pk); });
-net.on('pickupgone', ({ id, by, kind }) => {
+net.on('pickupgone', ({ id, by, kind, w }) => {
   const pk = game.pickups.get(id);
   removePickup(id);
   if (by === game.myId) {
-    if (kind === 'ammo') { weapons.addCrate(); hud.notify('+ MUNITION'); audio.play('pickup_ammo', 0.7); }
+    if (kind === 'weapon') {
+      const res = weapons.give(w);
+      const name = C.WEAPONS[w]?.name || '';
+      hud.notify(res === 'new' ? `${name} AUFGENOMMEN` : `+ MUNITION (${name})`, 1.6);
+      audio.play(res === 'new' ? 'switch' : 'pickup_ammo', 0.8);
+    } else if (kind === 'ammo') { weapons.addCrate(); hud.notify('+ MUNITION'); audio.play('pickup_ammo', 0.7); }
     else { hud.notify('+ LEBEN'); hud.heal(); audio.play('pickup_health', 0.7); }
   } else if (pk) audio.playAt(kind === 'ammo' ? 'pickup_ammo' : 'pickup_health', pk.x, pk.y, pk.z, { volume: 0.4, maxDist: 25 });
 });
@@ -487,7 +493,26 @@ function addPickup(pk) {
     m.scale.set(sx, sy, sz); m.position.set(x, y, z); m.castShadow = true;
     inner.add(m);
   };
-  if (pk.kind === 'ammo' && realAssets) {
+  if (pk.kind === 'weapon') {
+    // echte Waffe liegt schwebend ueber dem Boden, mit Namensschild
+    const name = C.WEAPONS[pk.w]?.name || 'GEWEHR';
+    if (realAssets) {
+      const gun = makeGun(name);
+      const L = gun.length;
+      gun.group.position.set(0, 0, L / 2);           // Mitte der Waffe auf die Drehachse
+      const holder = new THREE.Group();
+      holder.add(gun.group);
+      holder.rotation.z = 0.0;
+      inner.add(holder);
+      inner.position.y = 0.55;
+    } else {
+      box(0x333338, 0.9, 0.08, 0.12);
+    }
+    const tag = makeNameTag(name, 0xffd27a);
+    tag.scale.set(1.3, 0.32, 1);
+    tag.position.y = 1.15;
+    g.add(tag);
+  } else if (pk.kind === 'ammo' && realAssets) {
     const m = assets.ammo.clone(true);     // echte Munitionskiste (Poly Haven)
     m.scale.setScalar(2.6);
     m.position.y = -0.2;
@@ -499,10 +524,10 @@ function addPickup(pk) {
     box(0xf0f0f0, 0.7, 0.45, 0.45); box(0xdc1e1e, 0.46, 0.13, 0.47); box(0xdc1e1e, 0.13, 0.46, 0.47);
   }
   const ring = new THREE.Mesh(pickupGeo.ring, new THREE.MeshBasicMaterial({
-    color: pk.kind === 'ammo' ? 0xffdc50 : 0x5aff78, transparent: true, opacity: 0.5, depthWrite: false }));
+    color: pk.kind === 'weapon' ? 0x5ab4ff : pk.kind === 'ammo' ? 0xffdc50 : 0x5aff78, transparent: true, opacity: 0.5, depthWrite: false }));
   ring.position.y = 0.06;
   g.add(ring);
-  g.position.set(pk.x, heightAt(pk.x, pk.z), pk.z);
+  g.position.set(pk.x, pk.y ?? heightAt(pk.x, pk.z), pk.z);
   scene.add(g);
   game.pickups.set(pk.id, { ...pk, obj: g, inner });
 }
@@ -540,6 +565,7 @@ function startPlaying() {
   hud.countdown('');
   showScreen(null);
   document.body.classList.add('playing');
+  setTimeout(() => hud.notify('Nur mit Pistole! Waffen findest du in Häusern, Schuppen und Bunkern', 4.5), 2600);
   if (touchMode) { touch.show(true); touch.setAim(false); game.aiming = false; }
   lockPointer();
 }
@@ -639,7 +665,7 @@ document.addEventListener('keydown', (e) => {
   if (e.repeat) return;
   const act = canAct();
   switch (e.code) {
-    case 'Digit1': case 'Digit2': case 'Digit3': case 'Digit4': case 'Digit5':
+    case 'Digit1': case 'Digit2': case 'Digit3': case 'Digit4': case 'Digit5': case 'Digit6':
       weapons.switchTo(Number(e.code.slice(5)) - 1); break;
     case 'KeyQ': weapons.cycle(1); break;
     case 'KeyR': if (act) weapons.reload(); break;
@@ -740,10 +766,10 @@ function updateEnemies(dt) {
 function updatePickups(dt, t) {
   for (const pk of game.pickups.values()) {
     pk.age = (pk.age || 0) + dt;
-    pk.inner.rotation.y += dt * 1.6;
-    pk.inner.position.y = 0.6 + Math.sin(t * 3 + pk.id) * 0.12;
+    pk.inner.rotation.y += dt * (pk.kind === 'weapon' ? 0.9 : 1.6);
+    pk.inner.position.y = (pk.kind === 'weapon' ? 0.55 : 0.6) + Math.sin(t * 3 + pk.id) * 0.08;
     const left = C.PICKUP_LIFETIME - pk.age;
-    pk.inner.visible = left > 5 || Math.floor(pk.age * 8) % 2 === 0;
+    pk.inner.visible = pk.spot !== undefined || left > 5 || Math.floor(pk.age * 8) % 2 === 0;
   }
 }
 

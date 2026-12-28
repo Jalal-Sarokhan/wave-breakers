@@ -61,6 +61,21 @@ function box(g, w, h, d, mat, x, y, zFwd) {
 const v = (x, y, zFwd) => new THREE.Vector3(x, y, -zFwd);
 
 // ---------------------------------------------------------------- Modelle
+function pistol() {   // Dienstpistole (Poly Haven, CC0): liegt entlang +X, Muendung bei +X
+  const g = new THREE.Group();
+  const p = assets.pistol.clone(true);
+  const bb = new THREE.Box3();
+  assets.pistol.updateMatrixWorld(true);
+  assets.pistol.traverse((o) => { if (o.isMesh && o.visible && o.parent.visible !== false) bb.expandByObject(o); });
+  p.rotation.y = Math.PI / 2;
+  p.position.set(0, -0.058, bb.min.x);
+  g.add(p);
+  const L = bb.max.x - bb.min.x;
+  // beidhaendiger Griff: rechte Hand am Griffstueck, linke Hand stuetzt von unten-links
+  return { group: g, length: L, gripR: v(0.0, -0.085, 0.045), gripL: v(-0.012, -0.095, 0.07), muzzle: v(0, 0, L + 0.01),
+    sightY: 0.012, view: { x: -0.03, y: 0.02, z: -0.42 } };
+}
+
 function rifle(scope) {
   const g = new THREE.Group();
   const r = assets.rifle.clone(true);
@@ -157,6 +172,7 @@ function rpg() {      // im Stil einer RPG-7
 export function makeGun(name) {
   let gun;
   switch (name) {
+    case 'PISTOLE': gun = pistol(); break;
     case 'SMG': gun = smg(); break;
     case 'SCHROTFLINTE': gun = shotgun(); break;
     case 'RAKETE': case 'BOSS-KANONE': gun = rpg(); break;

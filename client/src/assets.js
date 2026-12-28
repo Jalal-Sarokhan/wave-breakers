@@ -24,9 +24,10 @@ export async function loadAssets(onProgress = () => {}, { low = false } = {}) {
     return t;
   });
 
-  const [soldier, rifle, ammo, barrel, rock7, rock9, grass, grassN, sand, sandN, rock, rockN, cliff, snow] = await Promise.all([
+  const [soldier, rifle, pistol, ammo, barrel, rock7, rock9, grass, grassN, sand, sandN, rock, rockN, cliff, snow] = await Promise.all([
     loadModel('Soldier.glb'),
     loadModel('bolt_action_rifle_7_62/bolt_action_rifle_7_62.gltf'),
+    loadModel('service_pistol/service_pistol.gltf'),
     loadModel('ammo_box/ammo_box.gltf'),
     loadModel('barrel_03/barrel_03.gltf'),
     loadModel('rock_07/rock_07.gltf'),
@@ -39,6 +40,9 @@ export async function loadAssets(onProgress = () => {}, { low = false } = {}) {
 
   assets.soldier = soldier;           // .scene + .animations (Idle, Run, TPose, Walk)
   assets.rifle = prepProp(rifle.scene);
+  // Pistole: Datei enthaelt zwei Varianten + lose Einzelteile (Magazine, Patrone) -> nur Variante "a"
+  pistol.scene.traverse((o) => { if (o !== pistol.scene && o.parent === pistol.scene) o.visible = /_a$/.test(o.name); });
+  assets.pistol = prepProp(pistol.scene);
   assets.ammo = prepProp(ammo.scene);
   assets.barrel = prepProp(barrel.scene);
   assets.rocks = [prepProp(rock7.scene), prepProp(rock9.scene)];

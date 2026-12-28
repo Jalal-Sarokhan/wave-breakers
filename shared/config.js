@@ -58,10 +58,17 @@ export const ENEMY_HEAD_HEIGHT = 1.55;   // ab dieser Hoehe (lokal) = Kopfschuss
 export const ENEMY_HEIGHT = 2.0;
 
 // ---------- Waffen (Spieler) ----------
+// Index 0 = Pistole: damit startet jeder. Alle anderen Waffen muss man finden
+// (in Haeusern, Bunkern, Schuppen) oder gefallenen Gegnern abnehmen.
+export const START_WEAPON = 0;
+export const WEAPON_DROP_CHANCE = 0.3;   // Gegner laesst seine Waffe fallen
 export const WEAPONS = [
+  { name: 'PISTOLE', image: 'weapon_pistole', sound: 'shot_smg', color: 0x2a2a2e,
+    mag: 12, fireRate: 0.2, reload: 1.1, range: 70, damage: 1, pellets: 1, spread: 1.2,
+    splash: 0, auto: false, reserve: null, crate: 0, recoil: 1.4 },
   { name: 'GEWEHR', image: 'weapon_gewehr', sound: 'shot_rifle', color: 0x2d2d34,
     mag: 12, fireRate: 0.16, reload: 1.2, range: 120, damage: 1, pellets: 1, spread: 0,
-    splash: 0, auto: true, reserve: null, crate: 0, recoil: 0.7 },
+    splash: 0, auto: true, reserve: 96, crate: 36, recoil: 0.7 },
   { name: 'SMG', image: 'weapon_smg', sound: 'shot_smg', color: 0x28373c,
     mag: 30, fireRate: 0.08, reload: 1.4, range: 90, damage: 1, pellets: 1, spread: 2.5,
     splash: 0, auto: true, reserve: 150, crate: 60, recoil: 0.4 },

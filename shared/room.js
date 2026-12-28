@@ -206,6 +206,7 @@ export class Room {
     this.waveTotal = this.spawnQueue;
     const boss = C.BOSS_WAVES.includes(this.wave);
     if (boss) { this.spawnEnemy(true); this.waveTotal++; }
+    this.restockWeapons();
     this.spawnTimer = 0;
     this.emit('wave', { wave: this.wave, total: this.waveTotal, boss, final: this.wave >= C.WIN_WAVE });
   }
@@ -289,14 +290,28 @@ export class Room {
     }
   }
 
+  /** Aufgehobene Kartenwaffen liegen zur neuen Welle wieder am Fundort. */
+  restockWeapons() {
+    const present = new Set([...this.pickups.values()].filter((p) => p.spot !== undefined).map((p) => p.spot));
+    this.layout.weaponSpots.forEach((sp, i) => {
+      if (present.has(i)) return;
+      const pk = { id: this.nextPickupId++, kind: 'weapon', w: sp.w, x: sp.x, z: sp.z, y: sp.y, age: 0, spot: i };
+      this.pickups.set(pk.id, pk);
+      this.emit('pickup', pk);
+    });
+  }
+
   dropLoot(e) {
-    const add = (kind, dx, dz) => {
+    const add = (kind, dx, dz, w) => {
       const x = e.x + dx, z = e.z + dz;
-      const pk = { id: this.nextPickupId++, kind, x, z, y: heightAt(x, z), age: 0 };
+      const pk = { id: this.nextPickupId++, kind, w, x, z, y: e.y, age: 0 };
       this.pickups.set(pk.id, pk);
       this.emit('pickup', pk);
     };
-    if (e.boss) { add('health', 1.2, 0); add('ammo', -1.2, 0); add('ammo', 0, 1.2); add('health', 0, -1.2); return; }
+    const widx = (name) => C.WEAPONS.findIndex((w) => w.name === name);
+    if (e.boss) { add('health', 1.2, 0); add('ammo', -1.2, 0); add('weapon', 0, 1.2, widx('RAKETE')); add('health', 0, -1.2); return; }
+    // die Waffe des Gefallenen liegt manchmal auf dem Boden
+    if (Math.random() < C.WEAPON_DROP_CHANCE) add('weapon', 0.6, 0.4, widx(e.spec.name));
     const roll = Math.random();
     if (roll < C.DROP_HEALTH_CHANCE) add('health', 0, 0);
     else if (roll < C.DROP_HEALTH_CHANCE + C.DROP_AMMO_CHANCE) add('ammo', 0, 0);
@@ -403,16 +418,16 @@ export class Room {
   updatePickups(dt) {
     for (const pk of this.pickups.values()) {
       pk.age += dt;
-      if (pk.age >= C.PICKUP_LIFETIME) { this.pickups.delete(pk.id); this.emit('pickupgone', { id: pk.id }); continue; }
+      if (pk.spot === undefined && pk.age >= C.PICKUP_LIFETIME) { this.pickups.delete(pk.id); this.emit('pickupgone', { id: pk.id }); continue; }
       for (const p of this.players.values()) {
         if (p.downed || p.dead) continue;
-        if ((p.x - pk.x) ** 2 + (p.z - pk.z) ** 2 > C.PICKUP_RADIUS ** 2) continue;
+        if ((p.x - pk.x) ** 2 + (p.z - pk.z) ** 2 > C.PICKUP_RADIUS ** 2 || Math.abs(p.y - pk.y) > 1.6) continue;
         if (pk.kind === 'health') {
           if (p.hp >= C.PLAYER_MAX_HEALTH) continue;
           p.hp = Math.min(C.PLAYER_MAX_HEALTH, p.hp + C.HEALTH_PACK_AMOUNT);
         }
         this.pickups.delete(pk.id);
-        this.emit('pickupgone', { id: pk.id, by: p.id, kind: pk.kind });
+        this.emit('pickupgone', { id: pk.id, by: p.id, kind: pk.kind, w: pk.w });
         break;
       }
     }
@@ -577,7 +592,7 @@ export class Room {
       enemies.push([e.id, r2(e.x), r2(e.y), r2(e.z), r2(e.yaw), Math.ceil(e.hp * 10) / 10, e.moving ? 1 : 0,
         e.w, e.maxHp, e.scale, r2(e.aim)]);
     }
-    const pickups = [...this.pickups.values()].map((k) => [k.id, k.kind, r2(k.x), r2(k.y), r2(k.z), r2(k.age)]);
+    const pickups = [...this.pickups.values()].map((k) => [k.id, k.kind, r2(k.x), r2(k.y), r2(k.z), r2(k.age), k.w ?? -1, k.spot !== undefined ? 1 : 0]);
     this.emit('snap', {
       t: Date.now(), wave: this.wave, left: this.enemies.size + this.spawnQueue, score: this.teamScore,
       players, enemies, pickups, boss: this.bossInfo(),

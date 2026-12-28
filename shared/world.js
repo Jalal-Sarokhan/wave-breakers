@@ -204,7 +204,8 @@ export function buildLayout(seed = C.WORLD_SEED) {
 
   const grid = buildGrid(obstacles);
   const nav = buildNav(BUILDINGS);
-  return { obstacles, trees, rocks, bushes, crates, barrels, buildings: BUILDINGS, grid, nav };
+  const weaponSpots = buildWeaponSpots(nav);
+  return { obstacles, trees, rocks, bushes, crates, barrels, buildings: BUILDINGS, grid, nav, weaponSpots };
 }
 
 // ---------------------------------------------------------------- Begehbare Gebaeude
@@ -523,6 +524,31 @@ function buildNav(buildings) {
     list.push({ i, b, base, ix, iz, cs, sn, partition, xw, portals, rect: { hw: b.hw + 0.45, hd: b.hd + 0.45 } });
   });
   return list;
+}
+
+/**
+ * Feste Waffen-Fundorte (alle Spieler gleich): an freien Navigationspunkten in Gebaeuden.
+ * Haeuser: Gewehr/MP/Schrotflinte im Erdgeschoss, Obergeschoss: Scharfschuetzengewehr,
+ * Schuppen: Schrotflinte, Bunker: Raketenwerfer.
+ */
+function buildWeaponSpots(nav) {
+  const idx = (name) => C.WEAPONS.findIndex((w) => w.name === name);
+  const ground = ['GEWEHR', 'SMG', 'SCHROTFLINTE'];
+  const spots = [];
+  let k = 0;
+  for (const n of nav) {
+    const door = n.portals.find((p) => p.door);
+    const t = n.b.type;
+    const inside = { x: door.nb.x, y: door.nb.y, z: door.nb.z };
+    if (t === 'bunker') spots.push({ ...inside, w: idx('RAKETE') });
+    else if (t === 'shed') { if (k++ % 2 === 0) spots.push({ ...inside, w: idx('SCHROTFLINTE') }); }
+    else if (t === 'house2') {
+      const st = n.portals.find((p) => p.stairs);
+      spots.push({ x: st.nb.x, y: st.nb.y, z: st.nb.z, w: idx('SCHARFSCHÜTZE') });
+      spots.push({ ...inside, w: idx(ground[k++ % 3]) });
+    } else if (k++ % 2 === 0) spots.push({ ...inside, w: idx(ground[k % 3]) });
+  }
+  return spots;
 }
 
 /** In welcher Zone steht ein Punkt? 'out' oder z. B. '12:A1' (Gebaeude 12, Raum A, Obergeschoss). */

@@ -35,7 +35,8 @@ export class HUD {
     C.WEAPONS.forEach((_, k) => {
       const s = $(`slot${k}`);
       s.classList.toggle('on', k === i);
-      s.classList.toggle('empty', w.totalLeft(k) <= 0);
+      s.classList.toggle('locked', !w.owned[k]);
+      s.classList.toggle('empty', w.owned[k] && w.totalLeft(k) <= 0);
     });
     $('crosshair').style.opacity = w.scoped ? 0 : 1 - w.aim * 0.7;
     $('scope').classList.toggle('hidden', !w.scoped);
@@ -181,7 +182,7 @@ export class HUD {
     g.beginPath(); g.arc(0, 0, R / 2, 0, Math.PI * 2); g.stroke();
     for (const k of pickups) {
       const [x, y] = toR(k.x, k.z);
-      g.fillStyle = k.kind === 'ammo' ? '#ffd24a' : '#5aff7a';
+      g.fillStyle = k.kind === 'weapon' ? '#5ab4ff' : k.kind === 'ammo' ? '#ffd24a' : '#5aff7a';
       g.fillRect(x - 2.5, y - 2.5, 5, 5);
     }
     for (const e of enemies) {
