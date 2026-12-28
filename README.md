@@ -14,6 +14,8 @@ Die Browser-Version basiert auf dem Python/Ursina-Spiel „Mein erstes Shooter-S
 - **Durchmesser rund 260 m**, ringsum ein echtes Gebirge mit Schneegipfeln hinter dem Meer
 - **6 Dörfer** mit Ziegel- und Putzhäusern (auch zweistöckig), Schuppen und Mauern
 - **4 Militärposten** mit Bunker, Wachturm und Sandsack-Stellungen, dazu verstreute Deckung
+- **Häuser, Bunker und Schuppen sind begehbar:** echte Türöffnungen und Fenster (man kann hinein- und hinausschießen),
+  zweistöckige Häuser mit Treppe und Obergeschoss, Zwischenwände mit Durchgang, Bunker mit Sehschlitz
 - über 300 Bäume, Felsen, Büsche, Kisten und Fässer
 - Gegner tauchen 50–80 m von euch entfernt auf und rücken dann vor
 

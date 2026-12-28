@@ -1,7 +1,7 @@
 // Gebaeude mit echten Texturen (Poly Haven, CC0): Ziegel, Putz, Dachziegel, Beton,
 // Wellblech, Holz. Maße und Positionen kommen aus shared/world.js (BUILDINGS).
 import * as THREE from 'three';
-import { heightAt } from '../../shared/world.js';
+import { heightAt, buildingParts } from '../../shared/world.js';
 
 const BASE = import.meta.env.BASE_URL;
 const loader = new THREE.TextureLoader();
@@ -20,7 +20,10 @@ const matCache = {};
 function mat(name, color = 0xffffff, rough = 0.95, metal = 0) {
   const key = `${name}|${color}`;
   if (!matCache[key]) {
-    matCache[key] = new THREE.MeshStandardMaterial({ map: name ? tex(name) : null, color, roughness: rough, metalness: metal });
+    const m = new THREE.MeshStandardMaterial({ map: name ? tex(name) : null, color, roughness: rough, metalness: metal });
+    // die Putz-Textur ist ein dunkler Lehmputz -> deutlich aufhellen (Farbwerte > 1 erlaubt)
+    if (name === 'plaster') m.color.multiplyScalar(1.9);
+    matCache[key] = m;
   }
   return matCache[key];
 }
@@ -49,7 +52,9 @@ function mesh(geo, m, x, y, z, parent) {
   return o;
 }
 
-const glassMat = new THREE.MeshStandardMaterial({ color: 0x23323c, roughness: 0.15, metalness: 0.4, envMapIntensity: 1.5 });
+// Glas leicht durchsichtig: man sieht hinein und hinaus (Schuesse gehen durch)
+const glassMat = new THREE.MeshStandardMaterial({ color: 0x2a3a44, roughness: 0.08, metalness: 0.2, transparent: true,
+  opacity: 0.28, depthWrite: false, envMapIntensity: 1.6 });
 const frameMat = () => mat('planks', 0xd9d2c5);
 const darkMat = new THREE.MeshStandardMaterial({ color: 0x15171a, roughness: 1 });
 
@@ -89,60 +94,85 @@ function gableRoof(parent, W, D, y, color) {
   return { rise, gable: gg };
 }
 
-function house(b, wallName) {
+/** Begehbares Gebaeude aus den gemeinsamen Bauteilen (shared/world.js -> buildingParts). */
+function enterable(b) {
   const g = new THREE.Group();
-  const W = b.hw * 2, D = b.hd * 2, H = b.h;
-  const wallMat = mat(wallName, wallName === 'plaster' ? 0xf1e8d8 : 0xffffff);
-  mesh(tbox(W, H + 1, D, wallName === 'brick' ? 2.5 : 3), wallMat, 0, (H - 1) / 2, 0, g);
-  mesh(tbox(W + 0.3, 0.45, D + 0.3, 2), mat('concrete', 0xb8b2a8), 0, -0.25, 0, g);   // Sockel
-  const { rise, gable } = gableRoof(g, W, D, H, b.roof);
-  for (const sx of [-1, 1]) {
-    const gm = new THREE.Mesh(gable, wallMat);
-    gm.position.set(sx * (W / 2 - 0.001), H, 0);
-    gm.material.side = THREE.DoubleSide;
-    g.add(gm);
-  }
-  // Tuer
-  mesh(tbox(1.15, 2.15, 0.12, 1.2), mat('planks', 0x8a6a4a), 0, 1.07, D / 2 + 0.04, g);
-  mesh(new THREE.BoxGeometry(1.4, 0.12, 0.5), mat('concrete'), 0, 0.02, D / 2 + 0.25, g);
-  // Fenster je Stockwerk
-  const floors = b.type === 'house2' ? 2 : 1;
-  for (let f = 0; f < floors; f++) {
-    const y = 1.75 + f * 2.9;
-    const xs = W > 8 ? [-W / 2 + 1.5, W / 2 - 1.5] : [-W / 2 + 1.3, W / 2 - 1.3];
-    for (const x of xs) {
-      windowAt(g, x, y, D / 2 + 0.03, 0);
-      windowAt(g, x, y, -D / 2 - 0.03, Math.PI);
+  const bp = buildingParts(b);
+  const { H, t } = bp;
+  const outer = b.type === 'bunker' ? mat('concrete', 0xc9c4b8)
+    : b.type === 'shed' ? mat('iron', 0x9aa39a, 0.7, 0.4)
+      : mat(b.style, b.style === 'plaster' ? 0xf1e8d8 : 0xffffff);
+  const tileOuter = b.type === 'shed' ? 1.6 : b.style === 'brick' ? 2.5 : 3;
+  const inner = b.type === 'bunker' ? mat('concrete', 0xaaa59a) : mat('plaster', 0xe9e2d4);
+  const wood = mat('planks', 0xc9a27a);
+  const floorMat = b.type === 'bunker' ? mat('concrete', 0x8f8a80) : mat('planks', 0xb08660);
+  for (const p of bp.parts) {
+    let m, tile = 2;
+    switch (p.kind) {
+      case 'wall': m = outer; tile = tileOuter; break;
+      case 'inner': m = inner; tile = 3; break;
+      case 'floor': m = floorMat; tile = 1.6; break;
+      case 'slab': m = wood; tile = 1.6; break;
+      case 'step': m = wood; tile = 1.2; break;
+      case 'rail': m = wood; tile = 1.2; break;
+      case 'ceiling': m = inner; tile = 3; break;
+      case 'roof': m = b.type === 'shed' ? mat('iron', 0x8a6a55, 0.65, 0.45) : outer; tile = 2.5; break;
+      default: m = outer;
     }
-    if (f > 0) windowAt(g, 0, y, D / 2 + 0.03, 0);
-    windowAt(g, W / 2 + 0.03, y, 0, Math.PI / 2, 1.0);
-    windowAt(g, -W / 2 - 0.03, y, 0, -Math.PI / 2, 1.0);
+    const o = mesh(tbox(p.hx * 2, p.hy * 2, p.hz * 2, tile), m, p.x, p.y, p.z, g);
+    if (p.kind === 'wall' && p.y - p.hy < 0.01) {        // Waende etwas in den Boden verlaengern (Hang)
+      o.geometry = tbox(p.hx * 2, p.hy * 2 + 0.6, p.hz * 2, tile);
+      o.position.y -= 0.3;
+    }
+    if (p.kind === 'rail') o.scale.y = 0.15, o.position.y += 0.3;
   }
-  // Schornstein
-  mesh(tbox(0.6, 1.8, 0.6, 1.5), mat('brick'), W * 0.25, H + rise * 0.7, -D * 0.15, g);
-  return g;
-}
-
-function bunker(b) {
-  const g = new THREE.Group();
-  const W = b.hw * 2, D = b.hd * 2, H = b.h;
-  const c = mat('concrete', 0xc9c4b8);
-  mesh(tbox(W, H + 1, D, 3), c, 0, (H - 1) / 2, 0, g);
-  mesh(tbox(W + 0.5, 0.35, D + 0.5, 3), c, 0, H + 0.17, 0, g);
-  mesh(new THREE.BoxGeometry(W * 0.7, 0.28, 0.1), darkMat, 0, H * 0.68, D / 2 + 0.01, g);    // Sehschlitz
-  mesh(new THREE.BoxGeometry(1.0, 1.9, 0.1), darkMat, -W / 2 + 0.9, 0.95, -D / 2 - 0.01, g); // Eingang
-  addSandbagRow(g, W * 0.9, H + 0.35, D / 2 - 0.3);
-  return g;
-}
-
-function shed(b) {
-  const g = new THREE.Group();
-  const W = b.hw * 2, D = b.hd * 2, H = b.h;
-  const iron = mat('iron', 0x9aa39a, 0.7, 0.4);
-  mesh(tbox(W, H + 1, D, 1.6), iron, 0, (H - 1) / 2, 0, g);
-  const r = mesh(tbox(W + 0.4, 0.08, D + 0.6, 1.6), mat('iron', 0x8a6a55, 0.65, 0.45), 0, H + 0.25, 0, g);
-  r.rotation.x = 0.12;
-  mesh(new THREE.BoxGeometry(1.2, 2.0, 0.06), mat('planks', 0x6a5a48), 0, 1.0, D / 2 + 0.03, g);
+  // Fenster (Rahmen + Glas) und offene Tuer in den echten Wandoeffnungen
+  const place = (side, u) => {
+    switch (side) {
+      case 'front': return [u, b.hd - t / 2, 0];
+      case 'back': return [u, -(b.hd - t / 2), Math.PI];
+      case 'right': return [b.hw - t / 2, u, Math.PI / 2];
+      default: return [-(b.hw - t / 2), u, -Math.PI / 2];
+    }
+  };
+  for (const o of bp.openings) {
+    const [a, c, rot] = place(o.side, o.u);
+    const x = o.side === 'front' || o.side === 'back' ? a : a;
+    const z = o.side === 'front' || o.side === 'back' ? c : c;
+    if (o.kind === 'window') windowAt(g, x, (o.bottom + o.top) / 2, z, rot, o.w, o.top - o.bottom);
+    else if (o.kind === 'door' && b.type !== 'bunker') {
+      // Tuerblatt steht offen (nach innen gedreht), Zarge aussen
+      const leaf = new THREE.Group();
+      const hingeU = o.u - o.w / 2 + 0.03;
+      const [hx, hz] = o.side === 'front' ? [hingeU, b.hd - t] : [hingeU, -(b.hd - t)];
+      leaf.position.set(hx, 0, hz);
+      leaf.rotation.y = rot + 1.75;              // nach innen aufgeschwungen
+      mesh(tbox(o.w - 0.06, o.top - 0.06, 0.05, 1.2), mat('planks', 0x7a5a3e), (o.w - 0.06) / 2, (o.top - 0.06) / 2 + 0.03, 0, leaf);
+      g.add(leaf);
+      const f = frameMat();
+      const fg = new THREE.Group();
+      fg.position.set(x, 0, z);
+      fg.rotation.y = rot;
+      mesh(new THREE.BoxGeometry(0.08, o.top, t + 0.06), f, -o.w / 2 - 0.04, o.top / 2, 0, fg);
+      mesh(new THREE.BoxGeometry(0.08, o.top, t + 0.06), f, o.w / 2 + 0.04, o.top / 2, 0, fg);
+      mesh(new THREE.BoxGeometry(o.w + 0.16, 0.1, t + 0.06), f, 0, o.top + 0.05, 0, fg);
+      g.add(fg);
+    }
+  }
+  if (b.type === 'house' || b.type === 'house2') {
+    const W = b.hw * 2, D = b.hd * 2;
+    const { rise, gable } = gableRoof(g, W, D, H + 0.13, b.roof);
+    for (const sx of [-1, 1]) {
+      const gm = new THREE.Mesh(gable, outer);
+      gm.position.set(sx * (W / 2 - 0.001), H + 0.13, 0);
+      gm.material.side = THREE.DoubleSide;
+      g.add(gm);
+    }
+    mesh(tbox(0.6, 1.8, 0.6, 1.5), mat('brick'), W * 0.25, H + rise * 0.7, -D * 0.15, g);
+    mesh(tbox(W + 0.3, 0.45, D + 0.3, 2), mat('concrete', 0xb8b2a8), 0, -0.25, 0, g);       // Sockel
+    mesh(new THREE.BoxGeometry(1.4, 0.12, 0.5), mat('concrete'), 0, 0.0, b.hd + 0.25, g);    // Stufe vor der Tuer
+  }
+  if (b.type === 'bunker') addSandbagRow(g, b.hw * 1.8, H + 0.4, b.hd - 0.3);
   return g;
 }
 
@@ -211,9 +241,7 @@ export function makeBuildings(layout) {
   for (const b of layout.buildings) {
     let g;
     switch (b.type) {
-      case 'house': case 'house2': g = house(b, b.style); break;
-      case 'bunker': g = bunker(b); break;
-      case 'shed': g = shed(b); break;
+      case 'house': case 'house2': case 'bunker': case 'shed': g = enterable(b); break;
       case 'tower': g = tower(b); break;
       case 'wall': g = wall(b); break;
       case 'sandbags': g = sandbags(b); break;

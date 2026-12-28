@@ -28,7 +28,7 @@ function makeBuildings() {
   const R = C.ISLAND_RADIUS;
   const list = [];
   const free = (x, z, rad) => Math.hypot(x, z) < R - 14 && Math.hypot(x, z) > 16 &&
-    list.every((b) => Math.hypot(b.x - x, b.z - z) > rad + b.rad + 1.5);
+    list.every((b) => Math.hypot(b.x - x, b.z - z) > rad + b.rad + 3.5);
   const add = (b) => { b.rad = Math.max(b.hw, b.hd) * 1.15; if (free(b.x, b.z, b.rad)) { list.push(b); return true; } return false; };
   const styles = ['brick', 'plaster', 'plaster', 'brick'];
   const roofs = [0xa8432f, 0x8a3a2a, 0x5a5048, 0x9a5a3a];
@@ -142,7 +142,9 @@ export function buildLayout(seed = C.WORLD_SEED) {
   for (let i = 0; i < 34; i++) {
     const r = 16 + rng() * (R - 26);
     const a = rng() * Math.PI * 2;
-    crateSpots.push([r * Math.cos(a), r * Math.sin(a), rng() < 0.3]);
+    const x = r * Math.cos(a), z = r * Math.sin(a), stack = rng() < 0.3;
+    if (BUILDINGS.some((b) => Math.hypot(b.x - x, b.z - z) < b.rad + 1.5)) continue;   // nicht in Haeuser stellen
+    crateSpots.push([x, z, stack]);
   }
   for (const [x, z, stack] of crateSpots) {
     const rot = rng() < 0.5 ? 0 : Math.PI / 4;
@@ -204,16 +206,143 @@ export function buildLayout(seed = C.WORLD_SEED) {
   return { obstacles, trees, rocks, bushes, crates, barrels, buildings: BUILDINGS, grid };
 }
 
+// ---------------------------------------------------------------- Begehbare Gebaeude
+// Gemeinsame Bauteil-Beschreibung (lokale Koordinaten, Boden des Gebaeudes = y 0) fuer
+// Kollision (Server + Client) und Grafik (Client). Vorne = +z (Tuer), hinten = -z.
+export const STORY = 3.1;           // Geschosshoehe
+const SLAB = 0.2;                    // Deckenstaerke
+const STAIR_STEPS = 11;
+const STAIR_RUN = 0.3;
+const STAIR_W = 1.0;
+
+/** Wand entlang u (Laenge L, Hoehe H) mit Oeffnungen [{u, w, bottom, top}] -> Rechteck-Stuecke.
+ *  Mehrere Oeffnungen uebereinander (Tuer unten, Fenster oben) sind erlaubt. */
+function wallPieces(L, H, ops) {
+  const cuts = new Set([-L / 2, L / 2]);
+  for (const o of ops) { cuts.add(Math.max(-L / 2, o.u - o.w / 2)); cuts.add(Math.min(L / 2, o.u + o.w / 2)); }
+  const us = [...cuts].sort((a, b) => a - b);
+  const out = [];
+  for (let i = 0; i < us.length - 1; i++) {
+    const u0 = us[i], u1 = us[i + 1], um = (u0 + u1) / 2;
+    if (u1 - u0 < 0.005) continue;
+    const holes = ops.filter((o) => Math.abs(um - o.u) < o.w / 2).map((o) => [o.bottom, o.top]).sort((a, b) => a[0] - b[0]);
+    let v = 0;
+    for (const [b0, b1] of holes) {
+      if (b0 > v + 0.01) out.push({ u0, u1, v0: v, v1: b0 });
+      v = Math.max(v, b1);
+    }
+    if (v < H - 0.01) out.push({ u0, u1, v0: v, v1: H });
+  }
+  return out;
+}
+
+/**
+ * Bauteile eines begehbaren Gebaeudes oder null.
+ * parts: {kind, x, y, z, hx, hy, hz} (Mittelpunkt + halbe Masse, lokal)
+ *   kind: wall | inner | floor | slab | step | ceiling | roof
+ * openings: {side, u, w, bottom, top, kind: door|window|slit} fuer Fenster/Tuer-Grafik
+ */
+export function buildingParts(b) {
+  if (!['house', 'house2', 'bunker', 'shed'].includes(b.type)) return null;
+  const parts = [], openings = [];
+  const hw = b.hw, hd = b.hd;
+  const floors = b.type === 'house2' ? 2 : 1;
+  const H = b.type === 'bunker' ? 2.4 : b.type === 'shed' ? 2.6 : floors * STORY;
+  const t = b.type === 'bunker' ? 0.35 : 0.2;
+  const ops = { front: [], back: [], left: [], right: [] };
+  const op = (side, u, w, bottom, top, kind) => { ops[side].push({ u, w, bottom, top }); openings.push({ side, u, w, bottom, top, kind }); };
+
+  if (b.type === 'house' || b.type === 'house2') {
+    for (let f = 0; f < floors; f++) {
+      const y0 = f * STORY;
+      if (f === 0) op('front', 0, 1.15, 0, 2.2, 'door');
+      else op('front', 0, 1.1, y0 + 0.95, y0 + 2.15, 'window');
+      for (const s of [-1, 1]) {
+        op('front', s * (hw - 1.35), 1.1, y0 + 0.95, y0 + 2.15, 'window');
+        op('back', s * (hw - 1.35), 1.1, y0 + 0.95, y0 + 2.15, 'window');
+      }
+      op('left', 0.4, 1.0, y0 + 0.95, y0 + 2.15, 'window');
+      op('right', 0.4, 1.0, y0 + 0.95, y0 + 2.15, 'window');
+    }
+  } else if (b.type === 'bunker') {
+    op('front', 0, hw * 1.4, 1.35, 1.7, 'slit');
+    op('back', -hw + 1.0, 1.05, 0, 2.0, 'door');
+    op('left', 0, 0.9, 1.35, 1.7, 'slit');
+  } else {
+    op('front', 0, 1.2, 0, 2.05, 'door');
+    op('right', 0.2, 0.8, 1.05, 1.65, 'window');
+  }
+
+  const push = (kind, x, y, z, hx, hy, hz) => parts.push({ kind, x, y, z, hx, hy, hz });
+  // Aussenwaende: vorne/hinten volle Breite, Seiten dazwischen
+  for (const [side, zc] of [['front', hd - t / 2], ['back', -(hd - t / 2)]]) {
+    const sgn = side === 'front' ? 1 : -1;
+    for (const p of wallPieces(2 * hw, H, ops[side])) {
+      // hinten laeuft u von rechts nach links (von aussen gesehen) -> fuer einfache Logik nicht spiegeln
+      push('wall', (p.u0 + p.u1) / 2, (p.v0 + p.v1) / 2, zc, (p.u1 - p.u0) / 2, (p.v1 - p.v0) / 2, t / 2);
+    }
+    void sgn;
+  }
+  for (const [side, xc] of [['right', hw - t / 2], ['left', -(hw - t / 2)]]) {
+    const L = 2 * (hd - t);
+    for (const p of wallPieces(L, H, ops[side])) {
+      push('wall', xc, (p.v0 + p.v1) / 2, (p.u0 + p.u1) / 2, t / 2, (p.v1 - p.v0) / 2, (p.u1 - p.u0) / 2);
+    }
+  }
+  const ix = hw - t, iz = hd - t;               // Innenmasse (halb)
+  push('floor', 0, 0.06 - 0.2, 0, ix, 0.2, iz);    // Fussboden (Oberkante 0.06)
+
+  if (floors === 2) {
+    // Treppe an der Rueckwand, steigt nach +x
+    const x0 = -ix + 1.0, z0 = -iz, rise = (STORY + SLAB / 2 - 0.06) / STAIR_STEPS;
+    for (let i = 0; i < STAIR_STEPS; i++) {
+      const top = 0.06 + (i + 1) * rise;
+      push('step', x0 + (i + 0.5) * STAIR_RUN, top / 2, z0 + STAIR_W / 2, STAIR_RUN / 2, top / 2, STAIR_W / 2);
+    }
+    // Zwischendecke mit Treppenloch
+    const hx0 = x0 - 0.05, hx1 = x0 + STAIR_STEPS * STAIR_RUN + 0.1, hz1 = z0 + STAIR_W + 0.08;
+    const yS = STORY, hy = SLAB / 2;
+    push('slab', 0, yS, (hz1 + iz) / 2, ix, hy, (iz - hz1) / 2);                       // vorderer Teil
+    push('slab', (hx1 + ix) / 2, yS, (z0 + hz1) / 2, (ix - hx1) / 2, hy, (hz1 - z0) / 2); // neben dem Loch rechts
+    if (hx0 > -ix + 0.05) push('slab', (-ix + hx0) / 2, yS, (z0 + hz1) / 2, (hx0 + ix) / 2, hy, (hz1 - z0) / 2);
+    // Gelaender am Treppenloch (oben, vorne)
+    push('rail', (hx0 + hx1) / 2, yS + 0.55, hz1 + 0.03, (hx1 - hx0) / 2, 0.45, 0.03);
+  }
+  // Zwischenwand mit Durchgang in breiten Haeusern (je Stockwerk)
+  if ((b.type === 'house' || b.type === 'house2') && hw >= 3.9) {
+    const xw = floors === 2 ? hw * 0.45 : hw * 0.15;
+    for (let f = 0; f < floors; f++) {
+      const y0 = f * STORY + (f ? SLAB / 2 : 0.06), h = STORY - (f ? SLAB : SLAB / 2) - 0.06;
+      for (const p of wallPieces(2 * iz, h, [{ u: 0.5, w: 1.05, bottom: 0, top: 2.1 }])) {
+        push('inner', xw, y0 + (p.v0 + p.v1) / 2, (p.u0 + p.u1) / 2, 0.06, (p.v1 - p.v0) / 2, (p.u1 - p.u0) / 2);
+      }
+    }
+  }
+  // Decke / Dach-Platte
+  if (b.type === 'bunker') push('roof', 0, H + 0.2, 0, hw + 0.25, 0.2, hd + 0.25);
+  else if (b.type === 'shed') push('roof', 0, H + 0.08, 0, hw + 0.2, 0.08, hd + 0.3);
+  else push('ceiling', 0, H + 0.05, 0, hw, 0.08, hd);
+  return { parts, openings, H, t, floors };
+}
+
 /** Kollisions-Koerper eines Gebaeudes. */
 function buildingObstacles(b, out) {
   const y = heightAt(b.x, b.z);
   const box = (lx, lz, hw, hd, y0, h) => out.push({ t: 'box', x: b.x + lx * Math.cos(b.rot) - lz * Math.sin(b.rot),
     z: b.z + lx * Math.sin(b.rot) + lz * Math.cos(b.rot), hw, hd, rot: b.rot, y0, h });
   switch (b.type) {
-    case 'house': case 'house2':
-      box(0, 0, b.hw, b.hd, y - 1, b.h + 1 + Math.min(b.hw, b.hd) * 0.75); break;
-    case 'bunker': box(0, 0, b.hw, b.hd, y - 1, b.h + 1); break;
-    case 'shed': box(0, 0, b.hw, b.hd, y - 1, b.h + 1.4); break;
+    case 'house': case 'house2': case 'bunker': case 'shed': {
+      const bp = buildingParts(b);
+      for (const p of bp.parts) {
+        if (p.kind === 'rail') continue;
+        // Fundament/Waende reichen etwas in den Boden (kein Spalt am Hang)
+        const extra = p.kind === 'wall' && p.y - p.hy < 0.01 ? 0.6 : 0;
+        box(p.x, p.z, p.hx, p.hz, y + p.y - p.hy - extra, p.hy * 2 + extra);
+      }
+      // Dachgiebel ueber der Decke (blockiert Schuesse, nicht begehbar)
+      if (b.type === 'house' || b.type === 'house2') box(0, 0, b.hw * 0.7, b.hd * 0.6, y + bp.H + 0.15, Math.min(b.hw, b.hd) * 0.6);
+      break;
+    }
     case 'tower':
       for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
         const lx = sx * (b.hw - 0.2), lz = sz * (b.hd - 0.2);
@@ -381,12 +510,15 @@ export function lineOfSight(layout, ax, ay, az, bx, by, bz) {
 
 // ---------------------------------------------------------------- Bewegung
 /** Schiebt einen Kreis (Spieler/Gegner) aus Hindernissen heraus. Gibt [x, z] zurueck. */
+const HEAD_CLEAR = 1.8;
+const STEP_UP = 0.42;
 export function resolveCircle(layout, x, z, r, feetY) {
   for (const i of nearby(layout, x, z, r + 1)) {
     const o = layout.obstacles[i];
+    if (o.t !== 'sph' && o.y0 > feetY + HEAD_CLEAR) continue;   // liegt ueber dem Kopf (Decke, Tuersturz)
     if (o.t === 'cyl' || o.t === 'sph') {
       let rr = o.r;
-      if (o.t === 'cyl' && feetY > o.y0 + o.h - 0.3) continue;
+      if (o.t === 'cyl' && o.y0 + o.h - feetY < STEP_UP) continue;
       if (o.t === 'sph') {
         const dy = feetY + 0.5 - o.y;
         if (Math.abs(dy) >= o.r) continue;
@@ -401,7 +533,7 @@ export function resolveCircle(layout, x, z, r, feetY) {
         z = o.z + (dz / d) * min;
       }
     } else {
-      if (feetY > o.y0 + o.h - 0.3) continue;
+      if (o.y0 + o.h - feetY < STEP_UP) continue;          // niedrig genug -> draufsteigen (Stufen)
       const cs = Math.cos(o.rot), sn = Math.sin(o.rot);
       const rx = x - o.x, rz = z - o.z;
       let lx = rx * cs + rz * sn, lz = -rx * sn + rz * cs;
@@ -445,7 +577,7 @@ export function groundAt(layout, x, z, feetY, r = 0.3) {
       const d = Math.hypot(x - o.x, z - o.z);
       if (d < o.r) top = o.y + Math.sqrt(o.r * o.r - d * d);
     }
-    if (top > g && top <= feetY + 0.35) g = top;
+    if (top > g && top <= feetY + STEP_UP + 0.03) g = top;
   }
   return g;
 }
