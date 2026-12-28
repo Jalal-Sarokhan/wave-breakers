@@ -6,6 +6,10 @@ import * as C from '../../shared/config.js';
 import { heightAt, resolveCircle } from '../../shared/world.js';
 import { assets } from './assets.js';
 import { audio } from './audio.js';
+import { addJeepDetails, addBoatDetails, mudMaterial, Particles } from './vehiclefx.js';
+
+let FX = null;          // gemeinsamer Partikel-Pool (Staub, Rauch, Gischt)
+export function updateVehicleFx(dt) { FX?.update(dt); }
 
 const BASE = import.meta.env.BASE_URL;
 let M = null;
@@ -56,7 +60,7 @@ function tire() {
   return g;
 }
 
-export function makeJeep() {
+export function makeJeep(id = 0) {
   const m = mats();
   const root = new THREE.Group();
   const body = new THREE.Group();              // federt / neigt sich
@@ -112,8 +116,15 @@ export function makeJeep() {
     const t = tire(); pivot.add(t);
     wheels.push({ pivot, tire: t, front });
   }
-  root.traverse((o) => { if (o.isMesh) { o.castShadow = !o.material.transparent; o.receiveShadow = true; } });
-  return { root, body, wheels, steeringWheel: wheel };
+  const details = addJeepDetails(body, m, id);
+  // Lack mit Schmutz unten (eigenes Material pro Jeep)
+  const mud = mudMaterial(m.paint);
+  root.traverse((o) => {
+    if (!o.isMesh) return;
+    if (o.material === m.paint) o.material = mud;
+    o.castShadow = !o.material.transparent; o.receiveShadow = true;
+  });
+  return { root, body, wheels, steeringWheel: wheel, mud, ...details };
 }
 
 
@@ -144,6 +155,10 @@ function hullGeometry() {
   idx.push(base + 0, base + 1, base + 4, base + 1, base + 3, base + 4, base + 1, base + 2, base + 3);
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  // Unterwasserschiff dunkelrot (Antifouling), darueber grau
+  const col = [];
+  for (let i = 0; i < pos.length; i += 3) { const y = pos[i + 1]; if (y < -0.05) col.push(0.34, 0.12, 0.1); else col.push(1, 1, 1); }
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
   geo.setIndex(idx);
   geo.computeVertexNormals();
   return geo;
@@ -154,7 +169,7 @@ export function makeBoat() {
   const root = new THREE.Group();
   const body = new THREE.Group();
   root.add(body);
-  const hullMat = new THREE.MeshStandardMaterial({ color: 0x4b5358, roughness: 0.45, metalness: 0.2, side: THREE.DoubleSide });
+  const hullMat = new THREE.MeshStandardMaterial({ color: 0x4b5358, roughness: 0.45, metalness: 0.2, side: THREE.DoubleSide, vertexColors: true });
   const rubber = new THREE.MeshStandardMaterial({ color: 0x2c3034, roughness: 0.75 });
   const deckMat = new THREE.MeshStandardMaterial({ color: 0x3a3f42, roughness: 0.9 });
   body.add(new THREE.Mesh(hullGeometry(), hullMat));
@@ -193,8 +208,10 @@ export function makeBoat() {
   // Antenne + Reling vorne
   cyl(body, 0.008, 1.5, m.dark, -0.3, 1.5, -0.6);
   cyl(body, 0.02, 1.1, m.steel, 0, 0.85, 2.0, 0, Math.PI / 2);
+  const details = addBoatDetails(body, m, halfWidth);
+  const searchPos = new THREE.Object3D(); searchPos.position.set(0, 1.95, -1.4); body.add(searchPos);
   root.traverse((o) => { if (o.isMesh) { o.castShadow = !o.material.transparent; o.receiveShadow = true; } });
-  return { root, body, wheels: [], steeringWheel: wheel, prop, motor };
+  return { root, body, wheels: [], steeringWheel: wheel, prop, motor, headlightPos: searchPos, ...details };
 }
 
 /** Wellenhoehe (passt grob zum Wasser-Shader). */
@@ -237,8 +254,19 @@ export function boatStep(v, input, dt, t) {
   const w0 = waveAt(v.x + nfx * 1.8, v.z + nfz * 1.8, t), w1 = waveAt(v.x - nfx * 1.8, v.z - nfz * 1.8, t);
   const wl = waveAt(v.x + nfz * 0.9, v.z - nfx * 0.9, t), wr = waveAt(v.x - nfz * 0.9, v.z + nfx * 0.9, t);
   const plane = THREE.MathUtils.clamp(v.speed / B.maxSpeed, 0, 1);
-  v.y += (C.WATER_LEVEL + (w0 + w1) / 2 + 0.02 + plane * 0.12 - v.y) * Math.min(1, dt * 6);
-  v.pitch += (Math.atan2(w0 - w1, 3.6) + plane * 0.11 * (1 - plane * 0.4) - v.pitch) * Math.min(1, dt * 4);
+  // Auftrieb als gedaempfte Feder -> bei Tempo springt das Boot ueber Wellen und klatscht auf
+  v.vy ??= 0;
+  const target = C.WATER_LEVEL + (w0 + w1) / 2 + 0.02 + plane * 0.14;
+  if (v.y > target + 0.08) v.vy -= 9.81 * dt;                       // in der Luft
+  else v.vy += ((target - v.y) * 55 - v.vy * 6) * dt;              // im Wasser
+  const before = v.vy;
+  v.y += v.vy * dt;
+  if (v.y < target - 0.05 && before < -2.2) { v.slam = true; v.vy *= 0.3; }
+  // Gleitfahrt: zuerst hebt sich der Bug ("Buckel"), bei voller Fahrt liegt das Boot flacher
+  const hump = Math.sin(Math.min(1, Math.abs(v.speed) / 11) * Math.PI) * 0.15 + plane * 0.04;
+  // Wellen kippen das Boot staerker, je schneller es faehrt
+  const waveTilt = Math.atan2(w0 - w1, 3.6) * (1 + plane * 2.5);
+  v.pitch += (waveTilt + hump - v.vy * 0.015 - v.pitch) * Math.min(1, dt * 4);
   v.roll += (Math.atan2(wl - wr, 1.8) - v.steer * plane * 0.35 - v.roll) * Math.min(1, dt * 4);
   return v;
 }
@@ -247,11 +275,16 @@ const WAKE_GEO = new THREE.CircleGeometry(0.9, 12);
 
 // ---------------------------------------------------------------- Darstellung
 export class VehicleView {
+  static night = 0;
   constructor(scene, id, type = 'jeep') {
     this.id = id;
     this.type = type;
     this.T = C.vehicleType(type);
-    this.model = type === 'boat' ? makeBoat() : makeJeep();
+    this.model = type === 'boat' ? makeBoat() : makeJeep(id);
+    FX ||= new Particles(scene);
+    this.prevSpeed = 0; this.accel = 0; this.bounce = 0; this.bounceV = 0;
+    this.fxT = 0; this.input = null;
+    this.wheelY = [0.42, 0.42, 0.42, 0.42];
     this.wake = [];
     this.wakeT = 0;
     scene.add(this.model.root);
@@ -280,15 +313,68 @@ export class VehicleView {
     r.visible = !this.dead;
     r.position.set(s.x, s.y, s.z);
     r.rotation.set(0, s.yaw, 0);
-    this.model.body.rotation.set(-s.pitch, 0, s.roll);
+    // Traegheit: Nicken beim Gasgeben/Bremsen, Neigen in Kurven, Nachfedern
+    const acc = (s.speed - this.prevSpeed) / Math.max(dt, 1e-3);
+    this.prevSpeed = s.speed;
+    this.accel += (THREE.MathUtils.clamp(acc, -25, 25) - this.accel) * Math.min(1, dt * 6);
+    const steerNow = local ? local.steer : this.steer;
+    const lat = s.speed * s.speed * Math.tan(steerNow) / C.VEHICLE.wheelbase;     // Querbeschleunigung
+    this.bounceV += (-this.bounce * 140 - this.bounceV * 9) * dt;
+    this.bounce += this.bounceV * dt;
+    if (local?.landed) { this.bounceV -= local.landed; local.landed = 0; }
+    const isJeep = this.type !== 'boat';
+    if (isJeep) {
+      this.model.body.rotation.set(-s.pitch + this.accel * 0.006, 0, s.roll - THREE.MathUtils.clamp(lat, -14, 14) * 0.006);
+      this.model.body.position.y = this.bounce;
+      if (this.model.mud) this.model.mud.userData.uRootY.value = s.y;
+    } else this.model.body.rotation.set(-s.pitch, 0, s.roll);
     this.spin += (s.speed * dt) / 0.42;
-    for (const w of this.model.wheels) {
-      w.pivot.rotation.set(0, w.front ? (local ? local.steer : this.steer) : 0, 0);
+    // Raeder folgen einzeln dem Gelaende (Federweg begrenzt)
+    const cy = Math.cos(s.yaw), sy = Math.sin(s.yaw);
+    this.model.wheels.forEach((w, i) => {
+      w.pivot.rotation.set(0, w.front ? steerNow : 0, 0);
       w.tire.rotation.x = this.spin;
-      w.pivot.position.y = 0.42;
-    }
+      const lx = w.pivot.position.x, lz = w.pivot.position.z;
+      const wx = s.x + lx * cy + lz * sy, wz = s.z - lx * sy + lz * cy;
+      const target = THREE.MathUtils.clamp(heightAt(wx, wz) - s.y + 0.42 - (local?.air ? 0.12 : 0), 0.24, 0.62);
+      this.wheelY[i] += (target - this.wheelY[i]) * Math.min(1, dt * 18);
+      w.pivot.position.y = this.wheelY[i];
+    });
+    if (isJeep) this.updateJeepFx(dt, local);
     this.model.steeringWheel.rotation.z = -(local ? local.steer : this.steer) * 2.5;
     if (this.type === 'boat') this.updateBoat(dt, local);
+  }
+
+  updateJeepFx(dt, local) {
+    const s = this.s, M = this.model, night = VehicleView.night;
+    const braking = local ? (local.braking || false) : this.accel < -6 && Math.abs(s.speed) > 1;
+    M.lights.head.emissiveIntensity = 0.3 + night * 3.2;
+    M.lights.brake.emissiveIntensity = braking ? 2.4 : 0.15 + night * 0.6;
+    M.lights.reverse.emissiveIntensity = s.speed < -0.5 ? 1.8 : 0;
+    if (this.dead || !FX) return;
+    this.fxT -= dt;
+    if (this.fxT > 0) return;
+    this.fxT = 0.045;
+    const fx = Math.sin(s.yaw), fz = Math.cos(s.yaw), lx = Math.cos(s.yaw), lz = -Math.sin(s.yaw);
+    const sp = Math.abs(s.speed);
+    // Staub hinter den Hinterraedern (am Strand heller, sonst erdig)
+    if (sp > 3 && !(local?.air)) {
+      for (const side of [-1, 1]) {
+        if (Math.random() > 0.35 + sp / 40) continue;
+        const px = s.x - fx * 1.3 + lx * side * 0.85, pz = s.z - fz * 1.3 + lz * side * 0.85;
+        const sand = Math.hypot(px, pz) > C.ISLAND_RADIUS - 10;
+        FX.spawn(new THREE.Vector3(px, heightAt(px, pz) + 0.25, pz),
+          new THREE.Vector3(-fx * sp * 0.25 + (Math.random() - 0.5), 0.6 + Math.random() * 0.8, -fz * sp * 0.25 + (Math.random() - 0.5)),
+          { size: 0.7, grow: 3 + sp * 0.12, life: 1.4 + Math.random(), color: sand ? 0xd8c8a0 : 0x9a8a6a, opacity: Math.min(0.42, 0.12 + sp * 0.018), drag: 1.8 });
+      }
+    }
+    // Auspuffrauch (mehr bei Gas)
+    if (s.speed !== 0 || this.seats?.[0]) {
+      const ex = M.exhaust.getWorldPosition(new THREE.Vector3());
+      if (Math.random() < 0.35 + (local ? Math.abs(local.throttle || 0) * 0.5 : 0.1)) {
+        FX.spawn(ex, new THREE.Vector3(-fx * 0.6 + (Math.random() - 0.5) * 0.3, 0.35, -fz * 0.6), { size: 0.18, grow: 4, life: 1.1, color: 0x6a6a6a, opacity: 0.25, drag: 1 });
+      }
+    }
   }
 
   updateBoat(dt, local) {
@@ -301,6 +387,23 @@ export class VehicleView {
       this.model.body.rotation.x = -(Math.atan2(w0 - w1, 3.6) + s.pitch);
     } else this.model.body.position.y = 0;
     if (this.model.prop) this.model.prop.rotation.z += s.speed * dt * 3;
+    if (this.model.nav) {
+      const n = VehicleView.night;
+      this.model.nav.red.emissiveIntensity = 0.2 + n * 3; this.model.nav.green.emissiveIntensity = 0.2 + n * 3; this.model.nav.top.emissiveIntensity = 0.1 + n * 3;
+    }
+    // Gischt am Bug (seitlich weggespritzt), staerker bei Tempo und beim Aufklatschen
+    const sp = Math.abs(s.speed);
+    if (FX && !this.dead && (sp > 5 || local?.slam)) {
+      const fx = Math.sin(s.yaw), fz = Math.cos(s.yaw), lx = Math.cos(s.yaw), lz = -Math.sin(s.yaw);
+      const n = local?.slam ? 10 : sp > 11 ? 2 : 1;
+      for (let i = 0; i < n; i++) {
+        const side = Math.random() < 0.5 ? -1 : 1;
+        const p = new THREE.Vector3(s.x + fx * 1.5 + lx * side * 0.95, C.WATER_LEVEL + 0.15, s.z + fz * 1.5 + lz * side * 0.95);
+        FX.spawn(p, new THREE.Vector3(lx * side * (1.5 + sp * 0.15) - fx * 0.5, 1.5 + Math.random() * (local?.slam ? 3 : 1.5), lz * side * (1.5 + sp * 0.15) - fz * 0.5),
+          { size: 0.35, grow: 2.5, life: 0.8, color: 0xf2f6f8, opacity: 0.6, gravity: 7, drag: 0.6 });
+      }
+      if (local?.slam) { audio.play('land', 0.25, 0.2); local.slam = false; }
+    }
     if (this.model.motor) this.model.motor.rotation.y = -(local ? local.steer : this.steer) * 0.8;
     // Kielwasser / Gischt
     this.wakeT -= dt;
@@ -336,42 +439,77 @@ export class VehicleView {
 // ---------------------------------------------------------------- Fahrphysik (nur der Fahrer)
 export function driveStep(v, input, dt, layout) {
   const V = C.VEHICLE;
-  const fwd = Math.sign(v.speed);
-  // Gas / Bremse / Rueckwaerts
-  if (input.throttle > 0) v.speed += (v.speed < 0 ? V.brake : V.accel * (1 - Math.max(0, v.speed) / V.maxSpeed * 0.6)) * input.throttle * dt;
-  else if (input.throttle < 0) v.speed -= (v.speed > 0.5 ? V.brake : V.accel * 0.6) * -input.throttle * dt;
-  else v.speed -= fwd * Math.min(Math.abs(v.speed), V.drag * dt);
-  if (input.handbrake) v.speed -= fwd * Math.min(Math.abs(v.speed), V.brake * 1.2 * dt);
-  v.speed = THREE.MathUtils.clamp(v.speed, -V.maxReverse, V.maxSpeed);
-  // Lenkung: bei Tempo weniger Einschlag
-  const maxSteer = V.maxSteer * (1 - Math.min(0.6, Math.abs(v.speed) / V.maxSpeed * 0.6));
+  v.vx ??= Math.sin(v.yaw) * v.speed; v.vz ??= Math.cos(v.yaw) * v.speed; v.vy ??= 0;
+  let fx = Math.sin(v.yaw), fz = Math.cos(v.yaw);
+  const lx = Math.cos(v.yaw), lz = -Math.sin(v.yaw);           // lokal +X (links)
+  let fwd = v.vx * fx + v.vz * fz, lat = v.vx * lx + v.vz * lz;
+  const grounded = !v.air;
+  // Antrieb / Bremse (nur mit Bodenkontakt)
+  v.braking = false;
+  if (grounded) {
+    if (input.throttle > 0) {
+      if (fwd < -0.3) { fwd += V.brake * input.throttle * dt; v.braking = true; }
+      else fwd += V.accel * input.throttle * (1 - Math.max(0, fwd) / V.maxSpeed * 0.7) * dt;
+    } else if (input.throttle < 0) {
+      if (fwd > 0.3) { fwd -= V.brake * -input.throttle * dt; v.braking = true; }
+      else fwd -= V.accel * 0.6 * -input.throttle * dt;
+    } else fwd -= Math.sign(fwd) * Math.min(Math.abs(fwd), V.drag * dt);
+    if (input.handbrake) { fwd -= Math.sign(fwd) * Math.min(Math.abs(fwd), V.brake * 0.6 * dt); v.braking = true; }
+    // Hangabtrieb: bergauf langsamer, bergab schneller
+    fwd -= 9.81 * Math.sin(v.pitch) * 0.75 * dt;
+    // Seitenhaftung: normal fest, mit Handbremse rutscht das Heck (Driften)
+    const grip = input.handbrake ? 1.4 : 9;
+    lat *= Math.exp(-grip * dt);
+  }
+  fwd = THREE.MathUtils.clamp(fwd, -V.maxReverse, V.maxSpeed);
+  // Lenkung: bei Tempo weniger Einschlag; in der Luft keine Wirkung
+  const maxSteer = V.maxSteer * (1 - Math.min(0.6, Math.abs(fwd) / V.maxSpeed * 0.6));
   v.steer += (input.steer * maxSteer - v.steer) * Math.min(1, dt * 6);
-  v.yaw += (v.speed * Math.tan(v.steer) / V.wheelbase) * dt * (input.handbrake ? 1.5 : 1);
-  const sx = Math.sin(v.yaw), sz = Math.cos(v.yaw);
-  const nx = v.x + sx * v.speed * dt, nz = v.z + sz * v.speed * dt;
-  // kein tiefes Wasser
-  if (heightAt(nx, nz) < C.WATER_LEVEL - 0.5) { v.speed *= -0.2; return v; }
+  if (grounded) v.yaw += (fwd * Math.tan(v.steer) / V.wheelbase) * dt * (input.handbrake ? 1.6 : 1);
+  fx = Math.sin(v.yaw); fz = Math.cos(v.yaw);
+  const nlx = Math.cos(v.yaw), nlz = -Math.sin(v.yaw);
+  v.vx = fx * fwd + nlx * lat; v.vz = fz * fwd + nlz * lat;
+  v.skid = grounded ? Math.min(1, Math.abs(lat) / 6) : 0;
+  const nx = v.x + v.vx * dt, nz = v.z + v.vz * dt;
+  if (heightAt(nx, nz) < C.WATER_LEVEL - 0.5) { v.vx *= -0.2; v.vz *= -0.2; v.speed = 0; return v; }
   // Kollision: zwei Kreise (vorne/hinten)
   let x = nx, z = nz, hit = 0;
   for (const off of [1.15, -1.1]) {
-    const cx = x + sx * off, cz = z + sz * off;
+    const cx = x + fx * off, cz = z + fz * off;
     const [rx, rz] = resolveCircle(layout, cx, cz, 1.0, v.y + 0.45);
     hit = Math.max(hit, Math.hypot(rx - cx, rz - cz));
     x += rx - cx; z += rz - cz;
   }
   if (hit > 0.04) {
-    if (Math.abs(v.speed) > 6) audio.play('land', Math.min(1, Math.abs(v.speed) / 15));
-    v.speed *= hit > 0.25 ? -0.25 : 0.6;
+    if (Math.hypot(v.vx, v.vz) > 6) audio.play('land', Math.min(1, Math.hypot(v.vx, v.vz) / 15));
+    const k = hit > 0.25 ? -0.25 : 0.6;
+    v.vx *= k; v.vz *= k;
+    v.landed = (v.landed || 0) + 0.6;
   }
   v.x = x; v.z = z;
-  // Gelaende unter den vier Raedern -> Hoehe, Nicken, Rollen
-  const cx = Math.cos(v.yaw), cz = -Math.sin(v.yaw);   // lokal +X (links) in Welt
-  const h = (lx, lz) => heightAt(v.x + cx * lx + sx * lz, v.z + cz * lx + sz * lz);
+  v.speed = v.vx * fx + v.vz * fz;
+  // Gelaende unter den Raedern -> Hoehe, Nicken, Rollen; ueber Kuppen hebt er ab
+  const h = (llx, llz) => heightAt(v.x + nlx * llx + fx * llz, v.z + nlz * llx + fz * llz);
   const fl = h(0.86, 1.3), fr = h(-0.86, 1.3), bl = h(0.86, -1.2), br = h(-0.86, -1.2);
-  const ty = (fl + fr + bl + br) / 4;
-  v.y += (ty - v.y) * Math.min(1, dt * 12);
-  v.pitch += (Math.atan2((fl + fr) / 2 - (bl + br) / 2, 2.5) - v.pitch) * Math.min(1, dt * 10);
-  v.roll += (Math.atan2((fl + bl) / 2 - (fr + br) / 2, 1.72) - v.roll) * Math.min(1, dt * 10);
+  const ground = (fl + fr + bl + br) / 4;
+  if (!v.air) {
+    const vyTerrain = (ground - v.y) / Math.max(dt, 1e-3);
+    // Kuppe: Boden faellt schneller weg als die Schwerkraft zieht -> Sprung
+    if (vyTerrain < v.vy - 9.81 * dt * 2.2 && Math.abs(v.speed) > 9) v.air = true;
+    else { v.vy = vyTerrain; v.y = ground; }
+  }
+  if (v.air) {
+    v.vy -= 9.81 * dt;
+    v.y += v.vy * dt;
+    if (v.y <= ground) {
+      if (v.vy < -3) { audio.play('land', Math.min(0.9, -v.vy / 10)); v.landed = (v.landed || 0) + Math.min(2.5, -v.vy * 0.35); }
+      v.y = ground; v.vy = 0; v.air = false;
+    }
+  }
+  const k2 = Math.min(1, dt * (v.air ? 2 : 10));
+  v.pitch += (Math.atan2((fl + fr) / 2 - (bl + br) / 2, 2.5) - v.pitch) * k2;
+  v.roll += (Math.atan2((fl + bl) / 2 - (fr + br) / 2, 1.72) - v.roll) * k2;
+  v.throttle = input.throttle;
   return v;
 }
 
@@ -388,10 +526,18 @@ export class Engine {
     const g = ctx.createGain(); g.gain.value = 0;
     o1.connect(f); o2.connect(f); f.connect(g).connect(ctx.destination);
     o1.start(); o2.start();
-    Object.assign(this, { ctx, o1, o2, f, g });
+    // Reifenquietschen: gefiltertes Rauschen, Lautstaerke nach Rutschen
+    const nb = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate), nd = nb.getChannelData(0);
+    for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
+    const ns = ctx.createBufferSource(); ns.buffer = nb; ns.loop = true;
+    const nf = ctx.createBiquadFilter(); nf.type = 'bandpass'; nf.frequency.value = 1500; nf.Q.value = 3;
+    const skidG = ctx.createGain(); skidG.gain.value = 0;
+    ns.connect(nf).connect(skidG).connect(ctx.destination); ns.start();
+    Object.assign(this, { ctx, o1, o2, f, g, skidG });
   }
-  update(speed, throttle, boat = false) {
+  update(speed, throttle, boat = false, skid = 0) {
     if (!this.ctx) return;
+    this.skidG.gain.setTargetAtTime(audio.enabled && !boat ? Math.max(0, skid - 0.25) * 0.12 * Math.min(1, Math.abs(speed) / 6) : 0, this.ctx.currentTime, 0.05);
     const rpm = 0.25 + Math.min(1, Math.abs(speed) / (boat ? 17 : 21)) * 0.75 + Math.abs(throttle) * 0.12;
     const t = this.ctx.currentTime;
     const k = boat ? 1.7 : 1;                    // Aussenborder dreht hoeher

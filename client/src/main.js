@@ -8,7 +8,7 @@ import { loadAssets, assets } from './assets.js';
 import { makeRealSoldier } from './soldier.js';
 import { FirstPersonArms } from './fparms.js';
 import { makeGun } from './guns.js';
-import { VehicleView, driveStep, boatStep, Engine } from './vehicles.js';
+import { VehicleView, driveStep, boatStep, Engine, updateVehicleFx } from './vehicles.js';
 import { WeatherSystem, clockText } from './weather.js';
 import { initEffects, updateEffects, tracer, explosion, particles, rocket } from './effects.js';
 import { LocalPlayer } from './player.js';
@@ -71,6 +71,9 @@ game.vehicles = new Map();      // id -> VehicleView
 game.myVeh = null;              // { id, seat } wenn ich im Jeep sitze
 const drive = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, speed: 0, steer: 0 };
 const engine = new Engine();
+// Scheinwerfer fuer das eigene Fahrzeug (immer vorhanden -> keine Shader-Neuuebersetzung)
+const headLight = new THREE.SpotLight(0xfff0d0, 0, 70, 0.48, 0.5, 1.2);
+scene.add(headLight, headLight.target);
 game.drive = drive;
 let exitGuard = 0;
 let driveInput = { throttle: 0, steer: 0, handbrake: false };
@@ -501,7 +504,7 @@ function setMyVehicle(m) {
   const view = m && game.vehicles.get(m.id);
   if (m && view) {
     if (m.seat === 0) {
-      Object.assign(drive, view.s, { steer: 0, vx: 0, vz: 0 });
+      Object.assign(drive, view.s, { steer: 0, vx: 0, vz: 0, vy: 0, air: false, landed: 0, slam: false });
       player.yaw = drive.yaw + Math.PI; player.pitch = -0.12;
       hud.notify(view.type === 'boat' ? 'W/S Gas/Rückwärts · A/D steuern · Leertaste bremsen · F aussteigen'
         : 'W/S Gas/Bremse · A/D lenken · Leertaste Handbremse · F aussteigen', 3);
@@ -954,7 +957,7 @@ function frame() {
   if (inVeh) {
     const seat = inVeh.seatWorld(game.myVeh.seat);
     player.pos.set(seat.x, seat.y - 0.18, seat.z);
-    engine.update(driver ? drive.speed : inVeh.s.speed, driver ? driveInput.throttle : 0, inVeh.type === 'boat');
+    engine.update(driver ? drive.speed : inVeh.s.speed, driver ? driveInput.throttle : 0, inVeh.type === 'boat', driver ? drive.skid || 0 : 0);
   }
   weapons.update(dt, game.firing && controls && !driver, game.aiming && controls && !driver, alive && !driver);
   const fpVisible = alive && player.view === 'first' && !weapons.scoped && !driver;
@@ -1018,6 +1021,15 @@ function frame() {
   updateEnemies(dt);
   updatePickups(dt, t);
   const env = weather.update(dt, t);
+  VehicleView.night = env.night;
+  updateVehicleFx(dt);
+  // Scheinwerfer/Suchscheinwerfer nachts, wenn ich im Fahrzeug sitze
+  if (inVeh && env.night > 0.2 && !inVeh.dead && inVeh.model.headlightPos) {
+    inVeh.model.headlightPos.getWorldPosition(headLight.position);
+    const f = new THREE.Vector3(Math.sin(inVeh.s.yaw), -0.12, Math.cos(inVeh.s.yaw));
+    headLight.target.position.copy(headLight.position).addScaledVector(f, 20);
+    headLight.intensity = 110 * env.night;
+  } else headLight.intensity = 0;
   world.update(t, focus);
 
   // Wiederbeleben-Hinweis
