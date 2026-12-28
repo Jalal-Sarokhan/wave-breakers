@@ -703,6 +703,7 @@ function clearWorldObjects() {
 
 // ================================================================ Spielstart / -ende
 let localModel = null;
+if (window.wb) Object.defineProperty(game, 'localModel', { get: () => localModel });
 function startPlaying() {
   clearWorldObjects();
   game.state = 'PLAYING';
@@ -848,6 +849,37 @@ const canAct = () => game.state === 'PLAYING' && !game.me.downed && !game.me.dea
 let lastNow = performance.now(), elapsed = 0;
 let sendAcc = 0, hudAcc = 0, spectate = null;
 
+// ---------------------------------------------------------------- Sitzhaltung im Fahrzeug
+const SEAT_FEET = {
+  jeep: [[0.16, -0.2, 0.5], [-0.16, -0.2, 0.5]],
+  bike: [[0.21, -0.38, 0.14], [-0.21, -0.38, 0.14]],
+  bike1: [[0.2, -0.3, 0.14], [-0.2, -0.3, 0.14]],
+  boat: [[0.16, -0.3, 0.45], [-0.16, -0.3, 0.45]],
+};
+const _q = new THREE.Quaternion(), _v = new THREE.Vector3();
+/** Pose fuer einen Sitzenden: Position, Ausrichtung (oder null = eigene Blickrichtung), Optionen fuer animate */
+function seatPose(view, seat) {
+  const type = view.type, drive = seat === 0, M = view.model;
+  const pos = view.seatWorld(seat).add(_v.set(0, -0.18, 0));
+  const opts = { drive, sitH: 0.26, lean: 0.05, feet: SEAT_FEET[type === 'bike' && seat === 1 ? 'bike1' : type] || SEAT_FEET.jeep, kneeOut: type === 'bike' ? 0.35 : 0.2 };
+  if (type === 'bike') opts.lean = drive ? 0.3 : 0.15;
+  if (drive && M.steeringWheel) {
+    M.root.updateMatrixWorld(true);
+    if (type === 'bike') opts.hands = [M.steeringWheel.localToWorld(new THREE.Vector3(0.36, 0.2, -0.12)), M.steeringWheel.localToWorld(new THREE.Vector3(-0.36, 0.2, -0.12))];
+    else {
+      const c = M.steeringWheel.getWorldPosition(new THREE.Vector3());
+      const right = new THREE.Vector3(1, 0, 0).applyQuaternion(M.body.getWorldQuaternion(_q));
+      opts.hands = [c.clone().addScaledVector(right, 0.17), c.clone().addScaledVector(right, -0.17)];
+    }
+  }
+  const quat = drive || type === 'bike' ? M.body.getWorldQuaternion(new THREE.Quaternion()) : null;
+  return { pos, quat, opts };
+}
+function vehicleOf(id) {
+  for (const v of game.vehicles.values()) { const s = v.seats.indexOf(id); if (s >= 0 && !v.dead) return [v, s]; }
+  return null;
+}
+
 function updateRemotes(dt) {
   const t = Math.min(1, dt * 12);
   for (const r of game.remotes.values()) {
@@ -865,7 +897,13 @@ function updateRemotes(dt) {
     root.visible = !r.dead;
     root.position.copy(r.pos);
     root.rotation.set(0, r.yaw + Math.PI, 0);
-    if (r.downed) {
+    const rv = !r.downed && !r.dead && vehicleOf(r.id);
+    if (rv) {
+      const sp = seatPose(rv[0], rv[1]);
+      root.position.copy(sp.pos);
+      if (sp.quat) root.quaternion.copy(sp.quat);
+      r.model.animate(dt, 0, sp.quat ? 0 : r.pitch, 'sit', false, 0, sp.opts);
+    } else if (r.downed) {
       r.model.animate(dt, 0, 0, 'prone');
       r.model.body.rotation.x = -Math.PI / 2 + 0.1;
       r.model.body.position.set(0, 0.3, 0.8);
@@ -1051,7 +1089,12 @@ function frame() {
     localModel.root.position.copy(player.pos);
     localModel.root.rotation.set(0, player.yaw + Math.PI, 0);
     if (climbing) localModel.root.rotation.set(0, player.ladderYaw + Math.PI, 0);
-    localModel.animate(dt, player.speedNow, player.pitch, me.downed ? 'prone' : climbing ? 'climb' : swim ? (player.underwater ? 'dive' : 'swim') : player.stance, false,
+    const mySeat = inVeh && !me.downed ? seatPose(inVeh, game.myVeh.seat) : null;
+    if (mySeat) {
+      localModel.root.position.copy(mySeat.pos);
+      if (mySeat.quat) localModel.root.quaternion.copy(mySeat.quat);
+      localModel.animate(dt, 0, mySeat.quat ? 0 : player.pitch, 'sit', false, 0, mySeat.opts);
+    } else localModel.animate(dt, player.speedNow, player.pitch, me.downed ? 'prone' : climbing ? 'climb' : swim ? (player.underwater ? 'dive' : 'swim') : player.stance, false,
       Math.atan2(player.vel.x, player.vel.y) - (player.yaw + Math.PI));
   }
 

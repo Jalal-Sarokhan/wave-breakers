@@ -187,6 +187,7 @@ export function makeRealSoldier(opts = {}) {
   };
   const hipsRestY = B.hips.position.y;
 
+
   // Animationen
   const mixer = new THREE.AnimationMixer(char);
   const clip = (n) => assets.soldier.animations.find((a) => a.name === n);
@@ -256,7 +257,8 @@ export function makeRealSoldier(opts = {}) {
 
   return {
     root, body, muzzle, head: B.head, arms: rifleHolder, spine: B.spine, setWeapon,
-    animate(dt, speed, aimPitch = 0, stance = 'stand', dead = false, moveAngle = 0) {
+    animate(dt, speed, aimPitch = 0, stance = 'stand', dead = false, moveAngle = 0, seat = null) {
+      const sit = !dead && stance === 'sit' && seat;
       state.speed += (speed - state.speed) * Math.min(1, dt * 8);
       // Laufrichtung relativ zur Blickrichtung: Beine laufen dorthin, Oberkoerper bleibt beim Ziel
       let want = dead || state.speed < 0.6 ? 0 : Math.atan2(Math.sin(moveAngle), Math.cos(moveAngle));
@@ -267,28 +269,36 @@ export function makeRealSoldier(opts = {}) {
       const swim = !dead && (stance === 'swim' || stance === 'dive');
       const climb = !dead && stance === 'climb';
       if (climb) state.climbT = (state.climbT || 0) + dt * 4.2;
-      blendTo(dt, dead || swim || climb ? 0 : state.speed);
+      blendTo(dt, dead || swim || climb || sit ? 0 : state.speed);
       mixer.update(dt);
       const crouch = stance === 'crouch';
       // Schwimmen: 0 = Wassertreten (aufrecht), 1 = Kraulen (waagerecht)
       const swimK = state.swimK = THREE.MathUtils.lerp(state.swimK || 0, swim ? Math.min(1, state.speed / 1.4) : 0, Math.min(1, dt * 3));
       if (swim) state.swimT = (state.swimT || 0) + dt * (1.6 + Math.min(3, state.speed) * 0.9);
-      rifleHolder.visible = !swim && !climb;
+      rifleHolder.visible = !swim && !climb && !(sit && seat.drive);
       if (stance === 'prone') { body.rotation.x = Math.PI / 2 - 0.05; body.position.set(0, 0.25, -0.9); }
       else if (swim) {
         body.rotation.x = THREE.MathUtils.lerp(0.22, Math.PI / 2 - 0.22, swimK) + (stance === 'dive' ? 0.3 * swimK : 0);
         body.position.set(0, THREE.MathUtils.lerp(0, 1.2, swimK) + Math.sin(state.swimT * 2) * 0.03, THREE.MathUtils.lerp(0, -0.85, swimK));
       }
+      else if (sit) { body.rotation.x = seat.lean || 0; body.position.set(0, 0, 0); }
       else { body.rotation.x = 0; body.position.set(0, 0, 0); }
       // Haltung: geduckt -> Huefte runter, Beine per IK auf den Boden
       B.hips.position.y = hipsRestY * (crouch ? 0.66 : 1);
+      if (sit) {
+        // Huefte auf die Sitzflaeche setzen (Achsen des Skeletts sind gedreht -> ueber Weltkoordinaten)
+        char.updateMatrixWorld(true);
+        const hp = body.worldToLocal(B.hips.getWorldPosition(new THREE.Vector3()));
+        hp.y = seat.sitH; hp.z -= 0.08;
+        B.hips.position.copy(B.hips.parent.worldToLocal(body.localToWorld(hp)));
+      }
       // Gewehr-Kolben in der RECHTEN Schulter (Blick +Z -> rechts = -X), Richtung Ziel geneigt.
       // Beim Rennen: Gewehr gesenkt und schraeg vor dem Koerper ("low ready").
       const run = weights.run;
-      const sy = crouch ? 1.06 : 1.4;
+      const sy = sit ? seat.sitH + 0.42 : crouch ? 1.06 : 1.4;
       if (!dead) rifleHolder.position.set(-0.15 + run * 0.05, sy - run * 0.14, 0.04 + run * 0.06);
       if (!dead) rifleHolder.rotation.set(-THREE.MathUtils.clamp(aimPitch, -0.9, 0.9) * (1 - run) + run * 0.55, 0.05 + run * 0.45, run * 0.25);
-      if (!dead && !swim && !climb && B.spine) B.spine.rotation.x += -aimPitch * 0.3;
+      if (!dead && !swim && !climb && !(sit && seat.drive) && B.spine) B.spine.rotation.x += -aimPitch * 0.3;
       // Unterkoerper drehen, Wirbelsaeule gegendrehen
       char.rotation.y = Math.PI + state.twist;
       char.updateMatrixWorld(true);
@@ -334,6 +344,13 @@ export function makeRealSoldier(opts = {}) {
       }
       char.updateMatrixWorld(true);
       rifleHolder.updateMatrixWorld(true);
+      if (sit) {
+        // sitzen: Fuesse in den Fussraum bzw. auf die Rasten, Knie nach vorne-oben
+        for (const [up, leg, foot, k, sx] of [[B.rUp, B.rLeg, B.rFoot, 1, -1], [B.lUp, B.lLeg, B.lFoot, 0, 1]]) {
+          const f = seat.feet[k];
+          solveIK(up, leg, foot, body.localToWorld(tmpT.set(f[0], f[1], f[2])).clone(), body.localToWorld(tmpP.set(sx * (seat.kneeOut || 0.2), seat.sitH + 0.5, 1.4)).clone());
+        }
+      }
       if (crouch) {
         for (const [up, leg, foot, sx] of [[B.rUp, B.rLeg, B.rFoot, -1], [B.lUp, B.lLeg, B.lFoot, 1]]) {
           body.localToWorld(tmpT.set(sx * 0.13, 0.1, sx > 0 ? 0.15 : -0.25));
@@ -341,7 +358,12 @@ export function makeRealSoldier(opts = {}) {
           solveIK(up, leg, foot, tmpT.clone(), tmpP.clone());
         }
       }
-      if (climb) {
+      if (sit && seat.drive && seat.hands) {
+        // Haende am Lenkrad / Lenker
+        for (const [up, fore, hand, k, sx] of [[B.rArm, B.rFore, B.rHand, 1, -1], [B.lArm, B.lFore, B.lHand, 0, 1]]) {
+          solveIK(up, fore, hand, seat.hands[k].clone(), body.localToWorld(tmpP.set(sx * 0.7, seat.sitH + 0.1, -0.1)).clone());
+        }
+      } else if (climb) {
         // Haende greifen abwechselnd die Sprossen vor dem Gesicht
         for (const [up, fore, hand, sx, ph] of [[B.rArm, B.rFore, B.rHand, -1, Math.PI], [B.lArm, B.lFore, B.lHand, 1, 0]]) {
           const yy = 1.55 + 0.22 * Math.sin(state.climbT + ph);
