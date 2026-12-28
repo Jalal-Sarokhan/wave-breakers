@@ -6,6 +6,7 @@ import { createRenderer, buildWorld } from './scene.js';
 import { makeSoldier, makeHpBar, makeNameTag } from './models.js';
 import { loadAssets, assets } from './assets.js';
 import { makeRealSoldier } from './soldier.js';
+import { FirstPersonArms } from './fparms.js';
 import { initEffects, updateEffects, tracer, explosion, particles, rocket } from './effects.js';
 import { LocalPlayer } from './player.js';
 import { Weapons } from './weapons.js';
@@ -26,7 +27,7 @@ const touchMode = isTouchDevice();
 if (touchMode) document.body.classList.add('touch');
 const renderer = createRenderer($('game'), touchMode);
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(C.FOV_NORMAL, window.innerWidth / window.innerHeight, 0.05, 1500);
+const camera = new THREE.PerspectiveCamera(C.FOV_NORMAL, window.innerWidth / window.innerHeight, 0.06, 2000);
 scene.add(camera);
 // ---- echte Modelle laden (mit Fortschrittsanzeige), sonst einfache Ersatz-Grafik
 const bootText = $('loading').querySelector('h2');
@@ -42,6 +43,7 @@ bootText.textContent = 'Verbinde …';
 $('loading').classList.add('hidden');
 $('menu').classList.remove('hidden');
 const makeFigure = (o) => (realAssets ? makeRealSoldier(o) : makeSoldier(o));
+const fpArms = new FirstPersonArms(scene);
 const world = buildWorld(scene, layout, { low: touchMode, assets: realAssets, renderer });
 initEffects(scene);
 const hud = new HUD();
@@ -59,6 +61,7 @@ const player = new LocalPlayer(camera, layout);
 game.player = player;
 const weapons = new Weapons(game);
 game.weapons = weapons;
+game.fpArms = fpArms;
 
 // Handy-Steuerung (nur auf Touch-Geraeten sichtbar)
 const touch = new TouchControls({
@@ -528,6 +531,7 @@ function startPlaying() {
   if (localModel) scene.remove(localModel.root);
   const mine = game.room?.players.find((p) => p.id === game.myId);
   localModel = makeFigure({ body: mine?.color ?? 0x3fa9f5, player: true, gunLen: 0.7 });
+  if (realAssets) fpArms.build(mine?.color ?? 0x3fa9f5);
   scene.add(localModel.root);
   hud.show(true);
   hud.countdown('');
@@ -743,7 +747,8 @@ function frame() {
 
   if (game.state !== 'PLAYING') {
     menuAngle += dt * 0.05;
-    camera.position.set(Math.cos(menuAngle) * 95, 38, Math.sin(menuAngle) * 95);
+    camera.position.set(Math.cos(menuAngle) * 175, 70, Math.sin(menuAngle) * 175);
+    if (fpArms.rig) fpArms.rig.visible = false;
     camera.lookAt(0, 2, 0);
     world.update(t, { x: 0, y: 0, z: 0 });
     if (localModel) localModel.root.visible = false;
@@ -758,6 +763,7 @@ function frame() {
   player.aiming = game.aiming && alive;
   player.update(dt, controls && alive);
   weapons.update(dt, game.firing && controls, game.aiming && controls, alive);
+  const fpVisible = alive && player.view === 'first' && !weapons.scoped;
 
   let focus;
   if (me.dead) {
@@ -779,6 +785,8 @@ function frame() {
   const spec = weapons.spec;
   const fov = THREE.MathUtils.lerp(C.FOV_NORMAL, spec.scope ? C.FOV_SCOPE : C.FOV_AIM, weapons.aim) + (player.sprinting ? 6 : 0);
   if (Math.abs(camera.fov - fov) > 0.05) { camera.fov += (fov - camera.fov) * Math.min(1, dt * 14); camera.updateProjectionMatrix(); }
+
+  fpArms.update(dt, camera, player.yaw, weapons, fpVisible);
 
   // eigene Figur (nur in 3rd-Person sichtbar)
   if (localModel) {

@@ -11,11 +11,11 @@ export const SNAPSHOT_RATE = 15;      // Zustands-Updates an die Clients pro Sek
 export const CLIENT_SEND_RATE = 20;   // Spieler-Position an den Server pro Sekunde
 
 // ---------- Insel / Welt ----------
-export const ISLAND_RADIUS = 70;
+export const ISLAND_RADIUS = 130;
 export const WATER_LEVEL = -0.35;
 export const WORLD_SEED = 7;
-export const NUM_TREES = 115;
-export const TREE_MIN_SPACING = 7.0;
+export const NUM_TREES = 380;
+export const TREE_MIN_SPACING = 6.5;
 export const SPAWN_CLEAR_RADIUS = 9.0;
 
 // ---------- Spieler ----------

@@ -15,18 +15,70 @@ export function mulberry32(seed) {
   };
 }
 
-// ---------------------------------------------------------------- Gelaende
-// Haeuser: x, z, Drehung (Grad), Wandfarbe, Dachfarbe
-export const HOUSES = [
-  { x: 24, z: 12, rot: 18, wall: 0xf3ece0, roof: 0xa8432f },
-  { x: -28, z: -16, rot: -35, wall: 0xe6ded2, roof: 0x4a6b8a },
-];
-export const HOUSE_HW = 4.2;   // halbe Breite
-export const HOUSE_HD = 3.2;   // halbe Tiefe
-export const HOUSE_H = 3.4;    // Wandhoehe
+// ---------------------------------------------------------------- Gebaeude
+// Feste, fuer alle gleiche Liste (Seed 42). Typen:
+//   house (1 Stock), house2 (2 Stoecke), bunker, tower (Wachturm), shed (Wellblech-Huette),
+//   wall (Mauerstueck), sandbags (Sandsack-Stellung)
+// rot = Radiant; lokal -> Welt: wx = x + lx*cos - lz*sin, wz = z + lx*sin + lz*cos
+const VILLAGES = [[52, 38], [-62, -34], [14, -86], [-44, 78], [92, -42], [-98, 30]];
+const OUTPOSTS = [[78, 88], [-30, -105], [105, 12], [-85, -78]];
+
+function makeBuildings() {
+  const rng = mulberry32(42);
+  const R = C.ISLAND_RADIUS;
+  const list = [];
+  const free = (x, z, rad) => Math.hypot(x, z) < R - 14 && Math.hypot(x, z) > 16 &&
+    list.every((b) => Math.hypot(b.x - x, b.z - z) > rad + b.rad + 1.5);
+  const add = (b) => { b.rad = Math.max(b.hw, b.hd) * 1.15; if (free(b.x, b.z, b.rad)) { list.push(b); return true; } return false; };
+  const styles = ['brick', 'plaster', 'plaster', 'brick'];
+  const roofs = [0xa8432f, 0x8a3a2a, 0x5a5048, 0x9a5a3a];
+
+  VILLAGES.forEach(([vx, vz], vi) => {
+    const n = 4 + Math.floor(rng() * 2);
+    for (let i = 0; i < n * 3 && list.filter((b) => b.village === vi).length < n; i++) {
+      const a = rng() * Math.PI * 2, d = 9 + rng() * 9;
+      const x = vx + Math.cos(a) * d, z = vz + Math.sin(a) * d;
+      const two = rng() < 0.3;
+      add({ type: two ? 'house2' : 'house', village: vi, x, z, rot: -a + Math.PI / 2 + (rng() - 0.5) * 0.4,
+        hw: two ? 4.4 : 3.6 + rng() * 1.2, hd: two ? 3.4 : 3 + rng() * 0.8, h: two ? 6.2 : 3.3,
+        style: styles[(vi + i) % styles.length], roof: roofs[Math.floor(rng() * roofs.length)] });
+    }
+    for (let i = 0; i < 6; i++) {
+      const a = rng() * Math.PI * 2, d = 5 + rng() * 22;
+      if (add({ type: 'shed', village: vi, x: vx + Math.cos(a) * d, z: vz + Math.sin(a) * d, rot: rng() * 6, hw: 2.2, hd: 1.8, h: 2.6 })) break;
+    }
+    for (let i = 0; i < 3; i++) {
+      const a = rng() * Math.PI * 2, d = 20 + rng() * 6;
+      add({ type: 'wall', x: vx + Math.cos(a) * d, z: vz + Math.sin(a) * d, rot: -a, hw: 2.5 + rng() * 2, hd: 0.25, h: 1.35 });
+    }
+  });
+  OUTPOSTS.forEach(([ox, oz]) => {
+    const rot = Math.atan2(ox, oz) + Math.PI;
+    add({ type: 'bunker', x: ox, z: oz, rot, hw: 3.2, hd: 2.5, h: 2.4 });
+    add({ type: 'tower', x: ox + 9 * Math.cos(rot), z: oz - 9 * Math.sin(rot), rot, hw: 1.6, hd: 1.6, h: 6 });
+    for (const off of [-1, 1]) {
+      add({ type: 'sandbags', x: ox + off * 7 * Math.sin(rot) + 5 * Math.cos(rot), z: oz + off * 7 * Math.cos(rot) - 5 * Math.sin(rot),
+        rot: rot + off * 0.5, hw: 2.4, hd: 0.45, h: 1.05 });
+    }
+  });
+  // verstreute Deckung
+  for (let i = 0; i < 40 && list.length < 70; i++) {
+    const r = 22 + rng() * (R - 40), a = rng() * Math.PI * 2;
+    const x = r * Math.cos(a), z = r * Math.sin(a);
+    const roll = rng();
+    if (roll < 0.35) add({ type: 'sandbags', x, z, rot: rng() * 6, hw: 2.2, hd: 0.45, h: 1.05 });
+    else if (roll < 0.65) add({ type: 'wall', x, z, rot: rng() * 6, hw: 2 + rng() * 2.5, hd: 0.25, h: 1.2 + rng() * 0.6 });
+    else if (roll < 0.8) add({ type: 'tower', x, z, rot: rng() * 6, hw: 1.6, hd: 1.6, h: 6 });
+    else add({ type: 'shed', x, z, rot: rng() * 6, hw: 2.2, hd: 1.8, h: 2.6 });
+  }
+  return list;
+}
+export const BUILDINGS = makeBuildings();
+const FLATTENED = new Set(['house', 'house2', 'bunker', 'shed', 'tower']);
 
 // eingeebnete Bereiche: x, z, innen, aussen
-const FLAT = [[0, 0, 7, 15], ...HOUSES.map((h) => [h.x, h.z, 7.5, 14])];
+const FLAT = [[0, 0, 7, 15], ...BUILDINGS.filter((b) => FLATTENED.has(b.type))
+  .map((b) => [b.x, b.z, Math.max(b.hw, b.hd) + 2.5, Math.max(b.hw, b.hd) + 9])];
 
 const smooth = (e0, e1, x) => {
   let t = (x - e0) / (e1 - e0);
@@ -75,22 +127,19 @@ export function buildLayout(seed = C.WORLD_SEED) {
   const crates = [];
   const barrels = [];
 
-  for (const h of HOUSES) {
-    obstacles.push({ t: 'box', x: h.x, z: h.z, hw: HOUSE_HW, hd: HOUSE_HD, rot: (h.rot * Math.PI) / 180,
-      y0: heightAt(h.x, h.z) - 1, h: HOUSE_H + 2.6 });
-  }
+  for (const b of BUILDINGS) buildingObstacles(b, obstacles);
 
   const crateSpots = [];
-  for (const h of HOUSES) {
-    const a = (h.rot * Math.PI) / 180;
-    const local = (lx, lz) => [h.x + lx * Math.cos(a) - lz * Math.sin(a), h.z + lx * Math.sin(a) + lz * Math.cos(a)];
-    for (const [lx, lz, stack] of [[5.6, -2.5, true], [-5.8, 1.5, false], [2.5, 5.0, false]]) {
-      const [x, z] = local(lx, lz);
-      crateSpots.push([x, z, stack]);
-    }
-    for (const [lx, lz] of [[-5.6, -2.6], [-6.3, -1.8]]) barrels.push(local(lx, lz));
+  for (const b of BUILDINGS) {
+    if (!['house', 'house2', 'bunker', 'shed'].includes(b.type)) continue;
+    const local = (lx, lz) => [b.x + lx * Math.cos(b.rot) - lz * Math.sin(b.rot), b.z + lx * Math.sin(b.rot) + lz * Math.cos(b.rot)];
+    const ox = b.hw + 1.3, oz = b.hd + 1.3;
+    if (rng() < 0.75) crateSpots.push([...local(ox, -b.hd * 0.5), rng() < 0.4]);
+    if (rng() < 0.5) crateSpots.push([...local(-ox, b.hd * 0.3), false]);
+    if (rng() < 0.6) barrels.push(local(-ox + 0.2, -oz + 0.6));
+    if (rng() < 0.35) barrels.push(local(-ox - 0.6, -oz + 1.3));
   }
-  for (let i = 0; i < 12; i++) {
+  for (let i = 0; i < 34; i++) {
     const r = 16 + rng() * (R - 26);
     const a = rng() * Math.PI * 2;
     crateSpots.push([r * Math.cos(a), r * Math.sin(a), rng() < 0.3]);
@@ -114,7 +163,7 @@ export function buildLayout(seed = C.WORLD_SEED) {
       const a = rng() * Math.PI * 2;
       const x = r * Math.cos(a), z = r * Math.sin(a);
       if (x * x + z * z < minClear2) continue;
-      if (HOUSES.some((h) => (x - h.x) ** 2 + (z - h.z) ** 2 < 81)) continue;
+      if (BUILDINGS.some((b) => (x - b.x) ** 2 + (z - b.z) ** 2 < (b.rad + 4.5) ** 2)) continue;
       if (checkSpacing && placed.some(([px, pz]) => (x - px) ** 2 + (z - pz) ** 2 < spacing2)) continue;
       return [x, z];
     }
@@ -146,18 +195,42 @@ export function buildLayout(seed = C.WORLD_SEED) {
       }
     }
   }
-  for (let i = 0; i < 40; i++) {
+  for (let i = 0; i < 120; i++) {
     const spot = findSpot((C.SPAWN_CLEAR_RADIUS * 0.6) ** 2, false);
     if (spot) bushes.push({ x: spot[0], z: spot[1], y: heightAt(spot[0], spot[1]), s: 0.7 + rng() * 0.6 });
   }
 
   const grid = buildGrid(obstacles);
-  return { obstacles, trees, rocks, bushes, crates, barrels, houses: HOUSES, grid };
+  return { obstacles, trees, rocks, bushes, crates, barrels, buildings: BUILDINGS, grid };
+}
+
+/** Kollisions-Koerper eines Gebaeudes. */
+function buildingObstacles(b, out) {
+  const y = heightAt(b.x, b.z);
+  const box = (lx, lz, hw, hd, y0, h) => out.push({ t: 'box', x: b.x + lx * Math.cos(b.rot) - lz * Math.sin(b.rot),
+    z: b.z + lx * Math.sin(b.rot) + lz * Math.cos(b.rot), hw, hd, rot: b.rot, y0, h });
+  switch (b.type) {
+    case 'house': case 'house2':
+      box(0, 0, b.hw, b.hd, y - 1, b.h + 1 + Math.min(b.hw, b.hd) * 0.75); break;
+    case 'bunker': box(0, 0, b.hw, b.hd, y - 1, b.h + 1); break;
+    case 'shed': box(0, 0, b.hw, b.hd, y - 1, b.h + 1.4); break;
+    case 'tower':
+      for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+        const lx = sx * (b.hw - 0.2), lz = sz * (b.hd - 0.2);
+        out.push({ t: 'cyl', x: b.x + lx * Math.cos(b.rot) - lz * Math.sin(b.rot), z: b.z + lx * Math.sin(b.rot) + lz * Math.cos(b.rot),
+          r: 0.18, y0: y - 0.5, h: b.h + 0.5 });
+      }
+      box(0, 0, b.hw + 0.2, b.hd + 0.2, y + 4.4, 1.3);     // Plattform mit Bruestung
+      break;
+    case 'wall': box(0, 0, b.hw, b.hd, heightAt(b.x, b.z) - 0.6, b.h + 0.6); break;
+    case 'sandbags': box(0, 0, b.hw, b.hd, heightAt(b.x, b.z) - 0.5, b.h + 0.5); break;
+    default: break;
+  }
 }
 
 // ---------------------------------------------------------------- Raster (schnellere Suche)
 const CELL = 8;
-const OFF = 100;
+const OFF = 200;
 function cellKey(ix, iz) { return ix * 1000 + iz; }
 function buildGrid(obstacles) {
   const map = new Map();

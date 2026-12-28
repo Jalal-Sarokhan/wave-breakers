@@ -24,7 +24,7 @@ export async function loadAssets(onProgress = () => {}, { low = false } = {}) {
     return t;
   });
 
-  const [soldier, rifle, ammo, barrel, rock7, rock9, grass, grassN, sand, sandN, rock, rockN] = await Promise.all([
+  const [soldier, rifle, ammo, barrel, rock7, rock9, grass, grassN, sand, sandN, rock, rockN, cliff, snow] = await Promise.all([
     loadModel('Soldier.glb'),
     loadModel('bolt_action_rifle_7_62/bolt_action_rifle_7_62.gltf'),
     loadModel('ammo_box/ammo_box.gltf'),
@@ -34,6 +34,7 @@ export async function loadAssets(onProgress = () => {}, { low = false } = {}) {
     loadTex('grass_diff.jpg'), loadTex('grass_nor.jpg', false),
     loadTex('sand_diff.jpg'), loadTex('sand_nor.jpg', false),
     loadTex('rock_diff.jpg'), loadTex('rock_nor.jpg', false),
+    loadTex('cliff_diff.jpg'), loadTex('snow_diff.jpg'),
   ]);
 
   assets.soldier = soldier;           // .scene + .animations (Idle, Run, TPose, Walk)
@@ -41,7 +42,7 @@ export async function loadAssets(onProgress = () => {}, { low = false } = {}) {
   assets.ammo = prepProp(ammo.scene);
   assets.barrel = prepProp(barrel.scene);
   assets.rocks = [prepProp(rock7.scene), prepProp(rock9.scene)];
-  assets.ground = { grass, grassN, sand, sandN, rock, rockN };
+  assets.ground = { grass, grassN, sand, sandN, rock, rockN, cliff, snow };
   assets.trees = makeTreeVariants(low);
   assets.bush = makeVariant({ preset: 'Bush 1', kind: 'bush', seed: 4, height: 1.6 }, low);
   onProgress(1);

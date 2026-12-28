@@ -211,15 +211,28 @@ export class Room {
   }
 
   edgePosition() {
+    // Grosse Insel: Gegner erscheinen 50-80 m von einem zufaelligen Spieler entfernt
+    // (aber nie naeher als 35 m an irgendeinem Spieler und immer an Land)
     const players = this.alivePlayers();
-    let x = 0, z = 0;
-    for (let k = 0; k < 14; k++) {
-      const a = Math.random() * Math.PI * 2;
-      const r = C.ISLAND_RADIUS - 4;
-      x = r * Math.cos(a); z = r * Math.sin(a);
-      if (players.every((p) => (p.x - x) ** 2 + (p.z - z) ** 2 > 30 * 30)) break;
+    const R = C.ISLAND_RADIUS - 6;
+    let best = [0, R], bestD = -1;
+    for (let k = 0; k < 24; k++) {
+      let x, z;
+      if (players.length) {
+        const p = pick(players);
+        const a = Math.random() * Math.PI * 2, d = rnd(50, 80);
+        x = p.x + Math.cos(a) * d; z = p.z + Math.sin(a) * d;
+      } else {
+        const a = Math.random() * Math.PI * 2;
+        x = Math.cos(a) * R; z = Math.sin(a) * R;
+      }
+      const r = Math.hypot(x, z);
+      if (r > R) { x *= R / r; z *= R / r; }
+      const near = players.length ? Math.min(...players.map((p) => Math.hypot(p.x - x, p.z - z))) : 99;
+      if (near > 35 && heightAt(x, z) > 0.3) return [x, z];
+      if (near > bestD) { bestD = near; best = [x, z]; }
     }
-    return [x, z];
+    return best;
   }
 
   spawnEnemy(boss) {

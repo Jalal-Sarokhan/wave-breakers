@@ -16,7 +16,7 @@ export function addEnvironment(renderer, scene) {
 // ---------------------------------------------------------------- Boden
 export function makeRealTerrain(assets) {
   const E = C.ISLAND_RADIUS + 40;
-  const seg = 220;
+  const seg = 340;
   const geo = new THREE.PlaneGeometry(E * 2, E * 2, seg, seg);
   geo.rotateX(-Math.PI / 2);
   const pos = geo.attributes.position;
@@ -184,4 +184,113 @@ export function makeRealBushes(layout, assets) {
     g.add(im);
   }
   return g;
+}
+
+// ---------------------------------------------------------------- Gebirge rundherum
+// Ring aus Hoehenrelief hinter dem Meer: Grat-Rauschen (ridged fBm) ergibt echte Bergketten,
+// unten Gras, an steilen Haengen Fels, oben Schnee.
+function hash2(x, y) {
+  const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453;
+  return s - Math.floor(s);
+}
+function vnoise(x, y) {
+  const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi;
+  const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
+  const a = hash2(xi, yi), b = hash2(xi + 1, yi), c = hash2(xi, yi + 1), d = hash2(xi + 1, yi + 1);
+  return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+}
+function ridged(x, y) {
+  let sum = 0, amp = 0.55, freq = 1, prev = 1;
+  for (let o = 0; o < 6; o++) {
+    let n = 1 - Math.abs(vnoise(x * freq, y * freq) * 2 - 1);
+    n *= n;
+    sum += n * amp * prev;
+    prev = n;
+    freq *= 2.03;
+    amp *= 0.5;
+  }
+  return sum;
+}
+
+export function makeRealMountains(assets, low = false) {
+  const R0 = C.ISLAND_RADIUS + 85, R1 = C.ISLAND_RADIUS + 600;
+  const nr = low ? 60 : 96, na = low ? 220 : 360;
+  const pos = new Float32Array((nr + 1) * (na + 1) * 3);
+  const uvs = new Float32Array((nr + 1) * (na + 1) * 2);
+  const idx = [];
+  const H = (x, z) => {
+    const r = Math.hypot(x, z);
+    const env = THREE.MathUtils.smoothstep(r, R0, R0 + 160);
+    const far = 1 - 0.35 * THREE.MathUtils.smoothstep(r, R1 - 200, R1);
+    const n = ridged(x * 0.0042 + 11.3, z * 0.0042 - 4.7);
+    const big = 0.55 + 0.45 * vnoise(x * 0.0011 + 3, z * 0.0011 + 9);   // mal hohe, mal niedrige Ketten
+    return -8 + env * far * (n * 330 * big + 12);
+  };
+  let k = 0;
+  for (let i = 0; i <= nr; i++) {
+    const t = i / nr;
+    const r = R0 + (R1 - R0) * Math.pow(t, 1.35);                       // innen feiner
+    for (let j = 0; j <= na; j++) {
+      const a = (j / na) * Math.PI * 2;
+      const x = Math.cos(a) * r, z = Math.sin(a) * r;
+      pos.set([x, H(x, z), z], k * 3);
+      uvs.set([j / na, t], k * 2);
+      k++;
+    }
+  }
+  for (let i = 0; i < nr; i++) for (let j = 0; j < na; j++) {
+    const a = i * (na + 1) + j, b = a + 1, c = a + na + 1, d = c + 1;
+    idx.push(a, b, c, b, d, c);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  const nor = geo.attributes.normal;
+  const count = geo.attributes.position.count;
+  const splat = new Float32Array(count * 3);
+  const colors = new Float32Array(count * 3);
+  for (let i = 0; i < count; i++) {
+    const x = pos[i * 3], y = pos[i * 3 + 1], z = pos[i * 3 + 2];
+    const steep = 1 - nor.getY(i);
+    const jitter = (vnoise(x * 0.02, z * 0.02) - 0.5) * 40;
+    let snow = THREE.MathUtils.smoothstep(y + jitter, 150, 185) * (1 - THREE.MathUtils.smoothstep(steep, 0.35, 0.55));
+    let rock = THREE.MathUtils.clamp(THREE.MathUtils.smoothstep(steep, 0.12, 0.3) + THREE.MathUtils.smoothstep(y + jitter, 40, 90), 0, 1);
+    rock *= 1 - snow;
+    const grass = Math.max(0, 1 - rock - snow);
+    splat.set([grass, rock, snow], i * 3);
+    const v = 0.85 + vnoise(x * 0.01, z * 0.01) * 0.25;
+    colors.set([v, v, v], i * 3);
+  }
+  geo.setAttribute('splat', new THREE.BufferAttribute(splat, 3));
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+  const g = assets.ground;
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0 });
+  mat.onBeforeCompile = (sh) => {
+    sh.uniforms.tGrass = { value: g.grass };
+    sh.uniforms.tRock = { value: g.cliff || g.rock };
+    sh.uniforms.tSnow = { value: g.snow || g.sand };
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute vec3 splat;\nvarying vec3 vSplat;\nvarying vec3 vWPos;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSplat = splat;\nvWPos = (modelMatrix * vec4(position, 1.0)).xyz;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform sampler2D tGrass;\nuniform sampler2D tRock;\nuniform sampler2D tSnow;\nvarying vec3 vSplat;\nvarying vec3 vWPos;')
+      .replace('#include <map_fragment>', `
+        vec2 p = vWPos.xz;
+        // Fels seitlich projizieren -> keine verzerrten Streifen an steilen Waenden
+        vec3 rx = texture2D(tRock, vWPos.zy * 0.012).rgb, rz = texture2D(tRock, vWPos.xy * 0.012).rgb, ry = texture2D(tRock, p * 0.012).rgb;
+        vec3 n = abs(normalize(vNormal));
+        vec3 ro = (rx * n.x + ry * n.y + rz * n.z) / (n.x + n.y + n.z);
+        vec3 gr = mix(texture2D(tGrass, p * 0.03).rgb, texture2D(tGrass, p * 0.007).rgb, 0.5) * vec3(0.72, 0.92, 0.58);
+        vec3 sn = texture2D(tSnow, p * 0.02).rgb * 1.08;
+        vec3 w = vSplat / max(0.0001, vSplat.x + vSplat.y + vSplat.z);
+        diffuseColor.rgb *= gr * w.x + ro * w.y + sn * w.z;
+      `);
+  };
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.receiveShadow = false;
+  mesh.name = 'mountains';
+  return mesh;
 }

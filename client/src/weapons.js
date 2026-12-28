@@ -189,7 +189,7 @@ export class Weapons {
   // ------------------------------------------------------------ Waffe in der Hand
   makeViewModel() {
     const holder = new THREE.Group();
-    holder.scale.setScalar(0.6);
+    // Echte Groesse: Waffe sitzt an der rechten Schulter, die Haende (fparms.js) greifen zu
     this.game.camera.add(holder);
     this.holder = holder;
     this.buildGun();
@@ -212,7 +212,8 @@ export class Weapons {
     };
     let len = { GEWEHR: 0.75, SMG: 0.5, SCHROTFLINTE: 0.8, 'SCHARFSCHÜTZE': 1.0, RAKETE: 0.95 }[spec.name] || 0.7;
     let muzzleY = 0.012;
-    if (assets.rifle && (spec.name === 'GEWEHR' || spec.scope)) {
+    const realRifle = !!assets.rifle && (spec.name === 'GEWEHR' || !!spec.scope);
+    if (realRifle) {
       // echtes Repetiergewehr (Poly Haven, CC0): liegt entlang +X, Lauf bei +X
       const r = assets.rifle.clone(true);
       const bb = new THREE.Box3().setFromObject(assets.rifle, true);
@@ -250,6 +251,12 @@ export class Weapons {
     flash.position.copy(this.muzzleLocal);
     h.add(flash);
     this.flash = flash;
+    // Griffpunkte fuer die Haende (rechts Abzug/Pistolengriff, links vorne)
+    const grips = spec.name === 'RAKETE' ? [[0, -0.12, -0.25], [0, -0.07, -0.55]]
+      : realRifle ? [[0, -0.085, -0.07], [0, -0.06, -0.36]]
+        : [[0, -0.075, -0.04], [0, -0.05, -Math.min(0.36, len * 0.55)]];
+    this.gripR = new THREE.Object3D(); this.gripR.position.set(...grips[0]); h.add(this.gripR);
+    this.gripL = new THREE.Object3D(); this.gripL.position.set(...grips[1]); h.add(this.gripL);
   }
 
   muzzleWorld() {
@@ -259,16 +266,16 @@ export class Weapons {
   animateView(dt) {
     const p = this.game.player;
     const h = this.holder;
-    const hip = new THREE.Vector3(0.17, -0.16, -0.55), ads = new THREE.Vector3(0, -0.075 - (this.spec.scope ? 0.04 : 0), -0.45);
+    const hip = new THREE.Vector3(0.13, -0.19, -0.12), ads = new THREE.Vector3(0, -0.065 - (this.spec.scope ? 0.05 : 0), -0.13);
     const pos = hip.lerp(ads, this.aim);
     const t = performance.now() / 1000;
     const bob = p.moving && p.onGround ? 1 : 0;
     pos.x += Math.sin(p.bob) * 0.012 * bob * (1 - this.aim);
     pos.y += Math.abs(Math.cos(p.bob)) * 0.012 * bob * (1 - this.aim) + Math.sin(t * 1.6) * 0.003;
-    pos.z += this.kick * 0.03;
-    pos.y -= this.switchAnim * 0.15;
-    if (this.reloading > 0) pos.y -= 0.07 * Math.sin(Math.PI * Math.min(1, 1 - this.reloading / this.spec.reload));
-    if (p.sprinting) { pos.x += 0.05; pos.y -= 0.05; }
+    pos.z += this.kick * 0.04;
+    pos.y -= this.switchAnim * 0.3;
+    if (this.reloading > 0) pos.y -= 0.12 * Math.sin(Math.PI * Math.min(1, 1 - this.reloading / this.spec.reload));
+    if (p.sprinting) { pos.x -= 0.02; pos.y -= 0.08; }
     h.position.copy(pos);
     h.rotation.set(this.kick * 0.12 + (p.sprinting ? -0.3 : 0), p.sprinting ? 0.5 : 0, 0);
     h.visible = !this.scoped && p.view === 'first';

@@ -9,7 +9,7 @@ const HEIGHT = 1.82;                 // Koerpergroesse in Metern
 const RIFLE_LEN = 1.12;
 let base = null;                     // einmal berechnete Masse des Original-Modells
 
-function measure() {
+export function measure() {
   if (base) return base;
   const src = assets.soldier.scene;
   src.updateMatrixWorld(true);
@@ -25,7 +25,7 @@ const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3
 const _q = new THREE.Quaternion(), _pq = new THREE.Quaternion(), _bq = new THREE.Quaternion();
 
 /** Dreht bone so, dass sein Kind (childPos) Richtung desired zeigt (alles in Weltkoordinaten). */
-function aimBone(bone, childPos, desired) {
+export function aimBone(bone, childPos, desired) {
   bone.getWorldPosition(_a);
   const from = _b.copy(childPos).sub(_a).normalize();
   const to = _c.copy(desired).sub(_a).normalize();
@@ -40,7 +40,7 @@ function aimBone(bone, childPos, desired) {
 
 const _s = new THREE.Vector3(), _e = new THREE.Vector3(), _h = new THREE.Vector3(), _d = new THREE.Vector3(), _p = new THREE.Vector3();
 /** Zwei-Knochen-IK (Oberarm/Unterarm bzw. Oberschenkel/Unterschenkel). */
-function solveIK(upper, lower, end, target, pole) {
+export function solveIK(upper, lower, end, target, pole) {
   upper.getWorldPosition(_s);
   lower.getWorldPosition(_e);
   end.getWorldPosition(_h);
@@ -122,8 +122,9 @@ export function makeRealSoldier(opts = {}) {
   const flash = new THREE.Mesh(new THREE.SphereGeometry(0.09, 8, 6),
     new THREE.MeshBasicMaterial({ color: 0xffdc64, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending }));
   muzzle.add(flash);
-  const gripR = new THREE.Object3D(); gripR.position.set(0.0, -0.04, 0.28); rifleHolder.add(gripR);
-  const gripL = new THREE.Object3D(); gripL.position.set(0.0, -0.02, 0.62); rifleHolder.add(gripL);
+  // Griffpunkte: rechte Hand am Pistolengriff/Abzug, linke Hand vorne am Handschutz
+  const gripR = new THREE.Object3D(); gripR.position.set(0.0, -0.06, 0.3); rifleHolder.add(gripR);
+  const gripL = new THREE.Object3D(); gripL.position.set(0.0, -0.035, 0.64); rifleHolder.add(gripL);
 
   root.scale.setScalar(opts.scale ?? 1);
   const state = { flash: 0, muzzle: 0, speed: 0 };
@@ -151,9 +152,12 @@ export function makeRealSoldier(opts = {}) {
       else { body.rotation.x = 0; body.position.set(0, 0, 0); }
       // Haltung: geduckt -> Huefte runter, Beine per IK auf den Boden
       B.hips.position.y = hipsRestY * (crouch ? 0.66 : 1);
-      // Gewehr an die rechte Schulter, Richtung Ziel geneigt
-      rifleHolder.position.set(0.16, crouch ? 0.98 : 1.42, 0.12);
-      rifleHolder.rotation.set(-THREE.MathUtils.clamp(aimPitch, -0.9, 0.9), 0.04, 0);
+      // Gewehr-Kolben in der RECHTEN Schulter (Blick +Z -> rechts = -X), Richtung Ziel geneigt.
+      // Beim Rennen: Gewehr gesenkt und schraeg vor dem Koerper ("low ready").
+      const run = weights.run;
+      const sy = crouch ? 1.06 : 1.4;
+      rifleHolder.position.set(-0.15 + run * 0.05, sy - run * 0.14, 0.04 + run * 0.06);
+      rifleHolder.rotation.set(-THREE.MathUtils.clamp(aimPitch, -0.9, 0.9) * (1 - run) + run * 0.55, 0.05 + run * 0.45, run * 0.25);
       if (!dead && B.spine) B.spine.rotation.x += -aimPitch * 0.3;
       char.updateMatrixWorld(true);
       rifleHolder.updateMatrixWorld(true);
@@ -165,8 +169,9 @@ export function makeRealSoldier(opts = {}) {
         }
       }
       if (!dead) {
-        solveIK(B.rArm, B.rFore, B.rHand, gripR.getWorldPosition(tmpT).clone(), body.localToWorld(tmpP.set(0.6, 0.6, -0.4)).clone());
-        solveIK(B.lArm, B.lFore, B.lHand, gripL.getWorldPosition(tmpT).clone(), body.localToWorld(tmpP.set(-0.6, 0.4, 0.1)).clone());
+        // Ellbogen: rechts nach unten-aussen, links nach unten unter das Gewehr
+        solveIK(B.rArm, B.rFore, B.rHand, gripR.getWorldPosition(tmpT).clone(), body.localToWorld(tmpP.set(-0.75, sy - 0.55, -0.15)).clone());
+        solveIK(B.lArm, B.lFore, B.lHand, gripL.getWorldPosition(tmpT).clone(), body.localToWorld(tmpP.set(0.25, sy - 0.75, 0.35)).clone());
       }
       if (state.muzzle > 0) {
         state.muzzle = Math.max(0, state.muzzle - dt);

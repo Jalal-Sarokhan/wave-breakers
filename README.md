@@ -9,6 +9,14 @@ Der Browser des Spielers, der den Raum erstellt (Host), berechnet Gegner, Wellen
 Die Browser-Version basiert auf dem Python/Ursina-Spiel „Mein erstes Shooter-Spiel“
 (*developed by Hüseyin*). Werte, Waffen, Gegner-KI, Wellen und Drops wurden von dort übernommen.
 
+## Die Insel
+
+- **Durchmesser rund 260 m**, ringsum ein echtes Gebirge mit Schneegipfeln hinter dem Meer
+- **6 Dörfer** mit Ziegel- und Putzhäusern (auch zweistöckig), Schuppen und Mauern
+- **4 Militärposten** mit Bunker, Wachturm und Sandsack-Stellungen, dazu verstreute Deckung
+- über 300 Bäume, Felsen, Büsche, Kisten und Fässer
+- Gegner tauchen 50–80 m von euch entfernt auf und rücken dann vor
+
 ## So spielt man zusammen
 
 1. Einer öffnet das Spiel, gibt einen Namen ein und klickt **NEUEN RAUM ERSTELLEN**. Er ist dann der **Host**.
@@ -109,6 +117,6 @@ Dann <http://localhost:5173> öffnen. Mitspieler im selben WLAN kommen über
 | Was | Quelle | Lizenz |
 |---|---|---|
 | Soldat (Modell + Animationen Idle/Walk/Run) | three.js-Beispielmodell `Soldier.glb`, Charakter und Animationen von [Mixamo](https://www.mixamo.com) | Mixamo-Nutzungsbedingungen (frei in eigenen Spielen nutzbar) |
-| Repetiergewehr, Munitionskiste, Fass, Felsen, Boden-Texturen (Gras, Sand, Fels) | [Poly Haven](https://polyhaven.com) | CC0 (gemeinfrei) |
+| Repetiergewehr, Munitionskiste, Fass, Felsen; Texturen für Boden, Gebirge, Schnee, Ziegel, Putz, Dachziegel, Beton, Wellblech, Holz | [Poly Haven](https://polyhaven.com) | CC0 (gemeinfrei) |
 | Bäume und Büsche (inkl. Rinden- und Blatt-Texturen) | [ez-tree](https://github.com/dgreenheck/ez-tree) von Daniel Greenheck | MIT |
 | Sounds und Musik | aus dem Original-Spiel (selbst erzeugt) | — |

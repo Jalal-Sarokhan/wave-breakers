@@ -1,8 +1,9 @@
 // 3D-Welt: Himmel, Licht, Gelaende, Wasser, Berge, Baeume, Felsen, Haeuser, Kisten.
 import * as THREE from 'three';
 import * as C from '../../shared/config.js';
-import { heightAt, mulberry32, HOUSE_HW, HOUSE_HD, HOUSE_H } from '../../shared/world.js';
-import { addEnvironment, makeRealTerrain, makeRealTrees, makeRealRocks, makeRealBarrels, makeRealBushes } from './realworld.js';
+import { heightAt, mulberry32 } from '../../shared/world.js';
+import { makeBuildings } from './buildings.js';
+import { addEnvironment, makeRealTerrain, makeRealTrees, makeRealRocks, makeRealBarrels, makeRealBushes, makeRealMountains } from './realworld.js';
 
 // low = Handy: weniger Pixel, kleinere Schatten, weniger Gras -> fluessiger
 export function createRenderer(container, low = false) {
@@ -22,7 +23,7 @@ const SKY_TOP = new THREE.Color(0x3d7fd1);
 const SKY_HORIZON = new THREE.Color(0xcfe3ee);
 
 export function buildWorld(scene, layout, { low = false, assets = null, renderer = null } = {}) {
-  scene.fog = new THREE.Fog(SKY_HORIZON, 70, 320);
+  scene.fog = new THREE.Fog(SKY_HORIZON, 140, 900);   // grosse Insel + ferne Berge im Dunst
   scene.background = SKY_HORIZON.clone();
   scene.add(makeSky());
 
@@ -43,15 +44,15 @@ export function buildWorld(scene, layout, { low = false, assets = null, renderer
   scene.add(terrain);
   const water = makeWater();
   scene.add(water);
-  scene.add(makeMountains(assets));
+  scene.add(assets ? makeRealMountains(assets, low) : makeMountains(assets));
   const trees = assets ? makeRealTrees(layout, assets) : makeTrees(layout);
   scene.add(trees);
   scene.add(assets ? makeRealRocks(layout, assets) : makeRocks(layout));
   scene.add(assets ? makeRealBushes(layout, assets) : makeBushes(layout));
   scene.add(makeCrates(layout));
   scene.add(assets ? makeRealBarrels(layout, assets) : makeBarrels(layout));
-  for (const h of layout.houses) scene.add(makeHouse(h));
-  scene.add(makeGrass(layout, low ? 2200 : 6000));
+  scene.add(makeBuildings(layout));
+  scene.add(makeGrass(layout, low ? 5000 : 14000));
 
   return {
     sun,
@@ -316,7 +317,7 @@ function makeGrass(layout, count) {
   for (let i = 0; i < count; i++) {
     const r = Math.sqrt(rng()) * (C.ISLAND_RADIUS - 10), ang = rng() * Math.PI * 2;
     const x = r * Math.cos(ang), z = r * Math.sin(ang);
-    if (layout.houses.some((h) => (x - h.x) ** 2 + (z - h.z) ** 2 < 36)) continue;
+    if (layout.buildings.some((b) => (x - b.x) ** 2 + (z - b.z) ** 2 < (b.rad + 0.5) ** 2)) continue;
     const sc = 0.22 + rng() * 0.3;
     list.push(m.clone().compose(p.set(x, heightAt(x, z) - 0.03, z), q.setFromAxisAngle(up, rng() * 3), s.set(sc * 1.6, sc, sc * 1.6)));
   }
@@ -380,43 +381,4 @@ function makeBarrels(layout) {
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(1, 1, 1), p = new THREE.Vector3();
   const list = layout.barrels.map(([x, z]) => m.clone().compose(p.set(x, heightAt(x, z) - 0.05, z), q, s));
   return instanced(geo, mat, list);
-}
-
-function makeHouse(h) {
-  const g = new THREE.Group();
-  const y = heightAt(h.x, h.z);
-  g.position.set(h.x, y, h.z);
-  g.rotation.y = -(h.rot * Math.PI) / 180;
-  const wall = new THREE.MeshLambertMaterial({ color: h.wall });
-  const roof = new THREE.MeshLambertMaterial({ color: h.roof, flatShading: true });
-  const wood = new THREE.MeshLambertMaterial({ color: 0x5a3b22 });
-  const glass = new THREE.MeshLambertMaterial({ color: 0x9fc6e0, emissive: 0x1b2a33 });
-  const add = (geo, mat, x, yy, z) => {
-    const mesh = new THREE.Mesh(geo, mat);
-    mesh.position.set(x, yy, z);
-    mesh.castShadow = true; mesh.receiveShadow = true;
-    g.add(mesh);
-    return mesh;
-  };
-  const W = HOUSE_HW * 2, D = HOUSE_HD * 2;
-  add(new THREE.BoxGeometry(W, HOUSE_H + 1, D), wall, 0, (HOUSE_H - 1) / 2, 0);
-  add(new THREE.BoxGeometry(W + 0.3, 0.4, D + 0.3), wood, 0, -0.3, 0);
-  // Satteldach
-  const shape = new THREE.Shape();
-  shape.moveTo(-D / 2 - 0.6, 0); shape.lineTo(D / 2 + 0.6, 0); shape.lineTo(0, 2.4); shape.closePath();
-  const roofGeo = new THREE.ExtrudeGeometry(shape, { depth: W + 0.8, bevelEnabled: false }).translate(0, 0, -(W + 0.8) / 2);
-  const r = add(roofGeo, roof, 0, HOUSE_H, 0);
-  r.rotation.y = Math.PI / 2;
-  // Tuer + Fenster
-  add(new THREE.BoxGeometry(1.2, 2.2, 0.1), wood, 0, 1.1, D / 2 + 0.03);
-  for (const x of [-2.6, 2.6]) {
-    add(new THREE.BoxGeometry(1.2, 1.0, 0.1), glass, x, 1.9, D / 2 + 0.03);
-    add(new THREE.BoxGeometry(1.2, 1.0, 0.1), glass, x, 1.9, -D / 2 - 0.03);
-  }
-  for (const z of [-1.4, 1.4]) {
-    add(new THREE.BoxGeometry(0.1, 1.0, 1.0), glass, W / 2 + 0.03, 1.9, z);
-    add(new THREE.BoxGeometry(0.1, 1.0, 1.0), glass, -W / 2 - 0.03, 1.9, z);
-  }
-  add(new THREE.BoxGeometry(0.6, 1.4, 0.6), new THREE.MeshLambertMaterial({ color: 0x7a5a4a }), 1.8, HOUSE_H + 1.6, 0.8);
-  return g;
 }
