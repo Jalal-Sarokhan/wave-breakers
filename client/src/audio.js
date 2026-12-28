@@ -4,7 +4,7 @@ const NAMES = ['boss', 'countdown', 'crawl', 'empty', 'enemy_shot', 'explosion',
   'hurt', 'kill', 'land', 'pickup_ammo', 'pickup_health', 'reload', 'shot_rifle', 'shot_rocket', 'shot_shotgun',
   'shot_smg', 'shot_sniper', 'step1', 'step2', 'step3', 'step4', 'switch', 'ui_click', 'wave_clear', 'wave_start', 'win'];
 
-let ctx = null, master = null;
+let ctx = null, master = null, muffle = null;
 const buffers = {};
 const load = (k, v) => { try { return localStorage.getItem(k) ?? v; } catch { return v; } };
 const save = (k, v) => { try { localStorage.setItem(k, v); } catch { /* egal */ } };
@@ -20,7 +20,9 @@ export const audio = {
     ctx = new (window.AudioContext || window.webkitAudioContext)();
     master = ctx.createGain();
     master.gain.value = 0.8;
-    master.connect(ctx.destination);
+    // Tiefpass fuer "unter Wasser" (normal offen)
+    muffle = ctx.createBiquadFilter(); muffle.type = 'lowpass'; muffle.frequency.value = 20000;
+    master.connect(muffle).connect(ctx.destination);
     await Promise.all(NAMES.map(async (n) => {
       try {
         const res = await fetch(`${BASE}sounds/${n}.wav`);
@@ -28,6 +30,12 @@ export const audio = {
       } catch { /* Ton fehlt -> still */ }
     }));
     this.startAmbient();
+  },
+
+  setMuffle(on) {
+    if (!muffle || this._muffled === on) return;
+    this._muffled = on;
+    muffle.frequency.setTargetAtTime(on ? 450 : 20000, ctx.currentTime, 0.08);
   },
 
   play(name, volume = 1, pitchVar = 0.06) {

@@ -33,6 +33,10 @@ export class LocalPlayer {
     this.stepT = 0;
     this.sensitivity = 1;
     this.speedNow = 0;
+    this.swimming = false;               // im tiefen Wasser
+    this.diving = false;                 // abgetaucht (C), Leertaste = auftauchen
+    this.underwater = false;             // Kopf unter Wasser
+    this.air = C.AIR_TIME;
   }
 
   reset(x, y, z) {
@@ -42,6 +46,8 @@ export class LocalPlayer {
     this.stamina = C.STAMINA_MAX;
     this.exhausted = false;
     this.vel?.set(0, 0);
+    this.swimming = this.diving = this.underwater = false;
+    this.air = C.AIR_TIME;
   }
 
   onMouse(dx, dy) {
@@ -54,10 +60,12 @@ export class LocalPlayer {
   }
 
   toggleStance(s) {
+    if (this.swimming) { this.diving = !this.diving; return; }
     this.stance = this.stance === s ? 'stand' : s;
   }
 
   jump() {
+    if (this.swimming) { this.diving = false; this.velY = Math.max(this.velY, 1.5); return; }
     if (this.stance !== 'stand') { this.stance = 'stand'; return; }
     // Springen kostet Ausdauer; erschoepft geht es nicht
     if (this.onGround && this.stamina >= 12) {
@@ -79,6 +87,7 @@ export class LocalPlayer {
       this.stamina = Math.min(C.STAMINA_MAX, this.stamina + C.STAMINA_REGEN * dt);
       this.vel.set(0, 0); this.moving = false; this.speedNow = 0; this.sprinting = false;
       this.stance = 'crouch'; this.eye = C.PLAYER_EYE.crouch; this.onGround = true; this.velY = 0;
+      this.swimming = this.diving = this.underwater = false; this.air = Math.min(C.AIR_TIME, this.air + dt * 4);
       this.time += dt;
       return;
     }
@@ -107,6 +116,7 @@ export class LocalPlayer {
       this.stamina = Math.min(C.STAMINA_MAX, this.stamina + C.STAMINA_REGEN * dt);
     }
     let speed = C.PLAYER_SPEED * C.STANCE_SPEED[this.stance] * (this.sprinting ? C.PLAYER_SPRINT_FACTOR : 1);
+    if (this.swimming) speed = this.sprinting ? 3.4 : 2.3;       // Kraulen ist langsamer
     if (this.aiming) speed *= 0.6;
     // Rueckwaerts und seitwaerts ist man langsamer als vorwaerts
     let tx = 0, tz = 0;
@@ -119,7 +129,7 @@ export class LocalPlayer {
       tz = (-mx * s + mz * c) * speed * dirK;
     }
     // Traegheit: am Boden schnelles, in der Luft kaum Umsteuern
-    const accel = this.onGround ? (len > 0 ? 9 : 12) : 1.6;
+    const accel = this.swimming ? 2.2 : this.onGround ? (len > 0 ? 9 : 12) : 1.6;
     const a = Math.min(1, accel * dt);
     this.vel.x += (tx - this.vel.x) * a;
     this.vel.y += (tz - this.vel.y) * a;
@@ -138,6 +148,39 @@ export class LocalPlayer {
 
     // Schwerkraft + Boden
     const g = groundAt(this.layout, this.pos.x, this.pos.z, this.pos.y);
+    // Wasser: tiefer als Brusthoehe -> schwimmen
+    const SURF = C.WATER_LEVEL - 1.38;              // Fuesse, wenn der Kopf gerade herausschaut
+    const depth = C.WATER_LEVEL - g;
+    const wasSwim = this.swimming;
+    this.swimming = depth > 1.45 && this.pos.y < SURF + 0.4;
+    if (this.swimming) {
+      if (!wasSwim) { audio.play('land', 0.5, 0.15); this.diving = false; }
+      this.stance = 'stand'; this.onGround = false;
+      // Auftrieb: zur Oberflaeche treiben, abgetaucht langsam nach unten
+      const targetV = this.diving ? -1.6 : (SURF - this.pos.y) * 3;
+      this.velY += (THREE.MathUtils.clamp(targetV, -2, 2.2) - this.velY) * Math.min(1, dt * 3);
+      this.pos.y += this.velY * dt;
+      if (this.pos.y < g + 0.05) { this.pos.y = g + 0.05; this.velY = Math.max(0, this.velY); }
+      if (this.pos.y > SURF + 0.05 && !this.diving) this.pos.y = SURF + 0.05;
+      const eyeY = this.pos.y + C.PLAYER_EYE.stand;
+      this.underwater = eyeY < C.WATER_LEVEL - 0.08;
+      if (this.underwater) this.air = Math.max(0, this.air - dt);
+      else this.air = Math.min(C.AIR_TIME, this.air + dt * 4);
+      // Schwimmzuege: sanftes Wippen + Plaetschern
+      this.time += dt;
+      if (this.moving) {
+        this.bob += vNow * dt * 1.6;
+        const ph = Math.floor(this.bob / Math.PI);
+        if (ph !== this.lastStepPhase) { this.lastStepPhase = ph; if (!this.underwater) audio.play('land', 0.12, 0.08); }
+      }
+      this.sprinting = this.sprinting && this.moving;
+      this.recoil = Math.max(0, this.recoil - dt * (2.2 + this.recoil * 5));
+      this.eye += (C.PLAYER_EYE.stand - this.eye) * Math.min(1, dt * 10);
+      this.dip = Math.sin(this.time * 1.7) * 0.04;
+      return;
+    }
+    this.underwater = false; this.diving = false;
+    this.air = Math.min(C.AIR_TIME, this.air + dt * 4);
     this.velY -= C.GRAVITY * dt;
     this.pos.y += this.velY * dt;
     if (this.pos.y <= g) {
@@ -149,8 +192,6 @@ export class LocalPlayer {
     } else if (this.pos.y > g + 0.05) {
       this.onGround = false;
     }
-    // nicht ins tiefe Wasser
-    if (this.pos.y < C.WATER_LEVEL - 0.6) this.pos.y = C.WATER_LEVEL - 0.6;
 
     // Schritte: Kopf-Phase laeuft mit der zurueckgelegten Strecke (ca. 0,75 m pro Schritt)
     this.time += dt;

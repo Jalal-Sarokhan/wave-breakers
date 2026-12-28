@@ -21,6 +21,12 @@ export class HUD {
     $('hp-fill').style.width = `${Math.max(0, hp)}%`;
     $('hp-num').textContent = Math.max(0, Math.ceil(hp));
   }
+  setAir(a, show) {
+    const row = $('air-row'); if (!row) return;
+    row.style.display = show || a < C.AIR_TIME - 0.1 ? '' : 'none';
+    $('air-fill').style.width = `${(100 * a) / C.AIR_TIME}%`;
+    row.classList.toggle('low', a < 6);
+  }
   setStamina(s) { $('st-fill').style.width = `${(100 * s) / C.STAMINA_MAX}%`; }
   setStance(st, sprint) {
     $('stance').textContent = sprint ? 'SPRINTEN' : { stand: 'STEHEN', crouch: 'GEDUCKT', prone: 'LIEGEND' }[st];

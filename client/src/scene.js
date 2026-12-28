@@ -55,8 +55,16 @@ export function buildWorld(scene, layout, { low = false, assets = null, renderer
   scene.add(trees);
   scene.add(assets ? makeRealRocks(layout, assets) : makeRocks(layout));
   scene.add(assets ? makeRealBushes(layout, assets) : makeBushes(layout));
-  scene.add(makeCrates(layout));
-  scene.add(assets ? makeRealBarrels(layout, assets) : makeBarrels(layout));
+  const crates = makeCrates(layout);
+  scene.add(crates);
+  const barrels = assets ? makeRealBarrels(layout, assets) : makeBarrels(layout);
+  scene.add(barrels);
+  // Grafik-Verweise fuer zerstoerbare Dinge
+  const breakRefs = {
+    tree: trees.userData.refs || [],
+    crate: layout.crates.map((_, j) => [{ im: crates, j }]),
+    barrel: layout.barrels.map((_, j) => [{ im: barrels, j }]),
+  };
   scene.add(makeBuildings(layout));
   const grass = real ? makeWindGrass(layout, low ? 7000 : 22000) : makeGrass(layout, low ? 5000 : 14000);
   scene.add(grass);
@@ -65,7 +73,7 @@ export function buildWorld(scene, layout, { low = false, assets = null, renderer
 
   const sunDir = new THREE.Vector3(60, 90, 40).normalize();
   return {
-    sun, hemi, sky, water, sunDir, setWindowGlow,
+    sun, hemi, sky, water, sunDir, setWindowGlow, breakRefs,
     update(t, focus) {
       // Schatten folgen dem Spieler, Richtung kommt vom Tag/Nacht-System
       sun.position.set(focus.x + sunDir.x * 120, focus.y + Math.max(8, sunDir.y * 120), focus.z + sunDir.z * 120);

@@ -90,17 +90,21 @@ export function makeRealTrees(layout, assets) {
   const lists = variants.map(() => []);
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3();
   const up = new THREE.Vector3(0, 1, 0);
+  const slot = [];                       // Baum i -> [Variante, Index]
   layout.trees.forEach((t, i) => {
     const pool = byKind[t.kind] || byKind.oak;
     const v = pool[i % pool.length];
+    slot.push([variants.indexOf(v), lists[variants.indexOf(v)].length]);
     const sc = v.scale * (0.75 + (t.s - 0.85) * 0.6);
     lists[variants.indexOf(v)].push(m.clone().compose(p.set(t.x, t.y - 0.25, t.z), q.setFromAxisAngle(up, t.rot), s.set(sc, sc, sc)));
   });
+  const ims = variants.map(() => []);
   variants.forEach((v, k) => {
     const list = lists[k];
     if (!list.length) return;
     for (const part of [v.branches, v.leaves]) {
       const im = new THREE.InstancedMesh(part.geometry, part.material, list.length);
+      ims[k].push(im);
       list.forEach((mm, j) => im.setMatrixAt(j, mm));
       im.castShadow = true;
       im.receiveShadow = true;
@@ -110,6 +114,7 @@ export function makeRealTrees(layout, assets) {
     }
   });
   group.userData.update = (time) => { for (const v of variants) v.tree.update(time); };
+  group.userData.refs = slot.map(([k, j]) => ims[k].map((im) => ({ im, j })));
   return group;
 }
 

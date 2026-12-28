@@ -9,6 +9,8 @@ import { makeRealSoldier } from './soldier.js';
 import { FirstPersonArms } from './fparms.js';
 import { makeGun } from './guns.js';
 import { VehicleView, driveStep, boatStep, Engine, updateVehicleFx } from './vehicles.js';
+import { Breakables } from './breakables.js';
+import { breakablesNear } from '../../shared/world.js';
 import { WeatherSystem, clockText } from './weather.js';
 import { initEffects, updateEffects, tracer, explosion, particles, rocket } from './effects.js';
 import { LocalPlayer } from './player.js';
@@ -49,6 +51,11 @@ const makeFigure = (o) => (realAssets ? makeRealSoldier(o) : makeSoldier(o));
 const fpArms = new FirstPersonArms(scene);
 const world = buildWorld(scene, layout, { low: touchMode, assets: realAssets, renderer });
 const weather = new WeatherSystem({ scene, camera, world, renderer, low: touchMode });
+const breakables = new Breakables(scene, layout, world.breakRefs);
+// Unterwasser: blaugruene Toenung
+const uwOverlay = document.createElement('div');
+uwOverlay.style.cssText = 'position:fixed;inset:0;pointer-events:none;background:radial-gradient(ellipse at 50% 30%, rgba(30,110,120,0.35), rgba(5,35,50,0.75));display:none;z-index:2';
+document.body.appendChild(uwOverlay);
 initEffects(scene);
 const hud = new HUD();
 const net = new Net();
@@ -479,6 +486,8 @@ net.on('died', ({ id, name }) => {
   else hud.feed(`${esc(name)} ist gefallen`);
 });
 net.on('chat', ({ name, color, text }) => hud.chat(name, color, text));
+net.on('broken', ({ i, dx, dz, sp }) => breakables.breakIt(i, dx, dz, sp));
+net.on('brokenAll', ({ list }) => breakables.reset(list || []));
 net.on('vseat', ({ v, seats }) => {
   const view = game.vehicles.get(v);
   if (view) view.seats = seats;
@@ -526,7 +535,7 @@ function placeBesideVehicle(view, seat) {
   view.model.root.updateMatrixWorld(true);
   const p = view.model.root.localToWorld(new THREE.Vector3(Math.sign(sx) * 1.9, 0, sz));
   const [x, z] = resolveCircle(layout, p.x, p.z, C.PLAYER_RADIUS, heightAt(p.x, p.z));
-  player.pos.set(x, groundAt(layout, x, z, heightAt(x, z) + 0.5), z);
+  player.pos.set(x, Math.max(groundAt(layout, x, z, heightAt(x, z) + 0.5), C.WATER_LEVEL - 1.38), z);   // auf See: ins Wasser springen
   player.vel.set(0, 0); player.velY = 0;
 }
 
@@ -945,7 +954,23 @@ function frame() {
       handbrake: k.has('Space'),
     } : { throttle: 0, steer: 0, handbrake: true };
     if (inVeh.type === 'boat') boatStep(drive, driveInput, dt, performance.now() / 1000);
-    else driveStep(drive, driveInput, dt, layout);
+    else {
+      // kleine Baeume, Kisten, Faesser umfahren (vor der Kollision pruefen)
+      if (Math.abs(drive.speed) > C.BREAK_SPEED) {
+        const fx = Math.sin(drive.yaw), fz = Math.cos(drive.yaw), dir = Math.sign(drive.speed);
+        const ax = drive.x + (drive.vx || 0) * dt * 2, az = drive.z + (drive.vz || 0) * dt * 2;
+        for (const i of breakablesNear(layout, ax + fx * 1.25 * dir, az + fz * 1.25 * dir, 1.15, drive.y + 0.3)) {
+          const o = layout.obstacles[i];
+          const mvx = fx * dir, mvz = fz * dir;
+          breakables.breakIt(i, mvx, mvz, Math.abs(drive.speed));
+          net.emit('break', { i });
+          const k = o.brk === 'tree' ? 0.78 : 0.9;           // bremst etwas ab
+          drive.vx *= k; drive.vz *= k; drive.speed *= k;
+          drive.landed = (drive.landed || 0) + (o.brk === 'tree' ? 1 : 0.5);
+        }
+      }
+      driveStep(drive, driveInput, dt, layout);
+    }
     inVeh.update(dt, drive);
     // Kamera dreht langsam hinter den Jeep zurueck
     if (Math.abs(drive.speed) > 2) {
@@ -959,8 +984,10 @@ function frame() {
     player.pos.set(seat.x, seat.y - 0.18, seat.z);
     engine.update(driver ? drive.speed : inVeh.s.speed, driver ? driveInput.throttle : 0, inVeh.type === 'boat', driver ? drive.skid || 0 : 0);
   }
-  weapons.update(dt, game.firing && controls && !driver, game.aiming && controls && !driver, alive && !driver);
-  const fpVisible = alive && player.view === 'first' && !weapons.scoped && !driver;
+  const swim = player.swimming && !inVeh;
+  weapons.update(dt, game.firing && controls && !driver && !swim, game.aiming && controls && !driver && !swim, alive && !driver && !swim);
+  const fpVisible = alive && player.view === 'first' && !weapons.scoped && !driver && !swim;
+  breakables.update(dt);
   player.scoped = weapons.scoped;
 
   let focus;
@@ -991,7 +1018,7 @@ function frame() {
       focus = target;
     }
   }
-  if (driver) weapons.holder.visible = false;
+  if (driver || swim) weapons.holder.visible = false;
   // Sichtfeld beim Zielen
   const spec = weapons.spec;
   const fov = THREE.MathUtils.lerp(C.FOV_NORMAL, spec.scope ? C.FOV_SCOPE : C.FOV_AIM, weapons.aim) + (player.sprinting ? 6 : 0);
@@ -1021,6 +1048,11 @@ function frame() {
   updateEnemies(dt);
   updatePickups(dt, t);
   const env = weather.update(dt, t);
+  // Kamera unter Wasser: dichter blauer Nebel, dumpfer Ton
+  const camUnder = camera.position.y < C.WATER_LEVEL - 0.05 && heightAt(camera.position.x, camera.position.z) < C.WATER_LEVEL;
+  if (camUnder) { scene.fog.color.setRGB(0.04, 0.17, 0.2).multiplyScalar(1 - env.night * 0.7); scene.fog.density = 0.11; }
+  uwOverlay.style.display = camUnder ? 'block' : 'none';
+  audio.setMuffle?.(camUnder);
   VehicleView.night = env.night;
   updateVehicleFx(dt);
   // Scheinwerfer/Suchscheinwerfer nachts, wenn ich im Fahrzeug sitze
@@ -1050,7 +1082,8 @@ function frame() {
     hud.prompt(`${driver ? (inVeh.type === 'boat' ? 'STEUERMANN' : 'FAHRER') : 'MITFAHRER'} · <b>${kmh} km/h</b> · <b>F</b> aussteigen · ${inVeh.type === 'boat' ? 'Boot' : 'Jeep'} ${Math.max(0, Math.round((inVeh.hp / inVeh.T.hp) * 100))} %`);
   } else {
     const nv = alive && nearestVehicle();
-    hud.prompt(nv ? `<b>F</b>: ${nv.type === 'boat' ? 'ins Boot' : 'in den Jeep'} einsteigen` : '');
+    hud.prompt(nv ? `<b>F</b>: ${nv.type === 'boat' ? 'ins Boot' : 'in den Jeep'} einsteigen`
+      : swim && alive ? (player.underwater ? `TAUCHEN · <b>${touchMode ? '⤒' : 'Leertaste'}</b> auftauchen` : `SCHWIMMEN · <b>${touchMode ? 'Ducken' : 'C'}</b> abtauchen`) : '');
   }
   if (touchMode) { const nv2 = !inVeh && alive && nearestVehicle(); touch.showVehicle(inVeh ? 'AUSSTEIGEN' : nv2 ? (nv2.type === 'boat' ? 'BOOT' : 'JEEP') : ''); }
 
@@ -1061,7 +1094,7 @@ function frame() {
     net.emit('state', {
       p: [+player.pos.x.toFixed(2), +player.pos.y.toFixed(2), +player.pos.z.toFixed(2)],
       yaw: +player.yaw.toFixed(3), pitch: +player.pitch.toFixed(3), st: player.stance,
-      sp: player.sprinting, w: weapons.index, u: using,
+      sp: player.sprinting, w: weapons.index, u: using, uw: player.underwater && !inVeh,
       v: driver ? [drive.x, drive.y, drive.z, drive.yaw, drive.pitch, drive.roll, drive.speed].map((n) => +n.toFixed(3)) : undefined,
     });
   }
@@ -1073,6 +1106,7 @@ function frame() {
     hudAcc = 0;
     hud.setHealth(me.hp);
     hud.setStamina(player.stamina);
+    hud.setAir?.(player.air, player.swimming && !inVeh);
     hud.setStance(player.stance, player.sprinting);
     hud.setWave(game.wave, game.left);
     { const ic = { clear: '☀', cloudy: '☁', rain: '🌧', fog: '🌫' }[env.weather] || ''; const nm = C.WEATHER_NAMES[env.weather] || '';

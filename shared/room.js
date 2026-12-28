@@ -48,6 +48,7 @@ export class Room {
       case 'chat': return this.onChat(id, data);
       case 'enter': return this.enterVehicle(id, data);
       case 'exit': return this.leaveVehicle(this.players.get(id));
+      case 'break': return this.onBreak(id, data || {});
       default: return undefined;
     }
   }
@@ -67,6 +68,19 @@ export class Room {
     this.teamScore = 0;
     this.time = 0;
     this.lastCount = null;
+    // zerstoerte Baeume/Kisten/Faesser wieder aufstellen
+    this.broken = new Set();
+    for (const o of this.layout.obstacles) if (o.dead) delete o.dead;
+  }
+
+  onBreak(id, d) {
+    const p = this.players.get(id), i = d.i | 0, o = this.layout.obstacles[i];
+    if (!p || !o || !o.brk || o.dead || this.state !== 'PLAYING') return;
+    const v = p.vehicle && this.vehicles.get(p.vehicle);
+    if (!v || v.dead || v.type === 'boat' || p.seat !== 0 || Math.hypot(v.x - o.x, v.z - o.z) > 4.5) return;
+    o.dead = true;
+    this.broken.add(i);
+    this.emit('broken', { i, dx: r2(Math.sin(v.yaw)), dz: r2(Math.cos(v.yaw)), sp: r2(Math.abs(v.speed)) });
   }
 
   // ------------------------------------------------------------ Tageszeit + Wetter
@@ -182,9 +196,10 @@ export class Room {
       x: 0, y: heightAt(0, 0), z: 0, yaw: 0, pitch: 0, stance: 'stand', sprint: false, weapon: 0,
       use: false, hp: C.PLAYER_MAX_HEALTH, downed: false, downedT: 0, dead: false, revive: 0,
       kills: 0, headshots: 0, score: 0, combo: 0, lastKill: -99, bestCombo: 0, shots: 0, hits: 0,
-      revives: 0, downs: 0, vehicle: null, seat: -1,
+      revives: 0, downs: 0, vehicle: null, seat: -1, uw: false, air: C.AIR_TIME,
     };
     this.players.set(id, p);
+    if (this.broken?.size) this.emitTo(id, 'brokenAll', { list: [...this.broken] });
     if (!this.host) this.host = id;
     if (this.state === 'PLAYING') this.spawnPlayer(p, true);
     this.broadcastRoom();
@@ -221,7 +236,7 @@ export class Room {
     const base = midGame && mate ? [mate.x, mate.z] : [0, 0];
     const a = Math.random() * Math.PI * 2;
     const x = base[0] + Math.cos(a) * 2.5, z = base[1] + Math.sin(a) * 2.5;
-    Object.assign(p, { x, z, y: heightAt(x, z), hp: C.PLAYER_MAX_HEALTH, downed: false, dead: false, revive: 0 });
+    Object.assign(p, { x, z, y: heightAt(x, z), hp: C.PLAYER_MAX_HEALTH, downed: false, dead: false, revive: 0, air: C.AIR_TIME, uw: false });
     this.emitTo(p.id, 'respawn', { x, y: p.y, z });
   }
 
@@ -235,6 +250,7 @@ export class Room {
     if (id !== this.host || this.state === 'PLAYING') return;
     this.resetGame();
     this.state = 'PLAYING';
+    this.emit('brokenAll', { list: [] });
     for (const p of this.players.values()) {
       Object.assign(p, { kills: 0, headshots: 0, score: 0, combo: 0, lastKill: -99, bestCombo: 0,
         shots: 0, hits: 0, revives: 0, downs: 0 });
@@ -256,6 +272,7 @@ export class Room {
     p.sprint = !!s.sp;
     p.weapon = Math.max(0, Math.min(C.WEAPONS.length - 1, s.w | 0));
     p.use = !!s.u;
+    p.uw = !!s.uw;          // Kopf unter Wasser
     // Fahrer meldet die Lage des Fahrzeugs
     if (p.vehicle && p.seat === 0 && Array.isArray(s.v) && s.v.length === 7 && s.v.every(Number.isFinite)) {
       const v = this.vehicles.get(p.vehicle);
@@ -515,15 +532,24 @@ export class Room {
     const players = [...this.players.values()];
     for (const p of players) {
       if (p.combo > 0 && this.time - p.lastKill > C.COMBO_WINDOW) p.combo = 0;
-      if (!p.downed) continue;
-      p.downedT -= dt;
+      if (p.dead) continue;
+      const deep = heightAt(p.x, p.z) < C.WATER_LEVEL - 1.1 && !p.vehicle;
+      if (!p.downed) {
+        // Luft anhalten / ertrinken
+        if (p.uw && deep) {
+          p.air -= dt;
+          if (p.air <= 0) { p.air = 0; this.damagePlayer(p, (C.DROWN_DPS * dt) / this.difficulty.dmg, p); }
+        } else p.air = Math.min(C.AIR_TIME, p.air + dt * 4);
+        continue;
+      }
+      p.downedT -= dt * (deep ? 6 : 1);       // bewusstlos im Wasser -> ertrinkt schnell
       // Wiederbeleben: ein Mitspieler steht daneben und haelt E
       const helper = players.find((o) => o !== p && !o.downed && !o.dead && o.use &&
         Math.hypot(o.x - p.x, o.z - p.z) <= C.REVIVE_RADIUS);
       if (helper) {
         p.revive += dt;
         if (p.revive >= C.REVIVE_TIME) {
-          p.downed = false; p.revive = 0; p.hp = C.REVIVE_HEALTH;
+          p.downed = false; p.revive = 0; p.hp = C.REVIVE_HEALTH; p.air = C.AIR_TIME;
           helper.revives++;
           this.emit('revived', { id: p.id, name: p.name, by: helper.name });
         }
@@ -562,6 +588,7 @@ export class Room {
   chooseTarget(e) {
     let best = null, bd = Infinity;
     for (const p of this.alivePlayers()) {
+      if (p.uw) continue;                   // abgetaucht -> unsichtbar
       const d = Math.hypot(p.x - e.x, p.z - e.z);
       if (d < bd) { bd = d; best = p; }
     }

@@ -149,13 +149,15 @@ export function buildLayout(seed = C.WORLD_SEED) {
   for (const [x, z, stack] of crateSpots) {
     const rot = rng() < 0.5 ? 0 : Math.PI / 4;
     const y = heightAt(x, z);
+    const refs = [crates.length];
     crates.push({ x, z, y, s: 1.1, rot });
-    if (stack) crates.push({ x: x + 0.1, z: z - 0.05, y: y + 1.1, s: 0.95, rot: rot + Math.PI / 4 });
-    obstacles.push({ t: 'box', x, z, hw: 0.6, hd: 0.6, rot, y0: y - 0.2, h: stack ? 2.25 : 1.3 });
+    if (stack) { refs.push(crates.length); crates.push({ x: x + 0.1, z: z - 0.05, y: y + 1.1, s: 0.95, rot: rot + Math.PI / 4 }); }
+    // break: mit dem Jeep zerstoerbar (refs = Grafik-Instanzen)
+    obstacles.push({ t: 'box', x, z, hw: 0.6, hd: 0.6, rot, y0: y - 0.2, h: stack ? 2.25 : 1.3, brk: 'crate', refs });
   }
-  for (const [x, z] of barrels) {
-    obstacles.push({ t: 'cyl', x, z, r: 0.4, y0: heightAt(x, z) - 0.2, h: 1.25 });
-  }
+  barrels.forEach(([x, z], i) => {
+    obstacles.push({ t: 'cyl', x, z, r: 0.4, y0: heightAt(x, z) - 0.2, h: 1.25, brk: 'barrel', refs: [i] });
+  });
 
   const placed = crateSpots.map(([x, z]) => [x, z]);
   const spacing2 = C.TREE_MIN_SPACING ** 2;
@@ -184,7 +186,8 @@ export function buildLayout(seed = C.WORLD_SEED) {
       const kind = roll < 0.48 ? 'oak' : 'pine';
       const s = 0.85 + rng() * 0.5;
       trees.push({ kind, x, y, z, s, rot: rng() * Math.PI * 2 });
-      obstacles.push({ t: 'cyl', x, z, r: 0.42 * s, y0: y - 0.5, h: 7 * s });
+      // duenne (kleine) Baeume kann der Jeep umfahren
+      obstacles.push({ t: 'cyl', x, z, r: 0.42 * s, y0: y - 0.5, h: 7 * s, ...(s < 1.05 ? { brk: 'tree', refs: [trees.length - 1] } : {}) });
     } else {
       const s = 0.9 + rng() * 1.3;
       rocks.push({ x, y: y - 0.2 * s, z, s, rot: rng() * Math.PI * 2 });
@@ -792,6 +795,7 @@ export function rayObstacles(layout, ox, oy, oz, dx, dy, dz, maxT) {
       if (seen.has(i)) continue;
       seen.add(i);
       const o = layout.obstacles[i];
+      if (o.dead) continue;
       const hit = o.t === 'cyl' ? rayCyl(o, ox, oy, oz, dx, dy, dz, maxT)
         : o.t === 'sph' ? raySph(o, ox, oy, oz, dx, dy, dz, maxT)
           : rayBox(o, ox, oy, oz, dx, dy, dz, maxT);
@@ -843,6 +847,7 @@ const STEP_UP = 0.42;
 export function resolveCircle(layout, x, z, r, feetY) {
   for (const i of nearby(layout, x, z, r + 1)) {
     const o = layout.obstacles[i];
+    if (o.dead) continue;                                            // vom Jeep zerstoert
     if (o.t !== 'sph' && o.y0 > feetY + HEAD_CLEAR) continue;   // liegt ueber dem Kopf (Decke, Tuersturz)
     if (o.t === 'cyl' || o.t === 'sph') {
       let rr = o.r;
@@ -883,9 +888,27 @@ export function resolveCircle(layout, x, z, r, feetY) {
       z = o.z + lx * sn + lz * cs;
     }
   }
-  const rr = Math.hypot(x, z), lim = C.ISLAND_RADIUS + 2.5;   // etwas ins flache Wasser waten (Boote)
+  const rr = Math.hypot(x, z), lim = C.ISLAND_RADIUS + 78;    // man kann ins Meer hinausschwimmen
   if (rr > lim) { x *= lim / rr; z *= lim / rr; }
   return [x, z];
+}
+
+/** Zerstoerbare Hindernisse, die ein Kreis (Jeep) beruehrt -> Indizes. */
+export function breakablesNear(layout, x, z, r, feetY) {
+  const out = [];
+  for (const i of nearby(layout, x, z, r + 1)) {
+    const o = layout.obstacles[i];
+    if (!o.brk || o.dead || feetY > o.y0 + o.h) continue;
+    let d;
+    if (o.t === 'cyl') d = Math.hypot(x - o.x, z - o.z) - o.r;
+    else {
+      const cs = Math.cos(o.rot), sn = Math.sin(o.rot), rx = x - o.x, rz = z - o.z;
+      const lx = rx * cs + rz * sn, lz = -rx * sn + rz * cs;
+      d = Math.hypot(Math.max(0, Math.abs(lx) - o.hw), Math.max(0, Math.abs(lz) - o.hd));
+    }
+    if (d < r) out.push(i);
+  }
+  return out;
 }
 
 /** Hoehe, auf der man an (x,z) stehen kann (Gelaende oder Oberseite einer Kiste/Felsen). */
@@ -893,6 +916,7 @@ export function groundAt(layout, x, z, feetY, r = 0.3) {
   let g = heightAt(x, z);
   for (const i of nearby(layout, x, z, r + 1)) {
     const o = layout.obstacles[i];
+    if (o.dead) continue;
     let top = -Infinity;
     if (o.t === 'box') {
       const cs = Math.cos(o.rot), sn = Math.sin(o.rot);

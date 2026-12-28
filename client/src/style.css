@@ -138,6 +138,9 @@ summary { cursor: pointer; color: var(--muted); }
 #bottom-left .bar { flex: 1; height: 12px; }
 #hp-fill { background: linear-gradient(90deg, #e0453a, #ff7a5a); }
 #st-fill { background: linear-gradient(90deg, #3fa9f5, #8fd3ff); }
+#air-fill { background: linear-gradient(90deg, #d8f4ff, #ffffff); height: 100%; }
+#air-row.low #air-fill { background: #ff4b3e; animation: airblink 0.5s infinite alternate; }
+@keyframes airblink { to { opacity: 0.35; } }
 #hp-num { width: 32px; text-align: right; }
 #stance { color: var(--muted); font-size: 13px; }
 

@@ -40,6 +40,9 @@ export const GRAVITY = 18;
 export const REVIVE_RADIUS = 2.6;
 export const REVIVE_TIME = 3.0;          // Sekunden "E" halten
 export const REVIVE_HEALTH = 35;
+export const AIR_TIME = 20;              // Sekunden Luft unter Wasser
+export const DROWN_DPS = 12;             // Schaden pro Sekunde beim Ertrinken
+export const BREAK_SPEED = 5;            // ab diesem Tempo faehrt der Jeep kleine Dinge um
 export const BLEEDOUT_TIME = 40;         // so lange kann man liegend gerettet werden
 
 // ---------- Gegner ----------
