@@ -64,6 +64,7 @@ export function makeRealTerrain(assets) {
         vec3 ro = mix(texture2D(tRock, uvw * 0.1).rgb, texture2D(tRock, uvw * 0.027).rgb, 0.4);
         vec3 w = vSplat / max(0.0001, vSplat.x + vSplat.y + vSplat.z);
         gr *= vec3(0.78, 1.0, 0.62);   // etwas saftigeres Gruen
+        sa *= vec3(0.82, 0.76, 0.64);  // warmer, nicht weiss ueberstrahlter Sand
         diffuseColor.rgb *= gr * w.x + sa * w.y + ro * w.z;
       `);
   };

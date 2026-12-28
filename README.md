@@ -19,7 +19,10 @@ Die Browser-Version basiert auf dem Python/Ursina-Spiel „Mein erstes Shooter-S
 - **Eingerichtet:** Tische mit Stühlen, Küchenzeilen, Sofas, Regale, Betten, Nachttische, Schränke;
   im Bunker Munitionskisten, Metallregal und Funktisch, im Schuppen eine Werkbank. Möbel sind Deckung.
 - **Gegner stürmen Häuser:** Sie suchen den Weg durch Tür, Durchgang und Treppe bis zu dir
-- über 300 Bäume, Felsen, Büsche, Kisten und Fässer
+- über 300 Bäume, Felsen, Büsche, Farne, umgestürzte Baumstämme (Deckung), Kisten und Fässer
+- physikalischer Himmel mit Sonnenstand und volumetrischen Wolken; das Licht kommt aus diesem Himmel
+- Meer mit Wellen, Himmelsspiegelung, Sonnenglitzern, Farbe nach Wassertiefe und Brandung an der echten Küstenlinie
+- Gras wiegt sich im Wind; Umgebungsgeräusche: Wind, Meeresrauschen (am Strand lauter), Vögel
 - Gegner tauchen 50–80 m von euch entfernt auf und rücken dann vor
 
 ## So spielt man zusammen
@@ -146,5 +149,7 @@ Dann <http://localhost:5173> öffnen. Mitspieler im selben WLAN kommen über
 | Repetiergewehr, Dienstpistole, Munitionskiste, Fass, Felsen; Texturen für Boden, Gebirge, Schnee, Ziegel, Putz, Dachziegel, Beton, Wellblech, Holz | [Poly Haven](https://polyhaven.com) | CC0 (gemeinfrei) |
 | Jeep | Karosserie selbst modelliert (`client/src/vehicles.js`), Reifen und Benzinkanister von Poly Haven | CC0 |
 | MP, Schrotflinte, Raketenwerfer | selbst modelliert (`client/src/guns.js`) nach echten Vorbildern (MP5, Vorderschaft-Repetierflinte, RPG-7); Walnuss-, Metall- und Oliv-Texturen von Poly Haven | CC0 |
+| Farn, Bodendecker (Sauerampfer) | [Poly Haven](https://polyhaven.com) | CC0 |
+| Himmel + Wolken | three.js `Sky` (Preetham-Modell, volumetrische Wolken) | MIT |
 | Bäume und Büsche (inkl. Rinden- und Blatt-Texturen) | [ez-tree](https://github.com/dgreenheck/ez-tree) von Daniel Greenheck | MIT |
 | Sounds und Musik | aus dem Original-Spiel (selbst erzeugt) | — |

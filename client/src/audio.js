@@ -27,6 +27,7 @@ export const audio = {
         buffers[n] = await ctx.decodeAudioData(await res.arrayBuffer());
       } catch { /* Ton fehlt -> still */ }
     }));
+    this.startAmbient();
   },
 
   play(name, volume = 1, pitchVar = 0.06) {
@@ -46,6 +47,59 @@ export const audio = {
     if (d > maxDist) return;
     const k = 1 - d / maxDist;
     this.play(name, volume * k * k, 0.08);
+  },
+
+  // ---------------- Umgebungsgeraeusche: Wind, Brandung, Voegel (synthetisch, keine Dateien)
+  startAmbient() {
+    if (!ctx || this.amb) return;
+    const noise = ctx.createBuffer(1, ctx.sampleRate * 3, ctx.sampleRate);
+    const d = noise.getChannelData(0);
+    let b = 0;
+    for (let i = 0; i < d.length; i++) { b = 0.985 * b + (Math.random() * 2 - 1) * 0.15; d[i] = b; }   // "braunes" Rauschen
+    const src = (lp, bp) => {
+      const s = ctx.createBufferSource(); s.buffer = noise; s.loop = true;
+      const f = ctx.createBiquadFilter(); f.type = bp ? 'bandpass' : 'lowpass'; f.frequency.value = lp; f.Q.value = bp ? 0.6 : 0.7;
+      const g = ctx.createGain(); g.gain.value = 0;
+      s.connect(f).connect(g).connect(master); s.start(Math.random());
+      return { s, f, g };
+    };
+    this.amb = { wind: src(420, false), sea: src(650, true), birdT: 2 };
+  },
+
+  /** shore: 0..1 Naehe zur Kueste, land: auf der Insel, inside: in Gebaeuden (gedaempft). */
+  updateAmbient(dt, { shore = 0, land = 1, inside = false, height = 0 } = {}) {
+    if (!ctx || !this.amb) return;
+    const t = ctx.currentTime, on = this.enabled ? 1 : 0, damp = inside ? 0.35 : 1;
+    const gust = 0.6 + 0.4 * Math.sin(t * 0.23) * Math.sin(t * 0.071 + 1.3);
+    this.amb.wind.g.gain.setTargetAtTime(on * damp * (0.05 + gust * 0.06 + Math.min(0.08, height * 0.002)), t, 0.4);
+    this.amb.wind.f.frequency.setTargetAtTime(300 + gust * 380, t, 0.5);
+    const surf = 0.55 + 0.45 * Math.sin(t * 0.55) ** 2;                    // Wellen rollen an und ziehen zurueck
+    this.amb.sea.g.gain.setTargetAtTime(on * damp * (0.012 + shore * 0.13 * surf), t, 0.3);
+    // Voegel zwitschern ab und zu (nur an Land)
+    this.amb.birdT -= dt;
+    if (this.amb.birdT <= 0) {
+      this.amb.birdT = 2.5 + Math.random() * 6;
+      if (on && land > 0.5 && !inside) this.chirp();
+    }
+  },
+
+  chirp() {
+    const t0 = ctx.currentTime, n = 2 + Math.floor(Math.random() * 4), base = 2600 + Math.random() * 1800;
+    const pan = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+    if (pan) { pan.pan.value = Math.random() * 1.6 - 0.8; pan.connect(master); }
+    for (let i = 0; i < n; i++) {
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      const s = t0 + i * (0.09 + Math.random() * 0.06);
+      o.type = 'sine';
+      o.frequency.setValueAtTime(base, s);
+      o.frequency.exponentialRampToValueAtTime(base * (1.3 + Math.random() * 0.4), s + 0.05);
+      o.frequency.exponentialRampToValueAtTime(base * 0.9, s + 0.08);
+      g.gain.setValueAtTime(0, s);
+      g.gain.linearRampToValueAtTime(0.025, s + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001, s + 0.09);
+      o.connect(g).connect(pan || master);
+      o.start(s); o.stop(s + 0.1);
+    }
   },
 
   setMusic(name, fade = 1.2) {

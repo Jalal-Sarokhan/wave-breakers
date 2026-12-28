@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import * as C from '../../shared/config.js';
 import { heightAt, mulberry32 } from '../../shared/world.js';
 import { makeBuildings } from './buildings.js';
+import { makePhysicalSky, makeOcean, makeClouds, makeWindGrass, makeGroundPlants, makeLogs } from './environment.js';
 import { addEnvironment, makeRealTerrain, makeRealTrees, makeRealRocks, makeRealBarrels, makeRealBushes, makeRealMountains } from './realworld.js';
 
 // low = Handy: weniger Pixel, kleinere Schatten, weniger Gras -> fluessiger
@@ -13,8 +14,8 @@ export function createRenderer(container, low = false) {
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.05;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;   // filmischer Kontrast
+  renderer.toneMappingExposure = 0.95;
   container.appendChild(renderer.domElement);
   return renderer;
 }
@@ -23,13 +24,17 @@ const SKY_TOP = new THREE.Color(0x3d7fd1);
 const SKY_HORIZON = new THREE.Color(0xcfe3ee);
 
 export function buildWorld(scene, layout, { low = false, assets = null, renderer = null } = {}) {
-  scene.fog = new THREE.Fog(SKY_HORIZON, 140, 900);   // grosse Insel + ferne Berge im Dunst
+  const real = !!(assets && renderer);
+  // Dunst in Horizontfarbe -> Luftperspektive (ferne Berge blasser und blaeulich)
+  scene.fog = real ? new THREE.FogExp2(0xa9bfd4, 0.00085) : new THREE.Fog(SKY_HORIZON, 140, 900);
   scene.background = SKY_HORIZON.clone();
-  scene.add(makeSky());
+  scene.add(real ? makePhysicalSky(renderer, scene) : makeSky());
+  const clouds = null;   // Wolken kommen jetzt aus dem Himmels-Shader
+  if (clouds) scene.add(clouds);
 
-  const hemi = new THREE.HemisphereLight(0xcfe8ff, 0x5a6b3a, 0.9);
+  const hemi = new THREE.HemisphereLight(0xbcd6f0, 0x4a5a32, real ? 0.75 : 0.9);
   scene.add(hemi);
-  const sun = new THREE.DirectionalLight(0xfff1d6, 2.4);
+  const sun = new THREE.DirectionalLight(0xfff0d8, real ? 2.7 : 2.4);
   sun.position.set(60, 90, 40);
   sun.castShadow = true;
   sun.shadow.mapSize.set(low ? 1024 : 2048, low ? 1024 : 2048);
@@ -39,10 +44,10 @@ export function buildWorld(scene, layout, { low = false, assets = null, renderer
   sun.shadow.normalBias = 0.04;
   scene.add(sun, sun.target);
 
-  if (assets && renderer) addEnvironment(renderer, scene);
+  if (assets && renderer && !real) addEnvironment(renderer, scene);
   const terrain = assets ? makeRealTerrain(assets) : makeTerrain();
   scene.add(terrain);
-  const water = makeWater();
+  const water = real ? makeOcean(low) : makeWater();
   scene.add(water);
   scene.add(assets ? makeRealMountains(assets, low) : makeMountains(assets));
   const trees = assets ? makeRealTrees(layout, assets) : makeTrees(layout);
@@ -52,7 +57,10 @@ export function buildWorld(scene, layout, { low = false, assets = null, renderer
   scene.add(makeCrates(layout));
   scene.add(assets ? makeRealBarrels(layout, assets) : makeBarrels(layout));
   scene.add(makeBuildings(layout));
-  scene.add(makeGrass(layout, low ? 5000 : 14000));
+  const grass = real ? makeWindGrass(layout, low ? 7000 : 22000) : makeGrass(layout, low ? 5000 : 14000);
+  scene.add(grass);
+  if (real) { scene.add(makeGroundPlants(layout, assets, low)); scene.add(makeLogs(layout, assets)); }
+  let lastT = 0;
 
   return {
     sun,
@@ -63,6 +71,9 @@ export function buildWorld(scene, layout, { low = false, assets = null, renderer
       sun.target.position.set(focus.x, focus.y, focus.z);
       water.material.uniforms.uTime.value = t;
       trees.userData.update?.(t);
+      grass.userData.update?.(t);
+      clouds?.userData.update?.(Math.max(0, t - lastT));
+      lastT = t;
     },
   };
 }

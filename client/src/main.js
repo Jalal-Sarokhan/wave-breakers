@@ -1,7 +1,7 @@
 // Wave Breakers - Client: Menues, Netzwerk, Spielschleife.
 import * as THREE from 'three';
 import * as C from '../../shared/config.js';
-import { buildLayout, heightAt, groundAt, resolveCircle, rayWorld } from '../../shared/world.js';
+import { buildLayout, heightAt, groundAt, resolveCircle, rayWorld, zoneOf } from '../../shared/world.js';
 import { createRenderer, buildWorld } from './scene.js';
 import { makeSoldier, makeHpBar, makeNameTag } from './models.js';
 import { loadAssets, assets } from './assets.js';
@@ -1001,6 +1001,13 @@ function frame() {
   }
 
   audio.listener = { x: camera.position.x, y: camera.position.y, z: camera.position.z };
+  {
+    // Umgebungsgeraeusche: Brandung lauter an der Kueste, gedaempft in Haeusern
+    const r = Math.hypot(camera.position.x, camera.position.z);
+    const shore = Math.max(0, 1 - Math.abs(r - (C.ISLAND_RADIUS + 1)) / 28);
+    const inside = zoneOf(layout, player.pos.x, player.pos.y, player.pos.z) !== 'out';
+    audio.updateAmbient(dt, { shore, land: r < C.ISLAND_RADIUS - 4 ? 1 : 0, inside, height: camera.position.y });
+  }
   updateRemotes(dt);
   updateEnemies(dt);
   updatePickups(dt, t);

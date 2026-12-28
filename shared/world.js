@@ -197,6 +197,18 @@ export function buildLayout(seed = C.WORLD_SEED) {
       }
     }
   }
+  // umgestuerzte Baumstaemme (Deckung zum Hinlegen/Ducken)
+  const logs = [];
+  for (let i = 0; i < 28; i++) {
+    const spot = findSpot(clear2, true);
+    if (!spot) continue;
+    placed.push(spot);
+    const [x, z] = spot;
+    const len = 3.2 + rng() * 3.5, r = 0.22 + rng() * 0.16, rot = rng() * Math.PI;
+    const y = heightAt(x, z);
+    logs.push({ x, y, z, len, r, rot });
+    obstacles.push({ t: 'box', x, z, hw: len / 2, hd: r * 0.95, rot, y0: y - 0.3, h: r * 2 + 0.25 });
+  }
   for (let i = 0; i < 120; i++) {
     const spot = findSpot((C.SPAWN_CLEAR_RADIUS * 0.6) ** 2, false);
     if (spot) bushes.push({ x: spot[0], z: spot[1], y: heightAt(spot[0], spot[1]), s: 0.7 + rng() * 0.6 });
@@ -205,7 +217,7 @@ export function buildLayout(seed = C.WORLD_SEED) {
   const grid = buildGrid(obstacles);
   const nav = buildNav(BUILDINGS);
   const weaponSpots = buildWeaponSpots(nav);
-  const layout = { obstacles, trees, rocks, bushes, crates, barrels, buildings: BUILDINGS, grid, nav, weaponSpots };
+  const layout = { obstacles, trees, rocks, bushes, crates, barrels, logs, buildings: BUILDINGS, grid, nav, weaponSpots };
   layout.vehicleSpots = buildVehicleSpots(layout);
   return layout;
 }
