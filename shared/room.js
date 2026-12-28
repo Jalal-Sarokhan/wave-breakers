@@ -53,6 +53,7 @@ export class Room {
       case 'glass': return this.onGlass(data?.w);
       case 'tyre': return this.onTyre(id, data || {});
       case 'vhit': return this.onVehicleHit(id, data || {});
+      case 'nade': return this.onNade(id, data || {});
       default: return undefined;
     }
   }
@@ -423,11 +424,26 @@ export class Room {
     this.damageEnemy(e, dmg, p, head);
   }
 
+  onNade(id, d) {
+    const p = this.players.get(id);
+    if (!p || p.dead || p.downed || this.state !== 'PLAYING') return;
+    if (!Array.isArray(d.o) || !Array.isArray(d.v) || ![...d.o, ...d.v].every(Number.isFinite)) return;
+    this.emitExcept(id, 'nade', { o: d.o, v: d.v });
+  }
+
   onBoom(id, b) {
     const p = this.players.get(id);
     if (!p || this.state !== 'PLAYING' || !b || ![b.x, b.y, b.z].every(Number.isFinite)) return;
-    const spec = C.WEAPONS.find((w) => w.splash > 0);
-    this.emitExcept(id, 'boom', { x: b.x, y: b.y, z: b.z });
+    const nade = b.kind === 'nade';
+    const spec = nade ? { splash: C.GRENADE.radius, damage: C.GRENADE.damage } : C.WEAPONS.find((w) => w.splash > 0);
+    this.emitExcept(id, 'boom', { x: b.x, y: b.y, z: b.z, kind: nade ? 'nade' : undefined });
+    if (nade) {
+      // Granaten verletzen auch Spieler in der Naehe (auch den Werfer)
+      for (const q of this.players.values()) {
+        const dd = Math.hypot(q.x - b.x, q.y + 1 - b.y, q.z - b.z);
+        if (dd < spec.splash * 0.8 && !q.vehicle) this.damagePlayer(q, (C.GRENADE.playerDamage * (1 - dd / (spec.splash * 0.8))) / this.difficulty.dmg, { x: b.x, z: b.z });
+      }
+    }
     let any = false;
     for (const e of this.enemies.values()) {
       if (e.dying) continue;
@@ -443,7 +459,7 @@ export class Room {
     this.blastGlass(b.x, b.y, b.z, spec.splash);
     for (const v of [...this.vehicles.values()]) {          // Rakete trifft Fahrzeug
       const dd = Math.hypot(v.x - b.x, v.y + 0.8 - b.y, v.z - b.z);
-      if (!v.dead && dd < spec.splash) this.damageVehicle(v, C.ROCKET_VEHICLE * Math.max(0.25, 1 - dd / spec.splash), p);
+      if (!v.dead && dd < spec.splash) this.damageVehicle(v, (nade ? C.GRENADE.vehicle : C.ROCKET_VEHICLE) * Math.max(0.25, 1 - dd / spec.splash), p);
     }
   }
 

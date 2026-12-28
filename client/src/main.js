@@ -10,6 +10,7 @@ import { FirstPersonArms } from './fparms.js';
 import { makeGun } from './guns.js';
 import { VehicleView, driveStep, boatStep, Engine, updateVehicleFx } from './vehicles.js';
 import { Breakables } from './breakables.js';
+import { Grenades } from './grenades.js';
 import { shatterGlass, resetGlass, glassIntact } from './buildings.js';
 import { breakablesNear } from '../../shared/world.js';
 import { WeatherSystem, clockText } from './weather.js';
@@ -74,6 +75,7 @@ const player = new LocalPlayer(camera, layout);
 player.onVault = (w) => { if (glassIntact(w.id)) { shatterGlass(w.id); net.emit('glass', { w: w.id }); } };
 game.player = player;
 const weapons = new Weapons(game);
+const grenades = new Grenades(game, scene);
 game.weapons = weapons;
 game.fpArms = fpArms;
 game.weather = weather;
@@ -104,6 +106,7 @@ const touch = new TouchControls({
   jump() { if (canAct()) player.jump(); },
   crouch() { if (canAct()) player.toggleStance('crouch'); },
   prone() { if (canAct()) player.toggleStance('prone'); },
+  grenade() { if (canAct()) throwGrenade(); },
   weapon() { weapons.cycle(1); },
   vehicle() { toggleVehicle(); },
   menu() {
@@ -267,16 +270,19 @@ net.on('left', ({ id, name }) => {
 });
 net.on('started', () => {
   $('results').classList.add('hidden');
+  grenades.clear(); grenades.reset();
   startPlaying();
 });
 net.on('respawn', ({ x, y, z }) => {
   player.reset(x, y, z);
   weapons.reset();
+  grenades.reset();
   weapons.buildGun();
   if (game.state === 'PLAYING' && game.me.dead) hud.banner('ZURÜCK IM KAMPF!', '#7ed957', 1.8);
 });
 net.on('wave', ({ wave, boss, final }) => {
   game.wave = wave;
+  if (wave > 1) grenades.refill();
   hud.countdown('');
   if (boss) {
     hud.banner(final ? 'FINALE – DER BOSS IST ZURÜCK!' : `WELLE ${wave} – BOSS!`, '#ff5a5a', 2.6);
@@ -456,8 +462,10 @@ net.on('pshot', ({ id, w, o, e }) => {
     rocket(from, new THREE.Vector3(...e[0]), () => {});
   }
 });
-net.on('boom', ({ x, y, z }) => {
+net.on('nade', ({ o, v }) => grenades.spawn(new THREE.Vector3(...o), new THREE.Vector3(...v), false));
+net.on('boom', ({ x, y, z, kind }) => {
   const p = new THREE.Vector3(x, y, z);
+  if (kind === 'nade') { grenades.boom(p, y < C.WATER_LEVEL + 0.1 && heightAt(x, z) < C.WATER_LEVEL); return; }
   explosion(p, false);
   audio.playAt('explosion', x, y, z, { volume: 0.9, maxDist: 120 });
 });
@@ -543,6 +551,14 @@ function setMyVehicle(m) {
     player.stance = 'stand';
     engine.stop();
   }
+}
+
+function throwGrenade() {
+  const inVeh = game.myVeh && game.vehicles.get(game.myVeh.id);
+  if (inVeh && game.myVeh.seat === 0) return;                 // Fahrer hat die Haende am Steuer
+  if (player.swimming || player.ladder || player.vault) return;
+  if (grenades.throw()) hud.notify(`GRANATE! (${grenades.count} übrig)`, 1);
+  else if (grenades.count <= 0) hud.notify('Keine Granaten – neue gibt es zur nächsten Welle', 1.5);
 }
 
 function placeBesideVehicle(view, seat) {
@@ -829,6 +845,7 @@ document.addEventListener('keydown', (e) => {
     case 'KeyX': case 'KeyZ': if (act) player.toggleStance('prone'); break;
     case 'Space': e.preventDefault(); if (act) player.jump(); break;
     case 'KeyF': toggleVehicle(); break;
+    case 'KeyG': if (act) throwGrenade(); break;
     case 'KeyL': hud.notify(weather.toggleTorch() ? 'TASCHENLAMPE AN' : 'TASCHENLAMPE AUS', 1); audio.play('switch', 0.4); break;
     case 'KeyV':
       player.view = player.view === 'first' ? 'third' : 'first';
@@ -1045,6 +1062,7 @@ function frame() {
   weapons.update(dt, game.firing && controls && !driver && !swim, game.aiming && controls && !driver && !swim, alive && !driver && !swim);
   const fpVisible = alive && player.view === 'first' && !weapons.scoped && !driver && !swim;
   breakables.update(dt);
+  grenades.update(dt);
   player.scoped = weapons.scoped;
 
   let focus;
@@ -1172,6 +1190,7 @@ function frame() {
     hudAcc = 0;
     hud.setHealth(me.hp);
     hud.setStamina(player.stamina);
+    $('nades').textContent = `GRANATEN ${grenades.count}`;
     hud.setAir?.(player.air, player.swimming && !inVeh);
     hud.setStance(player.stance, player.sprinting);
     hud.setWave(game.wave, game.left);

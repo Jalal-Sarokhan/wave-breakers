@@ -149,6 +149,7 @@ summary { cursor: pointer; color: var(--muted); }
 #ammo { font-size: 18px; }
 #ammo-mag { font-size: 44px; font-weight: 700; margin-right: 6px; }
 #ammo-res { color: var(--muted); }
+#nades { color: var(--muted); font-size: 13px; margin-top: 2px; letter-spacing: 1px; }
 #reload-hint { color: var(--accent); }
 #slots { display: flex; gap: 6px; justify-content: flex-end; margin-top: 6px; }
 .slot { width: 64px; height: 40px; border: 1px solid var(--line); border-radius: 5px; background: rgba(0,0,0,0.35) center/contain no-repeat;
@@ -193,6 +194,7 @@ summary { cursor: pointer; color: var(--muted); }
 #t-crouch { right: 178px; bottom: 30px; }
 #t-prone { right: 178px; bottom: 96px; }
 #t-weapon { right: 22px; bottom: 196px; }
+#t-nade { right: 158px; bottom: 162px; font-size: 11px; background: rgba(80,100,50,0.45); }
 #t-use { left: 50%; bottom: 34%; transform: translateX(-50%); background: rgba(126,217,87,0.4); border-color: var(--ok); }
 #t-menu { left: 50%; top: 64px; width: 40px; height: 40px; margin-left: -20px; font-size: 14px; }
 

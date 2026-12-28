@@ -34,6 +34,7 @@ export class TouchControls {
       <button class="tb" id="t-crouch">DUCK</button>
       <button class="tb" id="t-prone">LIEG</button>
       <button class="tb wide" id="t-weapon">WAFFE</button>
+      <button class="tb" id="t-nade">GRAN</button>
       <button class="tb wide hidden" id="t-use">E HELFEN</button>
       <button class="tb wide hidden" id="t-veh">JEEP</button>`;
     document.body.appendChild(root);
@@ -60,6 +61,7 @@ export class TouchControls {
     tap('#t-crouch', () => this.h.crouch());
     tap('#t-prone', () => this.h.prone());
     tap('#t-weapon', () => this.h.weapon());
+    tap('#t-nade', () => this.h.grenade?.());
     tap('#t-veh', () => this.h.vehicle?.());
     this.vehBtn = root.querySelector('#t-veh');
     this.useBtn.addEventListener('touchstart', (e) => { e.preventDefault(); this.use = true; this.useBtn.classList.add('on'); }, opts);
