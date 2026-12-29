@@ -131,6 +131,9 @@ export const ENEMY_WEAPONS = [
 // je nach Waffe einen eigenen Platz mit Sicht (min/max = Abstand zum Spieler, hold = Sekunden,
 // die er dort bleibt, bevor er die Stellung wechselt; high = wie stark Anhoehen bevorzugt werden,
 // spread = wie weit (Bogenmass) er um den Spieler herumgeht -> Angriffe aus verschiedenen Richtungen)
+// Was Gegner ueber den Spieler wissen: Schuesse hoeren (m), Kameraden informieren (m, Fehler m),
+// ungenaue Funkmeldung nach so vielen Sekunden ohne Info (Fehler m), Startwissen (Fehler m)
+export const ENEMY_INTEL = { hear: 45, share: 30, shareErr: 4, radio: 22, radioErr: 15, spawnErr: 18 };
 export const ENEMY_POSTS = {
   'SCHARFSCHÜTZE': { min: 32, max: 56, hold: [16, 28], high: 1.0, spread: 1.3, cover: 3.5 },
   GEWEHR: { min: 15, max: 25, hold: [7, 13], high: 0.45, spread: 1.4, cover: 2.5 },

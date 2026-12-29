@@ -433,6 +433,14 @@ export class Room {
     if (!p || p.downed || p.dead || this.state !== 'PLAYING') return;
     p.shots++;
     this.emitExcept(id, 'pshot', { id, w: s.w | 0, o: s.o, e: s.e });
+    // Schuesse sind zu hoeren -> Gegner in der Naehe wissen ungefaehr, wo er ist (Messer nicht)
+    if (!C.WEAPONS[s.w | 0]?.melee) {
+      const H = C.ENEMY_INTEL.hear * (C.WEAPONS[s.w | 0]?.name === 'SCHARFSCHÜTZE' ? 1.6 : 1);
+      for (const e of this.enemies.values()) {
+        if (e.los || Math.hypot(e.x - p.x, e.z - p.z) > H) continue;
+        if (!e.known || e.known.t < this.time - 0.8 || e.known.vague) e.known = this.guessPos(p, 4);
+      }
+    }
   }
 
   onHit(id, h) {
@@ -633,7 +641,12 @@ export class Room {
   /** how = womit (Waffen-Index, 'mg', 'nade', 'boom', 'veh') -> Symbol im Killfeed */
   damageEnemy(e, dmg, p, head, how = 'boom') {
     e.hp -= dmg;
-    if (e.hp > 0) return;
+    if (e.hp > 0) {
+      // getroffen: weiss jetzt genau, woher, und wechselt oft die Stellung
+      if (p && Number.isFinite(p.x)) e.known = { x: p.x, y: p.y, z: p.z, t: this.time, id: p.id };
+      if (e.post && Math.random() < 0.5) e.postT = Math.min(e.postT, rnd(0.3, 1.2));
+      return;
+    }
     e.dying = true;
     this.enemies.delete(e.id);
     const now = this.time;
@@ -863,6 +876,12 @@ export class Room {
     return [p.x, p.y + C.PLAYER_EYE[p.stance] - 0.15, p.z];
   }
 
+  /** Ungefaehre Position eines Spielers (mit Fehler in Metern) fuer das Wissen der Gegner */
+  guessPos(p, err) {
+    const a = Math.random() * Math.PI * 2, d = Math.random() * err;
+    return { x: p.x + Math.cos(a) * d, y: p.y, z: p.z + Math.sin(a) * d, t: this.time, id: p.id, vague: err > 6 };
+  }
+
   chooseTarget(e) {
     let best = null, bd = Infinity;
     for (const p of this.alivePlayers()) {
@@ -1028,7 +1047,18 @@ export class Room {
     const tx = p.x - e.x, tz = p.z - e.z;
     const dist = Math.hypot(tx, tz);
     const fx = dist > 1e-3 ? tx / dist : 0, fz = dist > 1e-3 ? tz / dist : 1;
-    e.yaw = Math.atan2(fx, fz);
+    // ---- Wissen: Wo vermutet er den Spieler? Er kennt nur die zuletzt bekannte Stelle (gesehen,
+    // Schuesse gehoert, getroffen worden, Meldung eines Kameraden). Ohne neue Infos gibt es ab und
+    // zu eine ungenaue Funkmeldung, damit sich niemand ewig verstecken kann.
+    const I = C.ENEMY_INTEL;
+    if (e.los) e.known = { x: p.x, y: p.y, z: p.z, t: this.time, id: p.id };
+    if (!e.known || e.known.id !== p.id) e.known = this.guessPos(p, I.spawnErr);
+    else if (this.time - e.known.t > I.radio) e.known = this.guessPos(p, I.radioErr);
+    const K = e.known, kAge = this.time - K.t;
+    const kdx = K.x - e.x, kdz = K.z - e.z, kd = Math.hypot(kdx, kdz) || 1;
+    const kx = kdx / kd, kz = kdz / kd;
+    e.yaw = e.los ? Math.atan2(fx, fz) : Math.atan2(kx, kz);        // ohne Sicht: dorthin, wo er ihn vermutet
+    const target = { x: K.x, y: K.y, z: K.z, stance: e.los ? p.stance : 'stand' };
 
     // ---- Weg in / durch Gebaeude (Tuer, Zwischenwand, Treppe)
     e.navTimer -= dt;
@@ -1043,9 +1073,9 @@ export class Room {
     }
     if (replan) {
       if (e.zone !== e.lastZone) { e.committed = null; e.lastZone = e.zone; }
-      const tzone = zoneOf(this.layout, p.x, p.y, p.z);
+      const tzone = zoneOf(this.layout, K.x, K.y, K.z);
       e.pzone = tzone;
-      e.wp = navStep(this.layout, e.x, e.z, e.zone, tzone, e.committed, p.x, p.z);
+      e.wp = navStep(this.layout, e.x, e.z, e.zone, tzone, e.committed, K.x, K.z);
       if (e.wp?.through) {
         e.committed = e.wp.portal;
         if (e.wp.win === undefined) e.exit = { wp: e.wp, until: this.time + 2.5 };
@@ -1086,20 +1116,22 @@ export class Room {
       else e.dodgeCd = 0.3;
     }
     if (e.dodge && this.time > e.dodge.until) e.dodge = null;
-    const stop = inside ? (e.storm ? 1.6 : Math.min(e.spec.stop, 4)) : e.blind > 3 ? Math.min(e.spec.stop, 3) : e.spec.stop;
+    const stop = inside ? (e.storm ? 1.6 : Math.min(e.spec.stop, 4)) : e.boss && e.blind > 3 ? Math.min(e.spec.stop, 3) : e.spec.stop;
     // ---- eigene Stellung (statt dem Spieler hinterherzulaufen)
     const ps = !e.boss && !inside && !(e.storm && e.pzone && e.pzone !== 'out') && C.ENEMY_POSTS[e.spec.name];
     if (!ps) { e.post = null; e.atPost = false; }
     else {
       e.postT -= dt;
-      const pd = e.post ? Math.hypot(e.post.x - p.x, e.post.z - p.z) : 0;
+      const pd = e.post ? Math.hypot(e.post.x - K.x, e.post.z - K.z) : 0;
       const outOfRange = e.post && (pd > Math.min(e.spec.range, this.enemyVisibility()) - 1 || pd < ps.min * 0.45);
       // Sicht verloren (Spieler hat sich versteckt / bewegt) -> neuen Blickwinkel suchen
       const lost = e.atPost && e.blind > (e.w === 3 ? 3.5 : 2);
       if ((!e.post || e.postT <= 0 || outOfRange || lost) && this.time >= e.postSearch) {
         e.postSearch = this.time + rnd(0.8, 1.4);
         // erst in der Naehe suchen, sonst im weiten Bogen -> nur wenn gar nichts geht, rueckt er naeher
-        const np = this.findPost(e, p, ps) || this.findPost(e, p, { ...ps, spread: Math.PI, min: ps.min * 0.75, max: ps.max * 1.25 });
+        // Keine frischen Infos -> vorsichtig naeher an die vermutete Stelle (suchen), aber nie direkt hin
+        const q = lost && kAge > 4 ? { ...ps, min: ps.min * 0.6, max: Math.max(ps.min * 0.6 + 4, ps.max * 0.7) } : ps;
+        const np = this.findPost(e, target, q) || this.findPost(e, target, { ...q, spread: Math.PI, min: q.min * 0.75, max: q.max * 1.25 });
         if (np) { e.post = np; e.postT = rnd(ps.hold[0], ps.hold[1]); e.atPost = false; e.postWpT = 0; }
         else if (!e.post || outOfRange || lost) e.post = null;   // nichts gefunden -> naeher heran (alter Anlauf)
         else e.postT = 2;
@@ -1156,10 +1188,11 @@ export class Room {
       const sp = e.speed * (inside ? 0.85 : 1);
       mx = sx * sp; mz = sz * sp;
       if (!e.los) e.yaw = Math.atan2(sx, sz);          // ohne Sicht: in Laufrichtung schauen
-    } else if (dist > stop) {
-      // Flanke: von weitem schraeg anlaufen, je naeher desto direkter
-      let [ax, az] = [fx, fz];
-      if (e.flank && !inside && dist > 14) [ax, az] = rotY(fx, fz, e.flank * 57.3 * Math.min(1, (dist - 14) / 20));
+    } else if (ps ? kd > ps.min * 0.8 : dist > stop) {
+      // ohne Stellung: Richtung vermutete Stelle (nicht bis an den Spieler heran), Flanke von weitem
+      const [bx, bz] = ps ? [kx, kz] : [fx, fz], bd = ps ? kd : dist;
+      let [ax, az] = [bx, bz];
+      if (e.flank && !inside && bd > 14) [ax, az] = rotY(bx, bz, e.flank * 57.3 * Math.min(1, (bd - 14) / 20));
       const [sx, sz] = inside ? [fx, fz] : steer(ax, az, 'chase');
       mx = sx * e.speed; mz = sz * e.speed;
     } else if (inside) {
@@ -1229,6 +1262,14 @@ export class Room {
       if (e.los && !had) e.shootTimer = Math.max(e.shootTimer, this.difficulty.react * rnd(0.8, 1.25));
     }
     const vis = this.enemyVisibility();
+    // sieht ihn -> ruft es den Kameraden in der Naehe zu (etwas ungenau)
+    if (e.los && this.time > (e.shareT || 0)) {
+      e.shareT = this.time + 1.5;
+      for (const o of this.enemies.values()) {
+        if (o === e || o.los || Math.hypot(o.x - e.x, o.z - e.z) > I.share) continue;
+        if (!o.known || o.known.t < this.time - 1) o.known = this.guessPos(p, I.shareErr);
+      }
+    }
     // Scharfschuetze legt gleich an: Zielfernrohr blitzt (Warnung fuer den Spieler, Zeit fuer Deckung)
     e.sights = e.w === 3 && e.los && e.reloadT <= 0 && dist <= Math.min(e.spec.range, vis) && e.shootTimer < 1.4;
     if (dist <= Math.min(e.spec.range, vis) && e.los && e.reloadT <= 0) {
@@ -1245,12 +1286,12 @@ export class Room {
     }
     // Spieler versteckt sich laenger (keine Sicht, nicht im Haus): Granate werfen
     const N = C.ENEMY_NADE;
-    if (e.nades > 0 && this.nadeCd <= 0 && !inside && !e.los && e.blind > N.minBlind && dist > N.minDist && dist < N.maxDist) {
+    if (e.nades > 0 && this.nadeCd <= 0 && !inside && !e.los && kAge < 6 && !K.vague && e.blind > N.minBlind && kd > N.minDist && kd < N.maxDist) {
       e.nadeCheck = (e.nadeCheck || 0) - dt;
       if (e.nadeCheck <= 0) {
         e.nadeCheck = 1;
-        if (Math.random() < N.chance * this.difficulty.nade && zoneOf(this.layout, p.x, p.y, p.z) === 'out') {
-          e.nades--; this.enemyNade(e, p); e.shootTimer = Math.max(e.shootTimer, 1);
+        if (Math.random() < N.chance * this.difficulty.nade && zoneOf(this.layout, K.x, K.y, K.z) === 'out') {
+          e.nades--; this.enemyNade(e, K);   // dorthin, wo er ihn zuletzt gesehen/gehoert hat e.shootTimer = Math.max(e.shootTimer, 1);
         }
       }
     }
