@@ -705,7 +705,7 @@ function insideWalls(n, x, z) {
 }
 
 /** Umweg um das erste Gebaeude, das die Strecke blockiert (oder null). */
-function detour(layout, ex, ez, tx, tz) {
+export function detour(layout, ex, ez, tx, tz) {
   let block = null, bd = Infinity;
   for (const n of layout.nav) {
     const dn = Math.hypot(n.b.x - ex, n.b.z - ez);

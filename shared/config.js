@@ -120,6 +120,18 @@ export const ENEMY_WEAPONS = [
     gun: 0x3c3c1e, gunLen: 0.9, tracer: 0xff7828, body: 0x464650, explosive: true },
 ];
 
+// ---------- Stellungen: Gegner laufen nicht stur hinter dem Spieler her, sondern suchen sich
+// je nach Waffe einen eigenen Platz mit Sicht (min/max = Abstand zum Spieler, hold = Sekunden,
+// die er dort bleibt, bevor er die Stellung wechselt; high = wie stark Anhoehen bevorzugt werden,
+// spread = wie weit (Bogenmass) er um den Spieler herumgeht -> Angriffe aus verschiedenen Richtungen)
+export const ENEMY_POSTS = {
+  'SCHARFSCHÜTZE': { min: 32, max: 56, hold: [16, 28], high: 1.0, spread: 1.3, cover: 3.5 },
+  GEWEHR: { min: 15, max: 25, hold: [7, 13], high: 0.45, spread: 1.4, cover: 2.5 },
+  RAKETE: { min: 16, max: 28, hold: [7, 12], high: 0.45, spread: 1.2, cover: 2.0 },
+  SMG: { min: 7, max: 14, hold: [3, 6], high: 0, spread: 1.6, cover: 1.0 },
+  SCHROTFLINTE: { min: 4, max: 9, hold: [2.5, 5], high: 0, spread: 1.7, cover: 0.6 },
+};
+
 // ---------- Boss ----------
 export const BOSS = {
   name: 'BOSS', hp: 30, scale: 1.7, speedFactor: 0.7, score: 150,

@@ -3,7 +3,7 @@
 // Leben und Punkte -> alle sehen dasselbe.
 // send(to, except, ev, data): to = Spieler-ID oder null (= alle), except = auszulassende ID.
 import * as C from './config.js';
-import { heightAt, groundAt, rayObstacles, lineOfSight, resolveCircle, zoneOf, navStep, rayWindows, windowById, nearby } from './world.js';
+import { heightAt, groundAt, rayObstacles, lineOfSight, resolveCircle, zoneOf, navStep, rayWindows, windowById, nearby, detour } from './world.js';
 
 const rnd = (a, b) => a + Math.random() * (b - a);
 const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
@@ -560,7 +560,7 @@ export class Room {
       storm: !e.boss && (e.w === 1 || e.w === 2 || (e.w !== 3 && Math.random() < 0.65)),
       zone: 'out', lastZone: 'out', wp: null, committed: null, navTimer: Math.random() * 0.3, vx: 0, vz: 0,
       ammo: e.spec.mag ?? 99, reloadT: 0, cover: null, crouch: false, dodge: null, dodgeCd: rnd(1, 3),
-      nades: e.boss ? 0 : 1, flank: 0,
+      nades: e.boss ? 0 : 1, flank: 0, post: null, postT: 0, postSearch: 0, atPost: false, postWp: null, postWpT: 0,
     });
     // Manche kommen nicht geradeaus, sondern schraeg von der Seite (Flanke); im Haus fuehrt die Navigation
     if (!e.boss && e.w !== 3 && Math.random() < 0.45) e.flank = pick([-1, 1]) * rnd(0.5, 0.9);
@@ -782,6 +782,52 @@ export class Room {
   }
 
   /**
+   * Eigene Stellung fuer einen Gegner: ein Platz im Wunschabstand zum Spieler (je nach Waffe), mit
+   * freier Schusslinie, moeglichst nahe an Deckung (Fels, Baum, Kiste), Scharfschuetzen bevorzugt
+   * erhoeht, nicht zu dicht an anderen Gegnern und ungefaehr auf seiner Seite (er laeuft nicht
+   * quer durch die Schusslinie). Gibt {x, z} oder null.
+   */
+  findPost(e, p, ps) {
+    const vis = this.enemyVisibility();
+    const maxD = Math.max(6, Math.min(ps.max, e.spec.range - 2, vis - 3));
+    const minD = Math.min(ps.min, maxD - 2);
+    const eyeY = p.y + (C.PLAYER_EYE[p.stance] ?? 1.75) - 0.15;
+    const R = C.ISLAND_RADIUS - 5;
+    const side = Math.atan2(e.z - p.z, e.x - p.x);
+    let best = null, bs = -Infinity;
+    for (let k = 0; k < 22; k++) {
+      const a = side + rnd(-ps.spread, ps.spread), d = rnd(minD, maxD);
+      const x = p.x + Math.cos(a) * d, z = p.z + Math.sin(a) * d;
+      if (Math.hypot(x, z) > R) continue;
+      const h = heightAt(x, z);
+      if (h <= 0.3 || zoneOf(this.layout, x, h, z) !== 'out') continue;
+      const [rx, rz] = resolveCircle(this.layout, x, z, 0.45, h + 0.1);
+      if (Math.hypot(rx - x, rz - z) > 0.3) continue;
+      if (!lineOfSight(this.layout, rx, h + 1.2, rz, p.x, eyeY, p.z)) continue;        // von dort aus schiessen koennen
+      let s = rnd(0, 1.5);
+      s -= Math.hypot(rx - e.x, rz - e.z) * 0.07;                                      // nicht ewig laufen
+      s += Math.max(-4, Math.min(8, h - p.y)) * ps.high * 0.6;                           // Anhoehe
+      // Deckung in der Naehe (Fels / Baum / Kiste / Mauer)
+      let cover = 0;
+      for (const i of nearby(this.layout, rx, rz, 3)) {
+        const o = this.layout.obstacles[i];
+        if (o.dead) continue;
+        const od = Math.hypot(o.x - rx, o.z - rz) - (o.r ?? Math.max(o.hw || 0, o.hd || 0));
+        if (od < 2.2) { cover = 1; break; }
+      }
+      s += cover * ps.cover;
+      // nicht alle auf einem Haufen
+      for (const o of this.enemies.values()) {
+        if (o === e) continue;
+        const t = o.post || o, dd = Math.hypot(t.x - rx, t.z - rz);
+        if (dd < 7) s -= (7 - dd) * 0.7;
+      }
+      if (s > bs) { bs = s; best = { x: rx, z: rz }; }
+    }
+    return best;
+  }
+
+  /**
    * Deckung zum Nachladen: hinter einem Felsen / dicken Baum / einer Kiste oder Wand in der Naehe, auf der
    * dem Spieler abgewandten Seite und ohne Sicht auf ihn. Gibt {x, z} oder null.
    */
@@ -903,6 +949,7 @@ export class Room {
     if (replan) {
       if (e.zone !== e.lastZone) { e.committed = null; e.lastZone = e.zone; }
       const tzone = zoneOf(this.layout, p.x, p.y, p.z);
+      e.pzone = tzone;
       e.wp = navStep(this.layout, e.x, e.z, e.zone, tzone, e.committed, p.x, p.z);
       if (e.wp?.through) {
         e.committed = e.wp.portal;
@@ -944,6 +991,23 @@ export class Room {
     }
     if (e.dodge && this.time > e.dodge.until) e.dodge = null;
     const stop = inside ? (e.storm ? 1.6 : Math.min(e.spec.stop, 4)) : e.blind > 3 ? Math.min(e.spec.stop, 3) : e.spec.stop;
+    // ---- eigene Stellung (statt dem Spieler hinterherzulaufen)
+    const ps = !e.boss && !inside && !(e.storm && e.pzone && e.pzone !== 'out') && C.ENEMY_POSTS[e.spec.name];
+    if (!ps) { e.post = null; e.atPost = false; }
+    else {
+      e.postT -= dt;
+      const pd = e.post ? Math.hypot(e.post.x - p.x, e.post.z - p.z) : 0;
+      const outOfRange = e.post && (pd > Math.min(e.spec.range, this.enemyVisibility()) - 1 || pd < ps.min * 0.45);
+      // Sicht verloren (Spieler hat sich versteckt / bewegt) -> neuen Blickwinkel suchen
+      const lost = e.atPost && e.blind > (e.w === 3 ? 3.5 : 2);
+      if ((!e.post || e.postT <= 0 || outOfRange || lost) && this.time >= e.postSearch) {
+        e.postSearch = this.time + rnd(0.8, 1.4);
+        const np = this.findPost(e, p, ps);
+        if (np) { e.post = np; e.postT = rnd(ps.hold[0], ps.hold[1]); e.atPost = false; e.postWpT = 0; }
+        else if (!e.post || outOfRange || lost) e.post = null;   // nichts gefunden -> naeher heran (alter Anlauf)
+        else e.postT = 2;
+      }
+    }
     let atCover = false;
     if (e.cover) {
       // in Deckung laufen (Blick bleibt beim Spieler), dort geduckt nachladen
@@ -953,6 +1017,29 @@ export class Room {
     } else if (e.dodge) {
       const [sx, sz] = steer(fz * e.dodge.s, -fx * e.dodge.s, 'dodge' + e.dodge.s);
       mx = sx * e.speed * 1.35; mz = sz * e.speed * 1.35;
+    } else if (e.post && !e.exit) {
+      const cx = e.post.x - e.x, cz = e.post.z - e.z, cd = Math.hypot(cx, cz);
+      if (cd > 0.9) {
+        e.atPost = false;
+        // Haus im Weg? -> aussen herum (Ecken), sonst direkt
+        e.postWpT -= dt;
+        if (e.postWpT <= 0) { e.postWp = detour(this.layout, e.x, e.z, e.post.x, e.post.z); e.postWpT = 0.5; }
+        const g = e.postWp || e.post;
+        const gx = g.x - e.x, gz = g.z - e.z, gd = Math.hypot(gx, gz) || 1;
+        const [sx, sz] = steer(gx / gd, gz / gd, 'post');
+        // unter Beschuss bzw. mit Sicht vorsichtiger, sonst zuegig
+        const sp = e.speed * (e.los ? 0.85 : 1.1);
+        mx = sx * sp; mz = sz * sp;
+        if (!e.los) e.yaw = Math.atan2(sx, sz);
+      } else {
+        e.atPost = true;
+        // kurze Seitschritte in der Stellung (nicht beim Scharfschuetzen: der liegt still)
+        if (e.w !== 3) {
+          e.strafeTimer -= dt;
+          if (e.strafeTimer <= 0) { e.strafeDir = pick([-1, 0, 0, 1]); e.strafeTimer = rnd(0.8, 2); }
+          if (e.strafeDir) { const [sx, sz] = steer(fz * e.strafeDir, -fx * e.strafeDir, 'pstrafe' + e.strafeDir); mx = sx * e.speed * 0.3; mz = sz * e.speed * 0.3; }
+        }
+      }
     } else if (e.wp && (e.storm || !e.los || e.exit)) {
       // zum naechsten Wegpunkt (Tuer / Treppe / Ecke ums Haus)
       const wx = e.wp.x - e.x, wz = e.wp.z - e.z, wd = Math.hypot(wx, wz) || 1;
@@ -978,7 +1065,7 @@ export class Room {
       }
     }
     // Geduckt: in der Deckung und beim Schiessen auf Distanz (Gewehr/Scharfschuetze) -> kleineres Ziel
-    e.crouch = !e.boss && !inside && (atCover || (!!e.spec.crouch && e.los && dist > 14 && Math.hypot(mx, mz) < 0.5));
+    e.crouch = !e.boss && !inside && (atCover || (e.atPost && e.w === 3) || (!!e.spec.crouch && e.los && dist > 14 && Math.hypot(mx, mz) < 0.5));
     // Festgeklemmt (z. B. zwischen Kistenstapel und Schuppenwand, alle Ausweichrichtungen zu)?
     // Er will laufen, kommt aber kaum vom Fleck -> ein paar Schritte in eine zufaellige Richtung
     if (e.unstick && this.time < e.unstick.until) { mx = e.unstick.x * e.speed; mz = e.unstick.z * e.speed; }

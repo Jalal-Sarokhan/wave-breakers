@@ -120,11 +120,25 @@ const touch = new TouchControls({
 player.stick = touch.stick;
 if (new URLSearchParams(location.search).has('debug')) window.wb = game;
 
-window.addEventListener('resize', () => {
-  camera.aspect = window.innerWidth / window.innerHeight;
+// Groesse an das Fenster anpassen. Auf Handys (v. a. iOS Safari) kommt das
+// resize-Event beim Drehen ins Querformat oft mit veralteten Massen an ->
+// die Szene fuellte nur einen Teil des Bildschirms. Deshalb zusaetzlich
+// jedes Bild pruefen, ob die Groesse noch stimmt.
+let fitW = 0, fitH = 0;
+function fitRenderer() {
+  const vv = window.visualViewport;
+  const w = Math.round(Math.max(document.documentElement.clientWidth, window.innerWidth, vv ? vv.width : 0));
+  const h = Math.round(Math.max(document.documentElement.clientHeight, window.innerHeight, vv ? vv.height : 0));
+  if (w === fitW && h === fitH) return;
+  fitW = w; fitH = h;
+  camera.aspect = w / h;
   camera.updateProjectionMatrix();
-  renderer.setSize(window.innerWidth, window.innerHeight);
-});
+  renderer.setSize(w, h);
+}
+window.addEventListener('resize', fitRenderer);
+window.addEventListener('orientationchange', () => setTimeout(fitRenderer, 250));
+window.visualViewport?.addEventListener('resize', fitRenderer);
+fitRenderer();
 
 // Menue-Kamera kreist ueber der Insel
 let menuAngle = 0;
@@ -1098,6 +1112,7 @@ function updatePickups(dt, t) {
 
 function frame() {
   requestAnimationFrame(frame);
+  fitRenderer();
   const now = performance.now();
   const dt = Math.min(0.05, (now - lastNow) / 1000);
   lastNow = now;
