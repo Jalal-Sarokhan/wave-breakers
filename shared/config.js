@@ -159,6 +159,8 @@ export const ENEMY_PROFILES = [
   { name: 'Elite', skill: 1.25, aggr: 0.8, react: 0.62, team: 1.5 },
 ];
 export const PROFILE_WEIGHTS = { LEICHT: [5, 4, 1, 0], NORMAL: [2, 5, 2.5, 0.5], SCHWER: [0.5, 3, 4, 2.5] };
+// Leichen: wie lange sie liegen (s), ab welcher Entfernung (m) Gegner sie entdecken -> Alarm
+export const CORPSE = { stay: 45, see: 24 };
 export const ENEMY_INTEL = { hear: 45, share: 30, shareErr: 4, radio: 45, radioErr: 30, spawnErr: 35 };
 // Entdecken: Sichtfeld (Grad), ganz nah (m) merkt er es immer, Grundzeit (s) + 1 s je perM Meter;
 // Faktoren: geduckt/liegend schneller verborgen (kleiner = schwerer zu sehen), still = laenger,

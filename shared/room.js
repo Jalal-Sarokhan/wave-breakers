@@ -42,6 +42,7 @@ export class Room {
   handle(id, ev, data) {
     switch (ev) {
       case 'difficulty': return this.setDifficulty(id, data);
+      case 'level': return this.setLevel(id, data);
       case 'start': return this.start(id);
       case 'state': return this.onState(id, data);
       case 'shot': return this.onShot(id, data || {});
@@ -75,6 +76,8 @@ export class Room {
     this.enemies = new Map();
     this.pickups = new Map();
     this.smokes = [];
+    this.corpses = [];
+    this.suspicion = new Map();
     this.mission = null;
     this.spawnQueue = 0;
     this.spawnTimer = 0;
@@ -396,6 +399,13 @@ export class Room {
     this.emitTo(p.id, 'respawn', { x, y: p.y, z });
   }
 
+  /** Host waehlt die Mission (bis zur freigeschalteten; das merkt sich sein Browser) */
+  setLevel(id, n) {
+    if (id !== this.host || this.state === 'PLAYING' || !Number.isInteger(n) || n < 1 || n > C.MISSIONS.length) return;
+    this.level = n;
+    this.broadcastRoom();
+  }
+
   setDifficulty(id, name) {
     if (id !== this.host || this.state === 'PLAYING' || !C.DIFFICULTIES[name]) return;
     this.difficultyName = name;
@@ -481,7 +491,14 @@ export class Room {
     // Messer nur aus der Naehe (Spielerposition ist hoechstens ein paar Zehntel veraltet)
     if (spec.melee && Math.hypot(e.x - p.x, e.z - p.z) > spec.range + 1.5) return;
     const head = !!h.head, leg = !head && !!h.leg;
-    const dmg = Math.min(Number(h.dmg) || 0, spec.damage) * (head ? C.HEADSHOT_MULTIPLIER : leg ? C.LEG_MULTIPLIER : 1);
+    let dmg = Math.min(Number(h.dmg) || 0, spec.damage) * (head ? C.HEADSHOT_MULTIPLIER : leg ? C.LEG_MULTIPLIER : 1);
+    // Messer gegen einen ahnungslosen Gegner (sieht einen nicht, nicht gerade alarmiert) oder von hinten: lautlos ausgeschaltet
+    if (spec.melee && !e.boss) {
+      const fx = Math.sin(e.yaw), fz = Math.cos(e.yaw), dx = p.x - e.x, dz = p.z - e.z, d = Math.hypot(dx, dz) || 1;
+      const behind = (fx * dx + fz * dz) / d < -0.2;
+      const unaware = !e.los && (!e.known || this.time - e.known.t > 4 || e.known.vague);
+      if (behind || unaware) { dmg = 999; this.emitTo(p.id, 'takedown', {}); }
+    }
     p.hits++;
     this.damageEnemy(e, dmg, p, head, h.w === 'mg' ? 'mg' : h.w | 0);
   }
@@ -686,6 +703,7 @@ export class Room {
     }
     e.dying = true;
     this.enemies.delete(e.id);
+    (this.corpses ||= []).push({ x: e.x, y: e.y, z: e.z, t: this.time, found: false });
     const now = this.time;
     p.combo = now - p.lastKill <= C.COMBO_WINDOW ? Math.min(C.COMBO_MAX, p.combo + 1) : 1;
     p.lastKill = now;
@@ -833,9 +851,11 @@ export class Room {
 
     this.nadeCd = Math.max(0, (this.nadeCd || 0) - dt);
     if (this.smokes?.length) this.smokes = this.smokes.filter((s) => this.time - s.t0 < C.SMOKE.duration);
+    if (this.corpses?.length) this.corpses = this.corpses.filter((c) => this.time - c.t < C.CORPSE.stay);
     this.updateSky(dt);
     this.updateVehicles(dt);
     this.updateEnemyVehicles(dt);
+    this.suspicion.clear();
     for (const e of [...this.enemies.values()]) this.updateEnemy(e, dt);
     this.updatePlayers(dt);
     this.updatePickups(dt);
@@ -1460,6 +1480,25 @@ export class Room {
       if (e.los && !had) e.shootTimer = Math.max(e.shootTimer, this.difficulty.react * (e.prof?.react ?? 1) * rnd(0.8, 1.25));
     }
     const vis = this.enemyVisibility();
+    // tote Kameraden entdecken -> Alarm (wer leise vorgeht, sollte sie nicht offen liegen lassen)
+    if (this.corpses?.length && !e.los && this.time > (e.corpseT || 0)) {
+      e.corpseT = this.time + 0.6;
+      const fy = Math.sin(e.yaw), fz2 = Math.cos(e.yaw);
+      for (const c of this.corpses) {
+        if (c.found) continue;
+        const dx = c.x - e.x, dz = c.z - e.z, d = Math.hypot(dx, dz);
+        if (d > C.CORPSE.see || d < 0.5 || (dx * fy + dz * fz2) / d < 0.5) continue;
+        if (!this.lineOfSightE(e.x, e.y + 1.5, e.z, c.x, c.y + 0.3, c.z)) continue;
+        c.found = true;
+        e.known = this.guessPosAt(c, 15);
+        this.raiseAlarm?.(c);
+        this.emit('corpse', { x: c.x, z: c.z });
+        break;
+      }
+    }
+    // Spieler wird gerade bemerkt (Entdeckungs-Balken waechst) -> Anzeige fuer ihn
+    if (!e.los && (e.spot || 0) > 0.12) this.suspicion.set(p.id, Math.max(this.suspicion.get(p.id) || 0, e.spot));
+    else if (e.los) this.suspicion.set(p.id, 1);
     // sieht ihn -> ruft es den Kameraden in der Naehe zu (etwas ungenau)
     if (e.los && this.time > (e.shareT || 0)) {
       e.shareT = this.time + 1.5;
@@ -1557,7 +1596,7 @@ export class Room {
       env: [r2(this.hour), C.WEATHERS.indexOf(this.weather), C.WEATHERS.indexOf(this.prevWeather), r2(this.weatherBlend)],
       vehicles,
       t: Date.now(), wave: this.wave, left: this.enemies.size + this.spawnQueue, score: this.teamScore,
-      players, enemies, pickups, boss: this.bossInfo(), m: this.missionSnap(),
+      players, enemies, pickups, boss: this.bossInfo(), m: this.missionSnap(), sus: [...this.suspicion].map(([id, v]) => [id, r2(Math.min(1, v))]),
     });
   }
 

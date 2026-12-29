@@ -285,3 +285,16 @@ body.touch .desk-only { display: none; }
   #briefing .brief p.tiny:not(:first-child) { display: none; }
   #briefing .brief button { position: sticky; bottom: 0; margin-top: 4px; padding: 9px; }
 }
+
+/* Entdeckungs-Anzeige (Schleichen): waechst, solange ein Gegner einen bemerkt */
+#susp { position: absolute; left: 50%; top: calc(50% - 64px); transform: translateX(-50%); text-align: center; pointer-events: none;
+  font-size: 11px; font-weight: 800; letter-spacing: 2px; color: #ffd23c; text-shadow: 0 0 3px #000; }
+#susp .sb { width: 90px; height: 5px; margin: 3px auto 0; background: rgba(0,0,0,0.5); border-radius: 3px; overflow: hidden; }
+#susp .sb > div { height: 100%; width: 0; background: #ffd23c; transition: width .15s; }
+#susp.found { color: #ff4b3e; }
+#susp.found .sb > div { background: #ff4b3e; }
+/* Missionsauswahl in der Lobby */
+#mission-row { display: flex; flex-wrap: wrap; gap: 5px; justify-content: center; margin: 8px 0 4px; }
+#mission-row button { min-width: 34px; padding: 6px 8px; font-size: 12px; }
+#mission-row button.sel { background: var(--accent); color: #111; }
+#mission-row button:disabled { opacity: .3; }

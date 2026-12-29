@@ -250,6 +250,7 @@ $('btn-copy').onclick = () => {
 };
 $('btn-start').onclick = () => { audio.play('ui_click', 0.6); net.emit('start'); };
 const leaveRoom = () => {
+  game.levelSent = false;
   net.emit('leave');
   exitPlaying();
   game.room = null;
@@ -293,10 +294,21 @@ function renderLobby(r) {
   $('diff-buttons').querySelectorAll('button').forEach((b) => (b.onclick = () => net.emit('difficulty', b.dataset.d)));
   $('btn-start').classList.toggle('hidden', !isHost);
   $('btn-start').textContent = r.level ? `MISSION ${r.level} STARTEN – ${r.mission}` : 'SPIEL STARTEN';
+  // Fortschritt (im Browser gespeichert): freigeschaltete Missionen waehlbar, beim ersten Mal die naechste
+  const unlocked = Math.max(1, Math.min(C.MISSIONS.length, Number(store.get('wb_unlocked', '1')) || 1));
+  if (isHost && !game.levelSent && !new URLSearchParams(location.search).has('mission') && r.level !== Math.min(unlocked, Number(store.get('wb_next', '1')) || 1)) {
+    game.levelSent = true; net.emit('level', Math.min(unlocked, Number(store.get('wb_next', '1')) || 1));
+  }
+  $('mission-row').innerHTML = C.MISSIONS.map((m, i) => `<button data-l="${i + 1}" title="${esc(m.title)}" class="${i + 1 === r.level ? 'sel' : ''}" ${isHost && i < unlocked ? '' : 'disabled'}>${i + 1}</button>`).join('');
+  $('mission-row').querySelectorAll('button').forEach((b) => (b.onclick = () => { audio.play('ui_click', 0.5); net.emit('level', Number(b.dataset.l)); store.set('wb_next', b.dataset.l); }));
   $('lobby-wait').classList.toggle('hidden', isHost);
 }
 
 function showResults(f) {
+  if (f.result === 'WIN') {
+    store.set('wb_unlocked', String(Math.max(Number(store.get('wb_unlocked', '1')) || 1, f.campaign ? C.MISSIONS.length : f.nextLevel)));
+    store.set('wb_next', String(f.nextLevel));
+  }
   const win = f.result === 'WIN';
   const best = Math.max(Number(store.get('wb_highscore', '0')), f.score);
   store.set('wb_highscore', String(best));
@@ -491,6 +503,8 @@ net.on('alarm', ({ on }) => {
   if (on) { hud.banner('ALARM! IHR WURDET ENTDECKT', '#ff4b3e', 2.4); audio.play('boss', 0.6, 0); audio.setMusic('music_boss', 1); }
   else { hud.banner('Alarm vorbei – sie haben euch verloren', '#8fd3ff', 2.2); audio.setMusic('music_battle', 2); }
 });
+net.on('takedown', () => { hud.notify('LAUTLOS AUSGESCHALTET', 1.2); });
+net.on('corpse', () => { hud.feed('<b style="color:#ff4b3e">Eine Leiche wurde entdeckt!</b>'); });
 net.on('reinforce', ({ n }) => hud.feed(`<b style="color:#ff4b3e">Feindliche Verstärkung</b> im Anmarsch (${n})`));
 
 net.on('wave', ({ wave, boss, final }) => {
@@ -533,6 +547,14 @@ net.on('snap', (s) => {
   weather.setState(s.env);
   game.wave = s.wave;
   if (s.m !== undefined) updateMissionScene(s.m);
+  let mySus = (s.sus || []).find((a) => a[0] === game.myId)?.[1] || 0;
+  // 'Entdeckt' kurz stehen lassen (sonst flackert es, wenn die Sicht der Gegner kurz abreisst)
+  if (mySus >= 1) game.susFound = performance.now() + 1500; else if (performance.now() < (game.susFound || 0)) mySus = 1;
+  const su = $('susp');
+  su.classList.toggle('hidden', mySus < 0.15 || game.me.downed);
+  su.classList.toggle('found', mySus >= 1);
+  su.querySelector('span').textContent = mySus >= 1 ? 'ENTDECKT' : 'BEMERKT …';
+  su.querySelector('.sb > div').style.width = `${Math.round(Math.min(1, mySus) * 100)}%`;
   game.left = s.left;
   game.teamScore = s.score;
   game.boss = s.boss;
@@ -1420,8 +1442,9 @@ function updateEnemies(dt) {
     b.position.z = e.dieDir * -0.25 * f;
     b.rotation.x = e.dieDir * fall * (Math.PI / 2 - 0.08);
     b.rotation.z = e.dieRoll * fall;
-    if (e.dieT > 3.2) e.model.root.position.y = e.y - (e.dieT - 3.2) * 1.6 * e.scale;
-    if (e.dieT > 4.4) { scene.remove(e.model.root); e.model.dispose(); game.dying.splice(i, 1); }
+    // Leichen bleiben liegen (Gegner koennen sie finden), erst spaeter versinken sie
+    if (e.dieT > C.CORPSE.stay - 1.2) e.model.root.position.y = e.y - (e.dieT - (C.CORPSE.stay - 1.2)) * 1.6 * e.scale;
+    if (e.dieT > C.CORPSE.stay) { scene.remove(e.model.root); e.model.dispose(); game.dying.splice(i, 1); }
   }
 }
 
