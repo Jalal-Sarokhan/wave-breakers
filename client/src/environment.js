@@ -10,6 +10,9 @@ import { heightAt, mulberry32 } from '../../shared/world.js';
 export const SUN_DIR = new THREE.Vector3(60, 90, 40).normalize();
 
 // ---------------------------------------------------------------- Himmel + Umgebungslicht
+export const isAppleMobile = () => new URLSearchParams(location.search).has('ios') || /iP(hone|ad|od)/.test(navigator.userAgent) ||
+  (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
 export function makePhysicalSky(renderer, scene) {
   const sky = new Sky();
   sky.scale.setScalar(1800);
@@ -40,6 +43,19 @@ export function makePhysicalSky(renderer, scene) {
   skyEnv.material.uniforms.mieCoefficient.value = u.mieCoefficient.value;
   skyEnv.material.uniforms.mieDirectionalG.value = u.mieDirectionalG.value;
   skyEnv.material.uniforms.sunPosition.value.copy(u.sunPosition.value);
+  // iPhone/iPad: der Himmels-Shader liefert unter dem Horizont bzw. an der Sonne ungueltige / riesige
+  // Werte (NaN/Inf). Das Umgebungslicht wird daraus weichgezeichnet -> NaN verteilt sich und alle
+  // Flaechen mit diesem Licht (Boden, Berge, Waffen) wurden schwarz. Dort darum: unter dem Horizont
+  // feste Bodenfarbe, Werte begrenzen, NaN ersetzen.
+  if (isAppleMobile()) {
+    skyEnv.material.fragmentShader = skyEnv.material.fragmentShader.replace(
+      'gl_FragColor = vec4( texColor, 1.0 );',
+      `float envY = normalize( vWorldPosition - cameraPosition ).y;
+      texColor = clamp( texColor, vec3( 0.0 ), vec3( 40.0 ) );
+      if ( isnan( texColor.r + texColor.g + texColor.b ) || isinf( texColor.r + texColor.g + texColor.b ) ) texColor = vec3( 0.35, 0.4, 0.45 );
+      texColor = mix( vec3( 0.18, 0.17, 0.13 ), texColor, smoothstep( -0.04, 0.02, envY ) );
+      gl_FragColor = vec4( texColor, 1.0 );`);
+  }
   envScene.add(skyEnv);
   scene.environment = pm.fromScene(envScene, 0, 0.1, 2000).texture;
   scene.environmentIntensity = 0.12;   // Himmel-Strahlung ist sehr hell -> nur leicht beimischen
