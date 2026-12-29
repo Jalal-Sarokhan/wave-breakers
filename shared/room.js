@@ -3,7 +3,7 @@
 // Leben und Punkte -> alle sehen dasselbe.
 // send(to, except, ev, data): to = Spieler-ID oder null (= alle), except = auszulassende ID.
 import * as C from './config.js';
-import { heightAt, groundAt, rayObstacles, lineOfSight, resolveCircle, zoneOf, navStep, rayWindows, windowById, nearby, detour } from './world.js';
+import { heightAt, groundAt, rayObstacles, lineOfSight, resolveCircle, zoneOf, navStep, rayWindows, windowById, windowList, nearby, detour } from './world.js';
 
 const rnd = (a, b) => a + Math.random() * (b - a);
 const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
@@ -942,6 +942,48 @@ export class Room {
   }
 
   /**
+   * Stellung im Haus neben einem Fenster: Stehplatz direkt vor dem Fenster (Schusslinie hinaus zum
+   * Spieler) und ein Versteck daneben hinter der Wand. Bevorzugt hoehere Stockwerke, nicht zwei
+   * Gegner im selben Haus. Gibt {x, z (Versteck), px, pz (am Fenster), y, win, b, zone, hidden} oder null.
+   */
+  findWindowPost(e, p, ps) {
+    const vis = this.enemyVisibility();
+    const maxD = Math.max(8, Math.min(ps.max + 8, e.spec.range - 2, vis - 3));
+    const minD = Math.min(ps.min, maxD - 2);
+    const eyeY = p.y + (C.PLAYER_EYE[p.stance] ?? 1.75) - 0.15;
+    let best = null, bs = -Infinity;
+    for (const w of windowList()) {
+      const ox = p.x - w.cx, oz = p.z - w.cz, d = Math.hypot(ox, oz);
+      if (d < minD || d > maxD) continue;
+      if ((ox * w.nx + oz * w.nz) / d < 0.35) continue;                 // Spieler draussen vor dem Fenster, nicht zu schraeg
+      const travel = Math.hypot(w.cx - e.x, w.cz - e.z);
+      if (travel > 75) continue;
+      if (zoneOf(this.layout, p.x, p.y + 0.1, p.z) !== 'out') continue;
+      const px = w.cx - w.nx * 0.95, pz = w.cz - w.nz * 0.95;
+      const fy = groundAt(this.layout, px, pz, w.bottom);
+      const sill = w.bottom - fy;
+      if (sill < 0.3 || sill > 1.05) continue;                            // Bruestung zum Hinausschiessen passend (Brusthoehe 1,2 m)
+      const zone = zoneOf(this.layout, px, fy + 0.1, pz);
+      if (zone === 'out') continue;
+      // freie Schusslinie aus Brusthoehe (so prueft er spaeter auch die Sicht) durchs Fenster
+      if (!lineOfSight(this.layout, px, fy + 1.2, pz, p.x, eyeY, p.z) || !lineOfSight(this.layout, px, fy + 1.45, pz, p.x, eyeY, p.z) || this.smokeBlocks(px, fy + 1.2, pz, p.x, eyeY, p.z)) continue;
+      let hide = null;
+      for (const sd of [1, -1]) {
+        const hx = px + w.ax * sd * (w.hw + 0.55), hz = pz + w.az * sd * (w.hw + 0.55);
+        const [rx, rz] = resolveCircle(this.layout, hx, hz, 0.35, fy + 0.1);
+        if (Math.hypot(rx - hx, rz - hz) > 0.25 || zoneOf(this.layout, rx, fy + 0.1, rz) !== zone) continue;
+        if (lineOfSight(this.layout, rx, fy + 1.2, rz, p.x, eyeY, p.z) || lineOfSight(this.layout, rx, fy + 1.6, rz, p.x, eyeY, p.z)) continue;   // daneben muss die Wand decken
+        hide = { x: rx, z: rz }; break;
+      }
+      if (!hide) continue;
+      let s = rnd(0, 1.5) - travel * 0.05 + Math.max(0, fy - p.y) * 0.4 * (ps.high + 0.3);
+      for (const o of this.enemies.values()) if (o !== e && o.post?.b === w.b) s -= 4;
+      if (s > bs) { bs = s; best = { x: hide.x, z: hide.z, px, pz, y: fy, win: w.id, b: w.b, zone, hidden: true }; }
+    }
+    return best;
+  }
+
+  /**
    * Deckung zum Nachladen: hinter einem Felsen / dicken Baum / einer Kiste oder Wand in der Naehe, auf der
    * dem Spieler abgewandten Seite und ohne Sicht auf ihn. Gibt {x, z} oder null.
    */
@@ -1075,7 +1117,12 @@ export class Room {
       if (e.zone !== e.lastZone) { e.committed = null; e.lastZone = e.zone; }
       const tzone = zoneOf(this.layout, K.x, K.y, K.z);
       e.pzone = tzone;
-      e.wp = navStep(this.layout, e.x, e.z, e.zone, tzone, e.committed, K.x, K.z);
+      const postZone = e.post ? e.post.zone || 'out' : null;
+      // Weg zur eigenen Stellung (ins Haus / Treppe / hinaus); ist er schon im Raum seiner Fensterstellung,
+      // braucht er keinen Weg mehr (sonst plante er Richtung Spieler wieder zur Tuer hinaus)
+      e.wp = postZone && postZone !== e.zone ? navStep(this.layout, e.x, e.z, e.zone, postZone, e.committed, e.post.x, e.post.z)
+        : postZone && postZone !== 'out' ? null
+        : navStep(this.layout, e.x, e.z, e.zone, tzone, e.committed, K.x, K.z);
       if (e.wp?.through) {
         e.committed = e.wp.portal;
         if (e.wp.win === undefined) e.exit = { wp: e.wp, until: this.time + 2.5 };
@@ -1118,10 +1165,13 @@ export class Room {
     if (e.dodge && this.time > e.dodge.until) e.dodge = null;
     const stop = inside ? (e.storm ? 1.6 : Math.min(e.spec.stop, 4)) : e.boss && e.blind > 3 ? Math.min(e.spec.stop, 3) : e.spec.stop;
     // ---- eigene Stellung (statt dem Spieler hinterherzulaufen)
-    const ps = !e.boss && !inside && !(e.storm && e.pzone && e.pzone !== 'out') && C.ENEMY_POSTS[e.spec.name];
+    const ps = !e.boss && (!inside || e.post?.zone) && !(e.storm && e.pzone && e.pzone !== 'out') && C.ENEMY_POSTS[e.spec.name];
     if (!ps) { e.post = null; e.atPost = false; }
     else {
-      e.postT -= dt;
+      // Haltezeit laeuft erst richtig, wenn er dort ist (sonst gibt er den Weg ins Haus unterwegs auf);
+      // nach 30 s Anlauf ohne Ankunft sucht er etwas anderes
+      e.postT -= e.atPost ? dt : dt * 0.25;
+      if (e.post && !e.atPost && this.time - (e.postSince || 0) > 30) e.postT = 0;
       const pd = e.post ? Math.hypot(e.post.x - K.x, e.post.z - K.z) : 0;
       const outOfRange = e.post && (pd > Math.min(e.spec.range, this.enemyVisibility()) - 1 || pd < ps.min * 0.45);
       // Sicht verloren (Spieler hat sich versteckt / bewegt) -> neuen Blickwinkel suchen
@@ -1131,8 +1181,9 @@ export class Room {
         // erst in der Naehe suchen, sonst im weiten Bogen -> nur wenn gar nichts geht, rueckt er naeher
         // Keine frischen Infos -> vorsichtig naeher an die vermutete Stelle (suchen), aber nie direkt hin
         const q = lost && kAge > 4 ? { ...ps, min: ps.min * 0.6, max: Math.max(ps.min * 0.6 + 4, ps.max * 0.7) } : ps;
-        const np = this.findPost(e, target, q) || this.findPost(e, target, { ...q, spread: Math.PI, min: q.min * 0.75, max: q.max * 1.25 });
-        if (np) { e.post = np; e.postT = rnd(ps.hold[0], ps.hold[1]); e.atPost = false; e.postWpT = 0; }
+        const win = Math.random() < (ps.win || 0) ? this.findWindowPost(e, target, q) : null;   // manchmal: im Haus am Fenster
+        const np = win || this.findPost(e, target, q) || this.findPost(e, target, { ...q, spread: Math.PI, min: q.min * 0.75, max: q.max * 1.25 });
+        if (np) { e.post = np; e.postT = rnd(ps.hold[0], ps.hold[1]) * (np.win !== undefined ? 1.6 : 1); e.atPost = false; e.postWpT = 0; e.postSince = this.time; e.committed = null; }
         else if (!e.post || outOfRange || lost) e.post = null;   // nichts gefunden -> naeher heran (alter Anlauf)
         else e.postT = 2;
       }
@@ -1146,9 +1197,40 @@ export class Room {
     } else if (e.dodge) {
       const [sx, sz] = steer(fz * e.dodge.s, -fx * e.dodge.s, 'dodge' + e.dodge.s);
       mx = sx * e.speed * 1.35; mz = sz * e.speed * 1.35;
+    } else if (e.post && !e.exit && e.zone !== (e.post.zone || 'out') && e.wp && !(e.post.win !== undefined && e.atPost)) {
+      // erst ins Haus / die Treppe hoch / hinaus: Wegpunkte (Tuer, Treppe)
+      e.atPost = false;
+      const wx = e.wp.x - e.x, wz = e.wp.z - e.z, wd = Math.hypot(wx, wz) || 1;
+      let [sx, sz] = [wx / wd, wz / wd];
+      if (!inside && !e.wp.through) [sx, sz] = steer(sx, sz, 'nav');
+      const sp = e.speed * (inside ? 0.85 : 1);
+      mx = sx * sp; mz = sz * sp;
+      if (!e.los) e.yaw = Math.atan2(sx, sz);
     } else if (e.post && !e.exit) {
+      const W = e.post.win !== undefined;
       const cx = e.post.x - e.x, cz = e.post.z - e.z, cd = Math.hypot(cx, cz);
-      if (cd > 0.9) {
+      if (W && (e.atPost || cd <= 0.45)) {
+        // am Fenster: neben dem Fenster hinter der Wand warten, zum Schiessen davortreten, wieder zur Seite
+        e.atPost = true;
+        if (e.reloadT > 0) e.hiding = true;
+        else {
+          e.peekT = (e.peekT ?? rnd(0.5, 2)) - dt;
+          if (e.peeking) {
+            if (e.justShot || e.peekT <= 0) { e.peeking = false; e.peekT = rnd(1.6, 3.6) * (e.w === 3 ? 1.4 : 1); }
+          } else if (e.peekT <= 0) { e.peeking = true; e.peekT = 2.6 + this.difficulty.react; }
+          e.hiding = !e.peeking;
+        }
+        e.justShot = false;
+        const g = e.peeking ? { x: e.post.px, z: e.post.pz } : e.post;
+        const gx = g.x - e.x, gz = g.z - e.z, gd = Math.hypot(gx, gz);
+        if (gd > 0.12) { const sp = Math.min(e.speed * 0.8, gd * 6); mx = (gx / gd) * sp; mz = (gz / gd) * sp; }
+        if (cd > 2.5 && !e.peeking) e.atPost = false;          // weggedraengt -> neu anlaufen
+      } else if (W) {
+        e.atPost = false;
+        const sp = e.speed * 0.85;
+        mx = (cx / (cd || 1)) * sp; mz = (cz / (cd || 1)) * sp;
+        if (!e.los) e.yaw = Math.atan2(cx, cz);
+      } else if (cd > 0.9) {
         e.atPost = false;
         // Haus im Weg? -> aussen herum (Ecken), sonst direkt
         e.postWpT -= dt;
