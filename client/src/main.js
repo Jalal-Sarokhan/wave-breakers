@@ -53,10 +53,9 @@ const makeFigure = (o) => (realAssets ? makeRealSoldier(o) : makeSoldier(o));
 const fpArms = new FirstPersonArms(scene);
 const world = buildWorld(scene, layout, { low: touchMode, assets: realAssets, renderer });
 // ---- Fehlersuche auf dem Handy (ohne Entwicklerwerkzeuge): ?diag zeigt Grafikchip, Grenzen und
-// alle Fehlermeldungen direkt im Bild; ?env=aus schaltet das Umgebungslicht (Himmel-Spiegelung) ab
+// alle Fehlermeldungen direkt im Bild
 {
   const q = new URLSearchParams(location.search);
-  if (q.get('env') === 'aus') { scene.environment = null; window.__noEnv = true; }
   if (q.has('diag')) {
     const box = document.createElement('pre');
     box.style.cssText = 'position:fixed;left:50%;top:40px;transform:translateX(-50%);z-index:99999;max-width:90vw;max-height:60vh;overflow:auto;margin:0;padding:8px 10px;background:rgba(0,0,0,.82);color:#9f9;font:11px/1.35 monospace;white-space:pre-wrap;pointer-events:auto;border-radius:6px';

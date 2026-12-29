@@ -10,7 +10,7 @@ import { heightAt, mulberry32 } from '../../shared/world.js';
 export const SUN_DIR = new THREE.Vector3(60, 90, 40).normalize();
 
 // ---------------------------------------------------------------- Himmel + Umgebungslicht
-export const isAppleMobile = () => new URLSearchParams(location.search).has('ios') || /iP(hone|ad|od)/.test(navigator.userAgent) ||
+export const isAppleMobile = () => /iP(hone|ad|od)/.test(navigator.userAgent) ||
   (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 
 export function makePhysicalSky(renderer, scene) {
