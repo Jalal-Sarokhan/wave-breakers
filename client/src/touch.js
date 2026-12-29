@@ -37,6 +37,7 @@ export class TouchControls {
       <button class="tb" id="t-nade">GRAN</button>
       <button class="tb wide hidden" id="t-use">E HELFEN</button>
       <button class="tb wide hidden" id="t-veh">JEEP</button>
+      <button class="tb wide hidden" id="t-seat">ZUM MG</button>
       <button class="tb hidden" id="t-torch" aria-label="Taschenlampe">LICHT</button>`;
     document.body.appendChild(root);
     this.root = root;
@@ -64,9 +65,11 @@ export class TouchControls {
     tap('#t-weapon', () => this.h.weapon());
     tap('#t-nade', () => this.h.grenade?.());
     tap('#t-veh', () => this.h.vehicle?.());
+    tap('#t-seat', () => this.h.seat?.());
     tap('#t-torch', () => this.h.torch?.());
     this.torchBtn = root.querySelector('#t-torch');
     this.vehBtn = root.querySelector('#t-veh');
+    this.seatBtn = root.querySelector('#t-seat');
     this.useBtn.addEventListener('touchstart', (e) => { e.preventDefault(); this.use = true; this.useBtn.classList.add('on'); }, opts);
     const useEnd = () => { this.use = false; this.useBtn.classList.remove('on'); };
     this.useBtn.addEventListener('touchend', useEnd);
@@ -94,6 +97,7 @@ export class TouchControls {
 
   setAim(on) { this.aimOn = on; this.aimBtn.classList.toggle('on', on); }
   setWeaponName(name) { if (this.weaponBtn.textContent !== name) this.weaponBtn.textContent = name; }
+  showSeat(label) { this.seatBtn.classList.toggle('hidden', !label); if (label && this.seatBtn.textContent !== label) this.seatBtn.textContent = label; }
   showVehicle(label) { this.vehBtn.classList.toggle('hidden', !label); if (label && this.vehBtn.textContent !== label) this.vehBtn.textContent = label; }
   /** Taschenlampe: Knopf nur nachts (oder solange sie an ist) */
   showTorch(v, on) { this.torchBtn.classList.toggle('hidden', !v); this.torchBtn.classList.toggle('on', !!on); }

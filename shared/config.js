@@ -218,6 +218,8 @@ export const TYRE_HP = { jeep: 1, bike: 1, boat: 3 };
 export const MOUNTED_MG = { name: 'BORD-MG', sound: 'shot_rifle', mag: 0, fireRate: 0.075, range: 160, damage: 1.4, pellets: 1,
   spread: 1.4, splash: 0, auto: true, recoil: 0.35, reserve: null, heatPerShot: 0.035, cool: 0.38, lock: 2.2 };
 export const MG_SEAT = { jeep: 2, boat: 2 };
+// Sitzwechsel (Taste B / Knopf): als Fahrer nur bis zu diesem Tempo (m/s), sonst erst bremsen
+export const SEAT_SWITCH_SPEED = 2.5;
 export const MG_MOUNT = { jeep: [0, 2.02, -0.62], boat: [0, 0.74, 1.55] };
 export const MG_EYE = { jeep: 1.8, boat: 1.0 };
 // Standplatz des Schuetzen relativ zum MG-Drehkranz (dreht mit): [hoch, zurueck]

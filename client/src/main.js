@@ -140,6 +140,7 @@ const touch = new TouchControls({
   grenade() { if (canAct()) throwGrenade(); },
   weapon() { weapons.cycle(1); },
   vehicle() { toggleVehicle(); },
+  seat() { switchSeat(); },
   torch() { toggleTorch(); },
   menu() {
     game.touchPaused = true;
@@ -644,8 +645,9 @@ function setMyVehicle(m) {
       player.yaw = drive.yaw + Math.PI; player.pitch = -0.12;
       hud.notify(view.type === 'boat' ? 'W/S Gas/Rückwärts · A/D steuern · Leertaste bremsen · F aussteigen'
         : 'W/S Gas/Bremse · A/D lenken · Leertaste Handbremse · F aussteigen', 3);
+      if (view.mg) setTimeout(() => game.myVeh?.seat === 0 && hud.notify(touchMode ? 'Im Stand: „ZUM MG“ = ans Bord-MG wechseln' : 'Im Stand: B = ans Bord-MG wechseln', 2.5), 3200);
     } else if (view.mg && m.seat === C.MG_SEAT[view.type]) {
-      hud.notify('BORD-MG: Linksklick feuern · nicht überhitzen · F aussteigen', 3);
+      hud.notify(touchMode ? 'BORD-MG: FEUER schiessen · nicht überhitzen · „ANS STEUER“ zurück' : 'BORD-MG: Linksklick feuern · nicht überhitzen · B ans Steuer · F aussteigen', 3);
     } else hud.notify('Mitfahrer: du kannst schiessen · F aussteigen', 2.5);
     const gunner = view.mg && m.seat === C.MG_SEAT[view.type];
     weapons.mounted = gunner ? { spec: C.MOUNTED_MG, muzzle: view.mg.muzzle } : null;
@@ -705,6 +707,29 @@ function toggleVehicle() {
     const v = nearestVehicle();
     if (v) { net.emit('enter', { v: v.id }); audio.play('switch', 0.5); }
   }
+}
+
+/** Zielsitz fuer den Sitzwechsel: Fahrer <-> Bord-MG, Mitfahrer -> MG oder Steuer (nur freie Sitze). */
+function seatTarget() {
+  const m = game.myVeh, view = m && game.vehicles.get(m.id);
+  if (!view || view.dead) return null;
+  const seats = view.seats || [], free = (i) => i >= 0 && i < view.T.seats.length && !seats[i];
+  const mg = view.mg ? C.MG_SEAT[view.type] : -1;
+  const order = m.seat === 0 ? [mg, 1] : m.seat === mg ? [0] : [mg, 0];
+  const to = order.find(free);
+  return to === undefined ? null : to;
+}
+const seatLabel = (to, view) => (to === 0 ? 'ANS STEUER' : view?.mg && to === C.MG_SEAT[view.type] ? 'ZUM MG' : 'SITZ');
+
+function switchSeat() {
+  if (!canAct() || !game.myVeh) return;
+  const view = game.vehicles.get(game.myVeh.id);
+  const to = seatTarget();
+  if (to === null) { hud.notify('Kein freier Sitz', 1.2); return; }
+  if (game.myVeh.seat === 0 && Math.abs(drive.speed) > C.SEAT_SWITCH_SPEED) { hud.notify('Erst anhalten, dann Sitz wechseln', 1.4); return; }
+  net.emit('seat', { seat: to });
+  audio.play('switch', 0.5);
+  if (view) hud.notify(to === 0 ? 'Ans Steuer …' : 'Zum Bord-MG …', 0.8);
 }
 
 /** Zu Fuss nicht durch Jeeps laufen. */
@@ -954,6 +979,7 @@ document.addEventListener('keydown', (e) => {
     case 'KeyX': case 'KeyZ': if (act) player.toggleStance('prone'); break;
     case 'Space': e.preventDefault(); if (act) player.jump(); break;
     case 'KeyF': toggleVehicle(); break;
+    case 'KeyB': switchSeat(); break;
     case 'KeyG': if (act) throwGrenade(); break;
     case 'KeyL': toggleTorch(); break;
     case 'KeyV':
@@ -1333,7 +1359,12 @@ function frame() {
       : alive && player.windowAhead() ? `<b>${touchMode ? 'Springen' : 'Leertaste'}</b>: durchs Fenster klettern`
       : swim && alive ? (player.underwater ? `TAUCHEN · <b>${touchMode ? '⤒' : 'Leertaste'}</b> auftauchen` : `SCHWIMMEN · <b>${touchMode ? 'Ducken' : 'C'}</b> abtauchen`) : '');
   }
-  if (touchMode) { const nv2 = !inVeh && alive && nearestVehicle(); touch.showVehicle(inVeh ? 'AUSSTEIGEN' : nv2 ? (nv2.type === 'boat' ? 'BOOT' : nv2.type === 'bike' ? 'MOTORRAD' : 'JEEP') : ''); }
+  if (touchMode) {
+    const nv2 = !inVeh && alive && nearestVehicle();
+    touch.showVehicle(inVeh ? 'AUSSTEIGEN' : nv2 ? (nv2.type === 'boat' ? 'BOOT' : nv2.type === 'bike' ? 'MOTORRAD' : 'JEEP') : '');
+    const st = inVeh && alive ? seatTarget() : null;
+    touch.showSeat(st === null ? '' : seatLabel(st, inVeh));
+  }
 
   // Position an den Server
   sendAcc += dt;

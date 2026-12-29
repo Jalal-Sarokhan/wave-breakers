@@ -48,6 +48,7 @@ export class Room {
       case 'chat': return this.onChat(id, data);
       case 'enter': return this.enterVehicle(id, data);
       case 'exit': return this.leaveVehicle(this.players.get(id));
+      case 'seat': return this.switchSeat(id, data);
       case 'break': return this.onBreak(id, data || {});
       case 'shotobj': return this.onShotObj(id, data || {});
       case 'glass': return this.onGlass(data?.w);
@@ -213,6 +214,20 @@ export class Room {
     if (seat < 0) return;
     v.seats[seat] = id;
     p.vehicle = v.id; p.seat = seat;
+    this.emit('vseat', { v: v.id, seats: v.seats });
+  }
+
+  /** Sitz wechseln (z. B. Fahrer -> Bord-MG), nur auf einen freien Sitz und als Fahrer nur fast im Stand. */
+  switchSeat(id, d) {
+    const p = this.players.get(id);
+    const v = p?.vehicle && this.vehicles.get(p.vehicle);
+    if (!v || v.dead || p.downed || p.dead) return;
+    const to = d?.seat;
+    if (!Number.isInteger(to) || to < 0 || to >= v.seats.length || to === p.seat || v.seats[to] !== null) return;
+    if (p.seat === 0 && Math.abs(v.speed) > C.SEAT_SWITCH_SPEED + 1) return;
+    v.seats[p.seat] = null;
+    v.seats[to] = id;
+    p.seat = to;
     this.emit('vseat', { v: v.id, seats: v.seats });
   }
 
