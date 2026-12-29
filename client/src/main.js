@@ -1159,8 +1159,11 @@ function frame() {
       if (mySeat.quat) localModel.root.quaternion.copy(mySeat.quat);
       if (mySeat.gunner) localModel.animate(dt, 0, 0, mySeat.stance, false, 0, mySeat.opts);
       else { mySeat.opts.aimYaw = relAim(player.yaw, inVeh); localModel.animate(dt, 0, mySeat.opts.drive ? 0 : player.pitch, 'sit', false, 0, mySeat.opts); }
-    } else localModel.animate(dt, player.speedNow, player.pitch, me.downed ? 'prone' : climbing ? 'climb' : swim ? (player.underwater ? 'dive' : 'swim') : player.stance, false,
-      Math.atan2(player.vel.x, player.vel.y) - (player.yaw + Math.PI));
+    } else {
+      if (game.firing || game.aiming) localModel.raise?.(0.6);
+      localModel.animate(dt, player.speedNow, player.pitch, me.downed ? 'prone' : climbing ? 'climb' : swim ? (player.underwater ? 'dive' : 'swim') : player.stance, false,
+        Math.atan2(player.vel.x, player.vel.y) - (player.yaw + Math.PI));
+    }
   }
 
   audio.listener = { x: camera.position.x, y: camera.position.y, z: camera.position.z };

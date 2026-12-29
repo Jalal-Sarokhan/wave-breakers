@@ -186,6 +186,22 @@ export function makeRealSoldier(opts = {}) {
     lUp: bone('LeftUpLeg'), lLeg: bone('LeftLeg'), lFoot: bone('LeftFoot'),
   };
   const hipsRestY = B.hips.position.y;
+  // Fingerglieder (zum Zugreifen) und Mittelfinger-Ansatz (zum Ausrichten der Hand)
+  const fingers = { R: [], L: [] };
+  for (const side of ['Right', 'Left']) {
+    for (const f of ['Index', 'Middle', 'Ring', 'Pinky']) {
+      for (let k = 1; k <= 3; k++) { const b = bone(`${side}Hand${f}${k}`); if (b) fingers[side[0]].push({ b, a: 1.15 }); }
+    }
+    for (let k = 2; k <= 3; k++) { const b = bone(`${side}HandThumb${k}`); if (b) fingers[side[0]].push({ b, a: 0.5 }); }
+  }
+  const midR = bone('RightHandMiddle1'), midL = bone('LeftHandMiddle1');
+  const curlAxis = new THREE.Vector3(0, 0, 1), curlQ = new THREE.Quaternion();
+  const grip = () => {
+    for (const side of ['R', 'L']) {
+      const sign = side === 'R' ? 1 : -1;
+      for (const f of fingers[side]) f.b.quaternion.multiply(curlQ.setFromAxisAngle(curlAxis, f.a * sign));
+    }
+  };
 
 
   // Animationen
@@ -241,7 +257,7 @@ export function makeRealSoldier(opts = {}) {
   setWeapon(opts.weapon || (opts.scope ? 'SCHARFSCHÜTZE' : 'GEWEHR'));
 
   root.scale.setScalar(opts.scale ?? 1);
-  const state = { flash: 0, muzzle: 0, speed: 0, twist: 0, flinch: 0, drop: 0 };
+  const state = { flash: 0, muzzle: 0, speed: 0, twist: 0, flinch: 0, drop: 0, up: 1, raiseT: 0 };
   const tmpT = new THREE.Vector3(), tmpP = new THREE.Vector3();
 
   function blendTo(dt, speed) {
@@ -303,7 +319,7 @@ export function makeRealSoldier(opts = {}) {
       // Gewehr-Kolben in der RECHTEN Schulter (Blick +Z -> rechts = -X), Richtung Ziel geneigt.
       // Beim Rennen: Gewehr gesenkt und schraeg vor dem Koerper ("low ready").
       const run = weights.run;
-      const sy = sit ? seat.sitH + 0.42 : crouch ? 1.06 : 1.4;
+      let sy = sit ? seat.sitH + 0.42 : crouch ? 1.06 : 1.4;
       if (!dead) rifleHolder.position.set(-0.15 + run * 0.05, sy - run * 0.14, 0.04 + run * 0.06);
       if (!dead) rifleHolder.rotation.set(-THREE.MathUtils.clamp(aimPitch, -0.9, 0.9) * (1 - run) + run * 0.55, 0.05 + run * 0.45, run * 0.25);
       // sitzender Mitfahrer: Becken bleibt im Sitz, nur Oberkoerper + Waffe drehen zum Ziel
@@ -328,6 +344,35 @@ export function makeRealSoldier(opts = {}) {
         state.flinch = Math.max(0, state.flinch - dt * 5);
         const right = new THREE.Vector3(1, 0, 0).applyQuaternion(body.getWorldQuaternion(new THREE.Quaternion()));
         rotateBoneWorld(B.spine2, right, Math.sin(state.flinch * Math.PI) * 0.35);
+      }
+      // Echter Anschlag: Oberkoerper seitlich eingedreht (linke Schulter vorne), Kolben in der
+      // Schultertasche, Wange am Schaft. Wer laeuft und nicht schiesst, traegt die Waffe gesenkt
+      // ("low ready"); stehen bleiben oder schiessen -> Waffe hoch.
+      if (!dead && !sit && !swim && !climb && !holding) {
+        state.raiseT = Math.max(0, state.raiseT - dt);
+        const wantUp = run > 0.5 ? 0 : state.raiseT > 0 || state.speed < 0.6 ? 1 : 0;
+        state.up += (wantUp - state.up) * Math.min(1, dt * (wantUp > state.up ? 8 : 2.5));
+        const up = state.up, low = (1 - up) * (1 - run);
+        char.updateMatrixWorld(true);
+        const bq = body.getWorldQuaternion(new THREE.Quaternion());
+        const bUp = new THREE.Vector3(0, 1, 0).applyQuaternion(bq);
+        const bSide = new THREE.Vector3(1, 0, 0).applyQuaternion(bq);
+        const bFwd = new THREE.Vector3(0, 0, 1).applyQuaternion(bq);
+        const blade = 0.5 * up + 0.3 * low + 0.15 * run;
+        rotateBoneWorld(B.spine, bUp, -blade * 0.45);
+        rotateBoneWorld(B.spine2, bUp, -blade * 0.55);
+        // Kopf schaut weiter geradeaus und legt sich im Anschlag an den Schaft
+        rotateBoneWorld(B.head, bUp, blade * 0.9);
+        rotateBoneWorld(B.head, bSide, 0.22 * up);
+        rotateBoneWorld(B.head, bFwd, 0.16 * up);
+        char.updateMatrixWorld(true);
+        const sh = body.worldToLocal(B.rArm.getWorldPosition(new THREE.Vector3()));
+        // Schultertasche: etwas innen, vor und (im Anschlag) ueber dem Schultergelenk
+        rifleHolder.position.set(sh.x + 0.07 + run * 0.04, sh.y + 0.07 * up - 0.05 * low - 0.12 * run, sh.z + 0.08 + run * 0.06);
+        rifleHolder.rotation.order = 'XYZ';
+        rifleHolder.rotation.set(-THREE.MathUtils.clamp(aimPitch, -0.9, 0.9) * up + low * 0.62 + run * 0.55,
+          0.03 + low * 0.3 + run * 0.45, low * 0.15 + run * 0.25);
+        sy = rifleHolder.position.y;
       }
       // Tot: Waffe faellt aus den Haenden
       if (dead) {
@@ -392,6 +437,7 @@ export function makeRealSoldier(opts = {}) {
         for (const [up, fore, hand, k, sx] of [[B.rArm, B.rFore, B.rHand, 1, -1], [B.lArm, B.lFore, B.lHand, 0, 1]]) {
           solveIK(up, fore, hand, seat.hands[k].clone(), body.localToWorld(tmpP.set(sx * 0.7, seat.sitH + 0.1, -0.1)).clone());
         }
+        grip();
       } else if (climb) {
         // Haende greifen abwechselnd die Sprossen vor dem Gesicht
         for (const [up, fore, hand, sx, ph] of [[B.rArm, B.rFore, B.rHand, -1, Math.PI], [B.lArm, B.lFore, B.lHand, 1, 0]]) {
@@ -414,6 +460,16 @@ export function makeRealSoldier(opts = {}) {
         // Ellbogen: rechts nach unten-aussen, links nach unten unter das Gewehr
         solveIK(B.rArm, B.rFore, B.rHand, gripR.getWorldPosition(tmpT).clone(), body.localToWorld(tmpP.set(-0.75, sy - 0.55, -0.15)).clone());
         solveIK(B.lArm, B.lFore, B.lHand, gripL.getWorldPosition(tmpT).clone(), body.localToWorld(tmpP.set(0.25, sy - 0.75, 0.35)).clone());
+        // Haende ausrichten (rechts am Griffstueck entlang nach vorne, links quer unter dem Handschutz)
+        // und Finger um die Waffe schliessen - vorher waren die Haende weit offen
+        gun.group.updateMatrixWorld(true);
+        const gR = gripR.getWorldPosition(new THREE.Vector3()), gL = gripL.getWorldPosition(new THREE.Vector3());
+        const fwd = muzzle.getWorldPosition(new THREE.Vector3()).sub(gR).normalize();
+        const right = new THREE.Vector3(1, 0, 0).transformDirection(gun.group.matrixWorld);
+        const down = new THREE.Vector3(0, -1, 0).transformDirection(gun.group.matrixWorld);
+        if (midR) aimBone(B.rHand, midR.getWorldPosition(tmpP), gR.clone().addScaledVector(fwd, 0.08).addScaledVector(down, 0.06));
+        if (midL) aimBone(B.lHand, midL.getWorldPosition(tmpP), gL.clone().addScaledVector(right, 0.09).addScaledVector(fwd, 0.03).addScaledVector(down, 0.02));
+        grip();
       }
       if (state.muzzle > 0) {
         state.muzzle = Math.max(0, state.muzzle - dt);
@@ -426,7 +482,9 @@ export function makeRealSoldier(opts = {}) {
         for (const mm of mats) if (mm.name !== 'visor') mm.emissive.setRGB(k, k * 0.9, k * 0.9);
       }
     },
-    shootFlash(color = 0xffdc64) { flash.material.color.setHex(color); state.muzzle = 0.08; },
+    shootFlash(color = 0xffdc64) { flash.material.color.setHex(color); state.muzzle = 0.08; state.raiseT = 3; },
+    /** Waffe in den Anschlag nehmen (z. B. beim Zielen), fuer t Sekunden */
+    raise(t = 0.5) { state.raiseT = Math.max(state.raiseT, t); },
     hitFlash() { state.flash = 0.15; state.flinch = 1; },
     dispose() {
       mixer.stopAllAction();
