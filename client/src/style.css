@@ -212,6 +212,8 @@ label.sens input { grid-column: 1 / -1; width: 100%; accent-color: var(--accent)
 #t-prone { right: 178px; bottom: 96px; }
 #t-weapon { right: 22px; bottom: 196px; }
 #t-nade { right: 158px; bottom: 162px; font-size: 11px; background: rgba(80,100,50,0.45); }
+#t-smoke { right: 222px; bottom: 168px; width: 46px; height: 46px; font-size: 10px; background: rgba(150,158,166,0.45); }
+#t-drop { right: 244px; bottom: 100px; width: 46px; height: 46px; font-size: 11px; background: rgba(120,60,50,0.4); }
 #t-use { left: 50%; bottom: 34%; transform: translateX(-50%); background: rgba(126,217,87,0.4); border-color: var(--ok); }
 /* links neben dem Wellen-Titel (vorher lag der Knopf auf der Uhrzeit-Zeile) */
 #t-menu { left: calc(50% - 135px); top: 8px; width: 40px; height: 40px; margin-left: -20px; font-size: 14px; }

@@ -47,7 +47,7 @@ export const BREAK_SPEED = 5;
 export const BREAK_HP = { crate: 4, barrel: 3, tree: 10 };
 // Fahrzeuge: Schaden je Kugel = Waffenschaden * VEHICLE_HIT; Explosion beim Zerstoeren
 // Handgranaten
-export const GRENADE = { start: 2, max: 4, perWave: 2, fuse: 3.0, speed: 15, radius: 5.5, damage: 5, playerDamage: 55, vehicle: 70 };
+export const GRENADE = { start: 2, max: 2, perWave: 2, fuse: 3.0, speed: 15, radius: 5.5, damage: 5, playerDamage: 55, vehicle: 70 };
 export const VEHICLE_HIT = 6;
 export const VEHICLE_BLAST = { radius: 7, playerDamage: 60, enemyDamage: 8, chain: 70, killChance: 0.45 };
 export const ROCKET_VEHICLE = 140;
@@ -77,6 +77,10 @@ export const ENEMY_HEIGHT = 1.85;     // Trefferzylinder (Modell 1.82 m inkl. He
 // Index 0 = Pistole: damit startet jeder. Alle anderen Waffen muss man finden
 // (in Haeusern, Bunkern, Schuppen) oder gefallenen Gegnern abnehmen.
 export const START_WEAPON = 0;
+// Inventar wie in Taktik-Shootern: Pistole + hoechstens 2 Hauptwaffen, Messer immer dabei (nicht wegwerfbar)
+export const MAX_PRIMARY = 2;
+// Rauchgranate: Gegner sehen nicht durch den Rauch (auch nicht hinein / heraus)
+export const SMOKE = { start: 1, max: 1, perWave: 1, fuse: 1.6, radius: 5.5, height: 4.5, duration: 16, grow: 2.5 };
 export const WEAPON_DROP_CHANCE = 0.3;   // Gegner laesst seine Waffe fallen
 export const WEAPONS = [
   // speed = Lauftempo mit dieser Waffe in der Hand (schwere Waffen bremsen, mit dem Messer ist man am schnellsten)
@@ -104,6 +108,7 @@ export const WEAPONS = [
     splash: 0, auto: false, reserve: null, crate: 0, recoil: 0 },
 ];
 export const KNIFE = WEAPONS.findIndex((w) => w.melee);
+export const isPrimary = (i) => i !== START_WEAPON && !!WEAPONS[i] && !WEAPONS[i].melee;
 
 // ---------- Gegner-Waffen (Uniformfarbe = Waffentyp) ----------
 export const ENEMY_WEAPONS = [

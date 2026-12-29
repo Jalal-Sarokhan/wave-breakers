@@ -85,19 +85,48 @@ export class Weapons {
     this.mounted = null; this.heat = 0; this.overheat = 0;
   }
 
-  /** Waffe aufgehoben: neu -> ausruesten (volles Magazin + Startreserve), schon vorhanden -> Munition. */
-  give(i) {
+  /**
+   * Waffe aufgehoben: neu -> ausruesten (volles Magazin + Startreserve bzw. die Munition, die eine
+   * weggeworfene Waffe noch hatte), schon vorhanden -> Munition.
+   */
+  give(i, mag, res) {
     const w = C.WEAPONS[i];
     if (!w) return null;
     if (!this.owned[i]) {
+      if (C.isPrimary(i) && this.primaryCount() >= C.MAX_PRIMARY) return 'full';
       this.owned[i] = true;
-      this.mags[i] = w.mag;
-      this.reserves[i] = w.reserve;
+      this.mags[i] = Number.isFinite(mag) ? Math.min(w.mag, mag) : w.mag;
+      this.reserves[i] = w.reserve === null ? null : Number.isFinite(res) ? Math.min((w.reserve || 0) * 2, res) : w.reserve;
       this.switchTo(i);
       return 'new';
     }
-    if (this.reserves[i] !== null) this.reserves[i] = Math.min((w.reserve || 0) * 2, this.reserves[i] + (w.crate || w.mag) * 2);
+    if (this.reserves[i] !== null) {
+      const add = Number.isFinite(mag) || Number.isFinite(res) ? (mag || 0) + (res || 0) : (w.crate || w.mag) * 2;
+      this.reserves[i] = Math.min((w.reserve || 0) * 2, this.reserves[i] + add);
+    }
     return 'ammo';
+  }
+
+  primaryCount() { return this.owned.filter((o, i) => o && C.isPrimary(i)).length; }
+  /** Indizes aller Waffen, die man gerade hat (geht an den Host -> volles Inventar = nichts aufheben) */
+  inventory() { return this.owned.map((o, i) => (o ? i : -1)).filter((i) => i >= 0); }
+
+  /**
+   * Aktuelle Waffe wegwerfen (nicht das Messer, nicht am Bord-MG). Gibt {w, mag, res} zurueck
+   * (die Munition bleibt an der Waffe) und wechselt zur naechsten Waffe.
+   */
+  drop() {
+    const i = this.index;
+    if (this.mounted || !C.WEAPONS[i] || C.WEAPONS[i].melee || !this.owned[i]) return null;
+    const out = { w: i, mag: this.mags[i], res: this.reserves[i] };
+    this.owned[i] = false;
+    this.reloading = 0;
+    // naechste Waffe: lieber eine Hauptwaffe, dann Pistole, sonst Messer
+    const next = this.owned.findIndex((o, k) => o && C.isPrimary(k));
+    const to = next >= 0 ? next : this.owned[C.START_WEAPON] ? C.START_WEAPON : C.KNIFE;
+    this.index = -1;
+    this.switchTo(to);
+    return out;
   }
 
   totalLeft(i) {

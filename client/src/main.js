@@ -108,6 +108,7 @@ game.player = player;
 const weapons = new Weapons(game);
 const grenades = new Grenades(game, scene);
 game.weapons = weapons;
+game.grenades = grenades;
 game.fpArms = fpArms;
 game.weather = weather;
 game.vehicles = new Map();      // id -> VehicleView
@@ -137,7 +138,9 @@ const touch = new TouchControls({
   jump() { if (canAct()) player.jump(); },
   crouch() { if (canAct()) player.toggleStance('crouch'); },
   prone() { if (canAct()) player.toggleStance('prone'); },
-  grenade() { if (canAct()) throwGrenade(); },
+  grenadeDown(kind) { startNade(kind); },
+  grenadeUp() { releaseNade(); },
+  drop() { dropWeapon(); },
   weapon() { weapons.cycle(1); },
   vehicle() { toggleVehicle(); },
   seat() { switchSeat(); },
@@ -553,8 +556,8 @@ net.on('pshot', ({ id, w, o, e }) => {
     rocket(from, new THREE.Vector3(...e[0]), () => {});
   }
 });
-net.on('nade', ({ o, v, enemy, at }) => {
-  grenades.spawn(new THREE.Vector3(...o), new THREE.Vector3(...v), false);
+net.on('nade', ({ o, v, enemy, at, k }) => {
+  grenades.spawn(new THREE.Vector3(...o), new THREE.Vector3(...v), false, k === 's' ? 'smoke' : 'frag');
   // Gegner-Granate landet in der Naehe: deutlich warnen (sonst merkt man sie erst beim Knall)
   if (enemy && Array.isArray(at)) (game.enemyNades ||= []).push({ x: at[0], z: at[1], t: C.GRENADE.fuse });   // Radar-Markierung
   if (enemy && Array.isArray(at) && game.state === 'PLAYING' && Math.hypot(at[0] - player.pos.x, at[1] - player.pos.z) < 11) {
@@ -570,13 +573,18 @@ net.on('boom', ({ x, y, z, kind }) => {
 });
 
 net.on('pickup', (pk) => { if (game.state === 'PLAYING') addPickup(pk); });
-net.on('pickupgone', ({ id, by, kind, w }) => {
+net.on('invfull', ({ w }) => {
+  hud.notify(`Kein Platz für ${C.WEAPONS[w]?.name || 'die Waffe'} – erst eine Waffe wegwerfen (${touchMode ? 'WEG' : 'K'})`, 2);
+});
+net.on('smoke', ({ x, y, z }) => grenades.addSmoke(new THREE.Vector3(x, y, z)));
+net.on('pickupgone', ({ id, by, kind, w, mag, res: ammoRes }) => {
   const pk = game.pickups.get(id);
   removePickup(id);
   if (by === game.myId) {
     if (kind === 'weapon') {
-      const res = weapons.give(w);
+      const res = weapons.give(w, mag, ammoRes ?? undefined);
       const name = C.WEAPONS[w]?.name || '';
+      if (res === 'full') { net.emit('drop', { w, mag, res: ammoRes }); return; }   // Inventar war schon voll -> liegt wieder da
       hud.notify(res === 'new' ? `${name} AUFGENOMMEN` : `+ MUNITION (${name})`, 1.6);
       audio.play(res === 'new' ? 'switch' : 'pickup_ammo', 0.8);
     } else if (kind === 'ammo') { weapons.addCrate(); hud.notify('+ MUNITION'); audio.play('pickup_ammo', 0.7); }
@@ -664,12 +672,32 @@ function setMyVehicle(m) {
   }
 }
 
-function throwGrenade() {
+/** Granate: Taste/Knopf gedrueckt = zielen (Bahn wird angezeigt), loslassen = werfen */
+function canThrow() {
   const inVeh = game.myVeh && game.vehicles.get(game.myVeh.id);
-  if (inVeh && game.myVeh.seat === 0) return;                 // Fahrer hat die Haende am Steuer
-  if (player.swimming || player.ladder || player.vault) return;
-  if (grenades.throw()) hud.notify(`GRANATE! (${grenades.count} übrig)`, 1);
-  else if (grenades.count <= 0) hud.notify('Keine Granaten – neue gibt es zur nächsten Welle', 1.5);
+  if (inVeh && game.myVeh.seat === 0) return false;           // Fahrer hat die Haende am Steuer
+  return canAct() && !player.swimming && !player.ladder && !player.vault;
+}
+function startNade(kind) {
+  if (!canThrow() || grenades.aiming) return;
+  if (!grenades.startAim(kind)) {
+    hud.notify(kind === 'smoke' ? 'Keine Rauchgranate – neue gibt es zur nächsten Welle' : 'Keine Granaten – neue gibt es zur nächsten Welle', 1.5);
+  }
+}
+function releaseNade(kind) {
+  if (!grenades.aiming || (kind && grenades.aiming !== kind)) return;
+  if (!canThrow()) { grenades.cancelAim(); return; }
+  const k = grenades.aiming;
+  if (grenades.release()) hud.notify(k === 'smoke' ? `RAUCH! (${grenades.smoke} übrig)` : `GRANATE! (${grenades.count} übrig)`, 1);
+}
+
+/** Aktuelle Waffe wegwerfen (wie in Taktik-Shootern). Das Messer bleibt immer. */
+function dropWeapon() {
+  if (!canAct() || game.myVeh) return;
+  const d = weapons.drop();
+  if (!d) { hud.notify(weapons.mounted ? '' : 'Das Messer bleibt immer dabei', 1.2); return; }
+  net.emit('drop', d);
+  hud.notify(`${C.WEAPONS[d.w].name} WEGGEWORFEN`, 1.2);
 }
 
 function placeBesideVehicle(view, seat) {
@@ -983,7 +1011,9 @@ document.addEventListener('keydown', (e) => {
     case 'Space': e.preventDefault(); if (act) player.jump(); break;
     case 'KeyF': toggleVehicle(); break;
     case 'KeyB': switchSeat(); break;
-    case 'KeyG': if (act) throwGrenade(); break;
+    case 'KeyG': startNade('frag'); break;
+    case 'KeyH': startNade('smoke'); break;
+    case 'KeyK': dropWeapon(); break;
     case 'KeyL': toggleTorch(); break;
     case 'KeyV':
       player.view = player.view === 'first' ? 'third' : 'first';
@@ -996,8 +1026,10 @@ document.addEventListener('keydown', (e) => {
 document.addEventListener('keyup', (e) => {
   player.keys.delete(e.code);
   if (e.code === 'Tab') game.showScores = false;
+  if (e.code === 'KeyG') releaseNade('frag');
+  if (e.code === 'KeyH') releaseNade('smoke');
 });
-window.addEventListener('blur', () => { player.keys.clear(); game.firing = false; });
+window.addEventListener('blur', () => { player.keys.clear(); game.firing = false; grenades.cancelAim(); });
 
 function toggleTorch() {
   hud.notify(weather.toggleTorch() ? 'TASCHENLAMPE AN' : 'TASCHENLAMPE AUS', 1);
@@ -1376,7 +1408,7 @@ function frame() {
     net.emit('state', {
       p: [+player.pos.x.toFixed(2), +player.pos.y.toFixed(2), +player.pos.z.toFixed(2)],
       yaw: +(climbing ? player.ladderYaw : player.yaw).toFixed(3), pitch: +player.pitch.toFixed(3), st: climbing ? 'climb' : swim ? (player.underwater ? 'dive' : 'swim') : player.stance,
-      sp: player.sprinting, w: weapons.index, u: using, uw: player.underwater && !inVeh,
+      sp: player.sprinting, w: weapons.index, inv: weapons.inventory(), u: using, uw: player.underwater && !inVeh,
       v: driver ? [drive.x, drive.y, drive.z, drive.yaw, drive.pitch, drive.roll, drive.speed].map((n) => +n.toFixed(3)) : undefined,
     });
   }
@@ -1389,7 +1421,8 @@ function frame() {
     hudAcc = 0;
     hud.setHealth(me.hp);
     hud.setStamina(player.stamina);
-    $('nades').textContent = `GRANATEN ${grenades.count}`;
+    $('nades').textContent = `GRANATEN ${grenades.count} · RAUCH ${grenades.smoke}`;
+    if (grenades.aiming && !canThrow()) grenades.cancelAim();
     hud.setAir?.(player.air, player.swimming && !inVeh);
     hud.setStance(player.stance, player.sprinting,
       inVeh ? (game.myVeh.seat === 0 ? 'FAHRER' : game.myVeh.seat === C.MG_SEAT[inVeh.type] ? 'BORD-MG' : 'MITFAHRER')

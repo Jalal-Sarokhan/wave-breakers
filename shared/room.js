@@ -55,6 +55,8 @@ export class Room {
       case 'tyre': return this.onTyre(id, data || {});
       case 'vhit': return this.onVehicleHit(id, data || {});
       case 'nade': return this.onNade(id, data || {});
+      case 'smoke': return this.onSmoke(id, data || {});
+      case 'drop': return this.onDrop(id, data || {});
       case 'pause': { const p = this.players.get(id); if (p) p.paused = !!data; return undefined; }
       default: return undefined;
     }
@@ -69,6 +71,7 @@ export class Room {
     (this.layout.vehicleSpots || []).forEach((sp, i) => this.vehicles.set(i + 1, this.newVehicle(i + 1, i)));
     this.enemies = new Map();
     this.pickups = new Map();
+    this.smokes = [];
     this.spawnQueue = 0;
     this.spawnTimer = 0;
     this.breakTimer = 0;
@@ -378,7 +381,7 @@ export class Room {
     const base = midGame && mate ? [mate.x, mate.z] : [0, 0];
     const a = Math.random() * Math.PI * 2;
     const x = base[0] + Math.cos(a) * 2.5, z = base[1] + Math.sin(a) * 2.5;
-    Object.assign(p, { x, z, y: heightAt(x, z), hp: C.PLAYER_MAX_HEALTH, downed: false, dead: false, revive: 0, air: C.AIR_TIME, uw: false });
+    Object.assign(p, { x, z, y: heightAt(x, z), hp: C.PLAYER_MAX_HEALTH, downed: false, dead: false, revive: 0, air: C.AIR_TIME, uw: false, inv: [C.START_WEAPON] });
     this.emitTo(p.id, 'respawn', { x, y: p.y, z });
   }
 
@@ -409,6 +412,7 @@ export class Room {
     if (!Array.isArray(s.p) || s.p.length !== 3 || !s.p.every(Number.isFinite)) return;
     if (p.downed || p.dead) { p.yaw = +s.yaw || 0; p.pitch = +s.pitch || 0; return; }
     p.x = s.p[0]; p.y = s.p[1]; p.z = s.p[2];
+    if (Array.isArray(s.inv)) p.inv = s.inv.filter((i) => Number.isInteger(i) && C.WEAPONS[i]).slice(0, C.WEAPONS.length);
     p.yaw = +s.yaw || 0; p.pitch = +s.pitch || 0;
     p.stance = ['stand', 'crouch', 'prone', 'swim', 'dive', 'climb'].includes(s.st) ? s.st : 'stand';
     p.sprint = !!s.sp;
@@ -452,7 +456,47 @@ export class Room {
     const p = this.players.get(id);
     if (!p || p.dead || p.downed || this.state !== 'PLAYING') return;
     if (!Array.isArray(d.o) || !Array.isArray(d.v) || ![...d.o, ...d.v].every(Number.isFinite)) return;
-    this.emitExcept(id, 'nade', { o: d.o, v: d.v });
+    this.emitExcept(id, 'nade', { o: d.o, v: d.v, k: d.k === 's' ? 's' : undefined });
+  }
+
+  /** Rauchgranate gezuendet: Wolke merken (Gegner sehen nicht hindurch) und allen anderen zeigen */
+  onSmoke(id, d) {
+    const p = this.players.get(id);
+    if (!p || p.dead || this.state !== 'PLAYING' || ![d.x, d.y, d.z].every(Number.isFinite)) return;
+    if (Math.hypot(d.x - p.x, d.z - p.z) > 80) return;
+    this.smokes.push({ x: d.x, y: d.y, z: d.z, t0: this.time });
+    this.emitExcept(id, 'smoke', { x: d.x, y: d.y, z: d.z });
+  }
+
+  /** Liegt Rauch zwischen a und b (oder steht a/b im Rauch)? Wolke = Zylinder (Radius waechst anfangs). */
+  smokeBlocks(ax, ay, az, bx, by, bz) {
+    if (!this.smokes?.length) return false;
+    const S = C.SMOKE;
+    for (const s of this.smokes) {
+      const age = this.time - s.t0;
+      const r = S.radius * Math.min(1, 0.35 + age / S.grow) * (age > S.duration - 2 ? Math.max(0.2, (S.duration - age) / 2) : 1);
+      const dx = bx - ax, dz = bz - az, L2 = dx * dx + dz * dz;
+      const t = L2 > 1e-6 ? Math.max(0, Math.min(1, ((s.x - ax) * dx + (s.z - az) * dz) / L2)) : 0;
+      const px = ax + dx * t, pz = az + dz * t, py = ay + (by - ay) * t;
+      if (Math.hypot(px - s.x, pz - s.z) < r * 0.85 && py > s.y - 0.5 && py < s.y + S.height) return true;
+    }
+    return false;
+  }
+
+  /** Waffe weggeworfen: liegt vor dem Spieler (mit ihrer Munition), er selbst hebt sie nicht sofort wieder auf */
+  onDrop(id, d) {
+    const p = this.players.get(id);
+    const w = d.w;
+    if (!p || p.dead || p.downed || this.state !== 'PLAYING' || !Number.isInteger(w) || !C.WEAPONS[w] || C.WEAPONS[w].melee) return;
+    const fx = -Math.sin(p.yaw), fz = -Math.cos(p.yaw);
+    let [x, z] = resolveCircle(this.layout, p.x + fx * 1.3, p.z + fz * 1.3, 0.3, p.y + 0.2);
+    const y = groundAt(this.layout, x, z, p.y + 0.5);
+    const num = (n) => (Number.isFinite(n) && n >= 0 ? Math.min(999, Math.floor(n)) : undefined);
+    const pk = { id: this.nextPickupId++, kind: 'weapon', w, x, z, y, age: 0, mag: num(d.mag), res: d.res === null ? null : num(d.res),
+      noPick: { id, until: this.time + 1.5 } };
+    p.inv = (p.inv || [C.START_WEAPON]).filter((i) => i !== w);
+    this.pickups.set(pk.id, pk);
+    this.emit('pickup', pk);
   }
 
   onBoom(id, b) {
@@ -709,6 +753,7 @@ export class Room {
     }
 
     this.nadeCd = Math.max(0, (this.nadeCd || 0) - dt);
+    if (this.smokes?.length) this.smokes = this.smokes.filter((s) => this.time - s.t0 < C.SMOKE.duration);
     this.updateSky(dt);
     this.updateVehicles(dt);
     for (const e of this.enemies.values()) this.updateEnemy(e, dt);
@@ -771,12 +816,21 @@ export class Room {
       for (const p of this.players.values()) {
         if (p.downed || p.dead) continue;
         if ((p.x - pk.x) ** 2 + (p.z - pk.z) ** 2 > C.PICKUP_RADIUS ** 2 || Math.abs(p.y - pk.y) > 1.6) continue;
+        if (pk.kind === 'weapon') {
+          if (pk.noPick && pk.noPick.id === p.id && this.time < pk.noPick.until) continue;   // gerade selbst weggeworfen
+          const inv = p.inv || [C.START_WEAPON];
+          if (C.isPrimary(pk.w) && !inv.includes(pk.w) && inv.filter(C.isPrimary).length >= C.MAX_PRIMARY) {
+            if (!p.fullHint || this.time > p.fullHint) { p.fullHint = this.time + 2; this.emitTo(p.id, 'invfull', { w: pk.w }); }
+            continue;
+          }
+        }
         if (pk.kind === 'health') {
           if (p.hp >= C.PLAYER_MAX_HEALTH) continue;
           p.hp = Math.min(C.PLAYER_MAX_HEALTH, p.hp + C.HEALTH_PACK_AMOUNT);
         }
         this.pickups.delete(pk.id);
-        this.emit('pickupgone', { id: pk.id, by: p.id, kind: pk.kind, w: pk.w });
+        if (pk.kind === 'weapon') p.inv = [...new Set([...(p.inv || [C.START_WEAPON]), pk.w])];
+        this.emit('pickupgone', { id: pk.id, by: p.id, kind: pk.kind, w: pk.w, mag: pk.mag, res: pk.res });
         break;
       }
     }
@@ -818,7 +872,7 @@ export class Room {
       if (h <= 0.3 || zoneOf(this.layout, x, h, z) !== 'out') continue;
       const [rx, rz] = resolveCircle(this.layout, x, z, 0.45, h + 0.1);
       if (Math.hypot(rx - x, rz - z) > 0.3) continue;
-      if (!lineOfSight(this.layout, rx, h + 1.2, rz, p.x, eyeY, p.z)) continue;        // von dort aus schiessen koennen
+      if (!lineOfSight(this.layout, rx, h + 1.2, rz, p.x, eyeY, p.z) || this.smokeBlocks(rx, h + 1.2, rz, p.x, eyeY, p.z)) continue;        // von dort aus schiessen koennen
       let s = rnd(0, 1.5);
       s -= Math.hypot(rx - e.x, rz - e.z) * 0.07;                                      // nicht ewig laufen
       s += Math.max(-4, Math.min(8, h - p.y)) * ps.high * 0.6;                           // Anhoehe
@@ -1128,7 +1182,7 @@ export class Room {
     e.losTimer -= dt;
     if (e.losTimer <= 0) {
       const had = e.los;
-      e.los = dist <= e.spec.range && lineOfSight(this.layout, e.x, chestY, e.z, ax, ay, az);
+      e.los = dist <= e.spec.range && lineOfSight(this.layout, e.x, chestY, e.z, ax, ay, az) && !this.smokeBlocks(e.x, chestY, e.z, ax, ay, az);
       e.losTimer = rnd(0.15, 0.25);
       // Gerade erst entdeckt (z. B. Spieler kommt um die Ecke): erst reagieren, dann schiessen.
       // Vorher lief der Schuss-Timer hinter der Deckung weiter -> sofortiger Treffer beim Hervorschauen

@@ -35,6 +35,8 @@ export class TouchControls {
       <button class="tb" id="t-prone">LIEG</button>
       <button class="tb wide" id="t-weapon">WAFFE</button>
       <button class="tb" id="t-nade">GRAN</button>
+      <button class="tb" id="t-smoke">RAUCH</button>
+      <button class="tb" id="t-drop">WEG</button>
       <button class="tb wide hidden" id="t-use">E HELFEN</button>
       <button class="tb wide hidden" id="t-veh">JEEP</button>
       <button class="tb wide hidden" id="t-seat">ZUM MG</button>
@@ -63,7 +65,17 @@ export class TouchControls {
     tap('#t-crouch', () => this.h.crouch());
     tap('#t-prone', () => this.h.prone());
     tap('#t-weapon', () => this.h.weapon());
-    tap('#t-nade', () => this.h.grenade?.());
+    // Granaten: gedrueckt halten = zielen (Bahn wird angezeigt), loslassen = werfen
+    const hold = (id, kind) => {
+      const b = root.querySelector(id);
+      b.addEventListener('touchstart', (e) => { e.preventDefault(); e.stopPropagation(); b.classList.add('on'); this.h.grenadeDown?.(kind); }, opts);
+      const up = (e) => { e.preventDefault(); b.classList.remove('on'); this.h.grenadeUp?.(); };
+      b.addEventListener('touchend', up, opts);
+      b.addEventListener('touchcancel', up, opts);
+    };
+    hold('#t-nade', 'frag');
+    hold('#t-smoke', 'smoke');
+    tap('#t-drop', () => this.h.drop?.());
     tap('#t-veh', () => this.h.vehicle?.());
     tap('#t-seat', () => this.h.seat?.());
     tap('#t-torch', () => this.h.torch?.());
