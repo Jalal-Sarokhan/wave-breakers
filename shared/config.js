@@ -137,7 +137,7 @@ export const ENEMY_WEAPONS = [
 // Was Gegner ueber den Spieler wissen: Schuesse hoeren (m), Kameraden informieren (m, Fehler m),
 // ungenaue Funkmeldung nach so vielen Sekunden ohne Info (Fehler m), Startwissen (Fehler m)
 // Schritte sind zu hoeren: Radius (m), in dem Gegner einen laufenden Spieler bemerken. Ducken/Liegen = leise
-export const NOISE = { walk: 9, sprint: 24, every: 0.5 };
+export const NOISE = { walk: 9, sprint: 18, every: 0.5 };
 // Fallschaden: ab dieser Aufprallgeschwindigkeit (m/s, ~3,5 m Fallhoehe), Schaden pro m/s darueber
 export const FALL = { safe: 11, perMs: 9 };
 // Schutzweste mit Helm (Fundstueck): faengt die Haelfte des Schadens ab, solange sie haelt
@@ -151,7 +151,11 @@ export const ENEMY_PROFILES = [
   { name: 'Elite', skill: 1.25, aggr: 0.8, react: 0.62, team: 1.5 },
 ];
 export const PROFILE_WEIGHTS = { LEICHT: [5, 4, 1, 0], NORMAL: [2, 5, 2.5, 0.5], SCHWER: [0.5, 3, 4, 2.5] };
-export const ENEMY_INTEL = { hear: 45, share: 30, shareErr: 4, radio: 22, radioErr: 15, spawnErr: 18 };
+export const ENEMY_INTEL = { hear: 45, share: 30, shareErr: 4, radio: 45, radioErr: 30, spawnErr: 35 };
+// Entdecken: Sichtfeld (Grad), ganz nah (m) merkt er es immer, Grundzeit (s) + 1 s je perM Meter;
+// Faktoren: geduckt/liegend schneller verborgen (kleiner = schwerer zu sehen), still = laenger,
+// Nacht = laenger, alarmiert (gerade gesehen/gehoert) = schneller
+export const SPOT = { fov: 120, near: 4, base: 0.25, perM: 22, crouch: 0.55, prone: 0.3, still: 1.5, night: 2.0, alert: 2.2 };
 export const ENEMY_POSTS = {
   'SCHARFSCHÜTZE': { min: 32, max: 56, hold: [16, 28], high: 1.0, spread: 1.3, cover: 3.5, win: 0.55 },
   GEWEHR: { min: 15, max: 25, hold: [7, 13], high: 0.45, spread: 1.4, cover: 2.5, win: 0.45 },

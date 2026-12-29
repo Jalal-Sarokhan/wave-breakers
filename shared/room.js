@@ -412,6 +412,9 @@ export class Room {
     if (!p || !s || this.state !== 'PLAYING') return;
     if (!Array.isArray(s.p) || s.p.length !== 3 || !s.p.every(Number.isFinite)) return;
     if (p.downed || p.dead) { p.yaw = +s.yaw || 0; p.pitch = +s.pitch || 0; return; }
+    const dtS = this.time - (p.stT ?? this.time);
+    if (dtS > 0.02) { p.spd = (p.spd || 0) * 0.5 + 0.5 * Math.min(12, Math.hypot(s.p[0] - p.x, s.p[2] - p.z) / dtS); p.stT = this.time; }
+    else if (p.stT === undefined) p.stT = this.time;
     p.x = s.p[0]; p.y = s.p[1]; p.z = s.p[2];
     if (Array.isArray(s.gr) && s.gr.length === 2) p.gr = s.gr.map((n) => Math.max(0, Math.min(9, n | 0)));
     p.nvg = !!s.nv;
@@ -908,6 +911,21 @@ export class Room {
     return [p.x, p.y + C.PLAYER_EYE[p.stance] - 0.15, p.z];
   }
 
+  /** Naechster Streifenpunkt: 25-60 m weiter, an Land, draussen (etwas zur Inselmitte hin) */
+  patrolPoint(e) {
+    const R = C.ISLAND_RADIUS - 12;
+    for (let k = 0; k < 16; k++) {
+      const a = Math.random() * Math.PI * 2, d = rnd(25, 60);
+      let x = e.x + Math.cos(a) * d - e.x * 0.15, z = e.z + Math.sin(a) * d - e.z * 0.15;
+      const r = Math.hypot(x, z);
+      if (r > R) { x *= R / r; z *= R / r; }
+      const h = heightAt(x, z);
+      if (h < 0.5 || zoneOf(this.layout, x, h, z) !== 'out') continue;
+      return { x, y: h, z, until: this.time + 40, vague: true };
+    }
+    return { x: e.x * 0.6, y: heightAt(e.x * 0.6, e.z * 0.6), z: e.z * 0.6, until: this.time + 30, vague: true };
+  }
+
   /** Ungefaehre Position eines Spielers (mit Fehler in Metern) fuer das Wissen der Gegner */
   guessPos(p, err) {
     const a = Math.random() * Math.PI * 2, d = Math.random() * err;
@@ -1126,9 +1144,14 @@ export class Room {
     // zu eine ungenaue Funkmeldung, damit sich niemand ewig verstecken kann.
     const I = C.ENEMY_INTEL;
     if (e.los) e.known = { x: p.x, y: p.y, z: p.z, t: this.time, id: p.id };
-    if (!e.known || e.known.id !== p.id) e.known = this.guessPos(p, I.spawnErr);
+    // Neu erschienen: weiss nichts -> Streife. Erst sehen / hoeren / Meldung eines Kameraden beendet sie;
+    // nach langer Zeit ohne jede Info kommt eine ungenaue Funkmeldung
+    e.born ??= this.time;
+    if (!e.known) { if (this.time - e.born > I.radio) e.known = this.guessPos(p, I.radioErr); }
     else if (this.time - e.known.t > I.radio) e.known = this.guessPos(p, I.radioErr);
-    const K = e.known, kAge = this.time - K.t;
+    const patrol = !e.known;
+    if (patrol && (!e.patrolPt || Math.hypot(e.patrolPt.x - e.x, e.patrolPt.z - e.z) < 2 || this.time > e.patrolPt.until)) e.patrolPt = this.patrolPoint(e);
+    const K = e.known || e.patrolPt, kAge = patrol ? Infinity : this.time - K.t;
     const kdx = K.x - e.x, kdz = K.z - e.z, kd = Math.hypot(kdx, kdz) || 1;
     const kx = kdx / kd, kz = kdz / kd;
     e.yaw = e.los ? Math.atan2(fx, fz) : Math.atan2(kx, kz);        // ohne Sicht: dorthin, wo er ihn vermutet
@@ -1197,7 +1220,7 @@ export class Room {
     if (e.dodge && this.time > e.dodge.until) e.dodge = null;
     const stop = inside ? (e.storm ? 1.6 : Math.min(e.spec.stop, 4)) : e.boss && e.blind > 3 ? Math.min(e.spec.stop, 3) : e.spec.stop;
     // ---- eigene Stellung (statt dem Spieler hinterherzulaufen)
-    const ps0 = !e.boss && (!inside || e.post?.zone) && !(e.storm && e.pzone && e.pzone !== 'out') && C.ENEMY_POSTS[e.spec.name];
+    const ps0 = !patrol && !e.boss && (!inside || e.post?.zone) && !(e.storm && e.pzone && e.pzone !== 'out') && C.ENEMY_POSTS[e.spec.name];
     const ak = 1.2 - 0.4 * (e.prof?.aggr ?? 0.5);              // aggressiv -> naeher dran, zaghaft -> weiter weg
     const ps = ps0 && { ...ps0, min: ps0.min * ak, max: ps0.max * ak };
     if (!ps) { e.post = null; e.atPost = false; }
@@ -1231,6 +1254,15 @@ export class Room {
     } else if (e.dodge) {
       const [sx, sz] = steer(fz * e.dodge.s, -fx * e.dodge.s, 'dodge' + e.dodge.s);
       mx = sx * e.speed * 1.35; mz = sz * e.speed * 1.35;
+    } else if (patrol && !e.exit) {
+      // Streife: in ruhigem Gehtempo zum naechsten Punkt (um Haeuser herum)
+      e.postWpT -= dt;
+      if (e.postWpT <= 0) { e.postWp = detour(this.layout, e.x, e.z, K.x, K.z); e.postWpT = 0.5; }
+      const g = e.postWp || K;
+      const gx = g.x - e.x, gz = g.z - e.z, gd = Math.hypot(gx, gz) || 1;
+      const [sx, sz] = inside ? [gx / gd, gz / gd] : steer(gx / gd, gz / gd, 'patrol');
+      mx = sx * e.speed * 0.55; mz = sz * e.speed * 0.55;
+      e.yaw = Math.atan2(sx, sz);
     } else if (e.post && !e.exit && e.zone !== (e.post.zone || 'out') && e.wp && !(e.post.win !== undefined && e.atPost)) {
       // erst ins Haus / die Treppe hoch / hinaus: Wegpunkte (Tuer, Treppe)
       e.atPost = false;
@@ -1371,8 +1403,28 @@ export class Room {
     e.losTimer -= dt;
     if (e.losTimer <= 0) {
       const had = e.los;
-      e.los = dist <= e.spec.range && lineOfSight(this.layout, e.x, chestY, e.z, ax, ay, az) && !this.smokeBlocks(e.x, chestY, e.z, ax, ay, az);
-      e.losTimer = rnd(0.15, 0.25);
+      const step = e.losStep || 0.2;
+      const raw = dist <= e.spec.range && lineOfSight(this.layout, e.x, chestY, e.z, ax, ay, az) && !this.smokeBlocks(e.x, chestY, e.z, ax, ay, az);
+      // Sichtfeld: nur was vor ihm liegt (ganz nah merkt er es auch von der Seite / hinten)
+      const S = C.SPOT;
+      const inFov = had || dist < S.near || fx * Math.sin(e.yaw) + fz * Math.cos(e.yaw) > Math.cos((S.fov * Math.PI) / 360);
+      if (raw && inFov) {
+        if (had) e.los = true;
+        else {
+          // Entdecken dauert: weit weg, geduckt/liegend, still, nachts -> laenger; schon alarmiert -> schneller
+          const stanceF = p.stance === 'prone' ? S.prone : p.stance === 'crouch' ? S.crouch : 1;
+          const still = (p.spd || 0) < 0.6 ? S.still : 1;
+          const night = 1 + S.night * C.nightFactor(this.hour);
+          const alert = kAge < 3 && !K.vague ? S.alert : 1;
+          const tSpot = ((S.base + dist / S.perM) * still * night) / (stanceF * alert * (e.prof?.skill ?? 1));
+          e.spot = (e.spot || 0) + step / tSpot;
+          e.los = e.spot >= 1;
+        }
+      } else {
+        e.los = false;
+        e.spot = Math.max(0, (e.spot || 0) - step * 0.6);
+      }
+      e.losStep = e.losTimer = rnd(0.15, 0.25);
       // Gerade erst entdeckt (z. B. Spieler kommt um die Ecke): erst reagieren, dann schiessen.
       // Vorher lief der Schuss-Timer hinter der Deckung weiter -> sofortiger Treffer beim Hervorschauen
       if (e.los && !had) e.shootTimer = Math.max(e.shootTimer, this.difficulty.react * (e.prof?.react ?? 1) * rnd(0.8, 1.25));
