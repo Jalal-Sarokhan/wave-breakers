@@ -194,8 +194,8 @@ export function makeHpBar(width = 0.9) {
   };
 }
 
-/** Namensschild als Sprite. */
-export function makeNameTag(text, color) {
+/** Namensschild als Sprite. throughWalls: auch hinter Waenden sichtbar (Mitspieler ja, Waffen am Boden nicht). */
+export function makeNameTag(text, color, throughWalls = true) {
   const c = document.createElement('canvas');
   c.width = 256; c.height = 64;
   const g = c.getContext('2d');
@@ -209,7 +209,7 @@ export function makeNameTag(text, color) {
   g.fillText(text, 128, 32);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
-  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false }));
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: !throughWalls, depthWrite: false }));
   sp.scale.set(1.6, 0.4, 1);
   sp.renderOrder = 5;
   return sp;

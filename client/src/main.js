@@ -109,6 +109,7 @@ const touch = new TouchControls({
   grenade() { if (canAct()) throwGrenade(); },
   weapon() { weapons.cycle(1); },
   vehicle() { toggleVehicle(); },
+  torch() { toggleTorch(); },
   menu() {
     game.touchPaused = true;
     game.firing = false;
@@ -687,7 +688,7 @@ function addPickup(pk) {
     } else {
       box(0x333338, 0.9, 0.08, 0.12);
     }
-    const tag = makeNameTag(name, 0xffd27a);
+    const tag = makeNameTag(name, 0xffd27a, false);      // nicht durch Waende/Decken (sieht sonst nach Wallhack aus)
     tag.scale.set(1.3, 0.32, 1);
     tag.position.y = 1.15;
     g.add(tag);
@@ -859,7 +860,7 @@ document.addEventListener('keydown', (e) => {
     case 'Space': e.preventDefault(); if (act) player.jump(); break;
     case 'KeyF': toggleVehicle(); break;
     case 'KeyG': if (act) throwGrenade(); break;
-    case 'KeyL': hud.notify(weather.toggleTorch() ? 'TASCHENLAMPE AN' : 'TASCHENLAMPE AUS', 1); audio.play('switch', 0.4); break;
+    case 'KeyL': toggleTorch(); break;
     case 'KeyV':
       player.view = player.view === 'first' ? 'third' : 'first';
       hud.notify(player.view === 'first' ? 'EGO-ANSICHT' : '3RD-PERSON', 1); break;
@@ -873,6 +874,11 @@ document.addEventListener('keyup', (e) => {
   if (e.code === 'Tab') game.showScores = false;
 });
 window.addEventListener('blur', () => { player.keys.clear(); game.firing = false; });
+
+function toggleTorch() {
+  hud.notify(weather.toggleTorch() ? 'TASCHENLAMPE AN' : 'TASCHENLAMPE AUS', 1);
+  audio.play('switch', 0.4);
+}
 
 const canAct = () => game.state === 'PLAYING' && !game.me.downed && !game.me.dead;
 
@@ -1227,7 +1233,8 @@ function frame() {
         : player.diving ? 'TAUCHEN' : player.swimming ? 'SCHWIMMEN' : player.ladder ? 'KLETTERN' : null);
     hud.setWave(game.wave, game.left);
     { const ic = { clear: '☀', cloudy: '☁', rain: '🌧', fog: '🌫' }[env.weather] || ''; const nm = C.WEATHER_NAMES[env.weather] || '';
-      document.getElementById('clock').textContent = `${clockText(env.hour)} · ${env.night > 0.5 ? '☾ Nacht' : ic + ' ' + nm}${env.night > 0.5 && env.rain > 0.5 ? ' · 🌧 Regen' : ''}${env.night > 0.6 && !weather.torchOn ? ' · L = Taschenlampe' : ''}`; }
+      document.getElementById('clock').textContent = `${clockText(env.hour)} · ${env.night > 0.5 ? '☾ Nacht' : ic + ' ' + nm}${env.night > 0.5 && env.rain > 0.5 ? ' · 🌧 Regen' : ''}${env.night > 0.6 && !weather.torchOn && !touchMode ? ' · L = Taschenlampe' : ''}`; }
+    if (touchMode) touch.showTorch(env.night > 0.4 || weather.torchOn, weather.torchOn);
     hud.setScores(game.teamScore, me.score, me.combo);
     hud.setBoss(game.boss);
     hud.team(game.playersInfo, game.myId);
