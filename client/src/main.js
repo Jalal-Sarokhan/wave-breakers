@@ -461,7 +461,8 @@ net.on('hurt', ({ amt, x, z }) => {
   const ang = Math.atan2(x - player.pos.x, z - player.pos.z);
   // Winkel relativ zur Blickrichtung (0 = vorne -> Markierung oben)
   const rel = -(ang - Math.atan2(-Math.sin(player.yaw), -Math.cos(player.yaw)));
-  hud.damage(rel);
+  // Ertrinken o. Ae.: Quelle ist man selbst -> nur roter Rand, kein Richtungspfeil (zeigte sonst irgendwohin)
+  hud.damage(Math.hypot(x - player.pos.x, z - player.pos.z) > 0.8 ? rel : null);
   audio.play('hurt', Math.min(0.9, 0.4 + amt / 30));
 });
 

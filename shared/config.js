@@ -67,7 +67,7 @@ export const COMBO_WINDOW = 3.5;
 export const COMBO_MAX = 5;
 export const ENEMY_AVOID_DISTANCE = 2.2;
 export const ENEMY_HEAD_HEIGHT = 1.55;   // ab dieser Hoehe (lokal) = Kopfschuss
-export const ENEMY_HEIGHT = 2.0;
+export const ENEMY_HEIGHT = 1.85;     // Trefferzylinder (Modell 1.82 m inkl. Helm; vorher 2.0 -> Kopfschuss knapp ueber dem Helm)
 
 // ---------- Waffen (Spieler) ----------
 // Index 0 = Pistole: damit startet jeder. Alle anderen Waffen muss man finden

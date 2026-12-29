@@ -698,14 +698,22 @@ function segHitsRect(n, ax, az, bx, bz) {
   return true;
 }
 
+/** Punkt innerhalb der Aussenwaende (ohne den Sicherheitsrand von rect)? */
+function insideWalls(n, x, z) {
+  const rx = x - n.b.x, rz = z - n.b.z;
+  return Math.abs(rx * n.cs + rz * n.sn) < n.b.hw - 0.05 && Math.abs(-rx * n.sn + rz * n.cs) < n.b.hd - 0.05;
+}
+
 /** Umweg um das erste Gebaeude, das die Strecke blockiert (oder null). */
 function detour(layout, ex, ez, tx, tz) {
   let block = null, bd = Infinity;
   for (const n of layout.nav) {
     const dn = Math.hypot(n.b.x - ex, n.b.z - ez);
     if (dn > Math.hypot(tx - ex, tz - ez) + 15) continue;
-    // Ziel auf dem Dach / Gegner noch in der Tuer: kein Umweg um dieses Haus
-    if (segHitsRect(n, tx, tz, tx, tz) || segHitsRect(n, ex, ez, ex, ez)) continue;
+    // Ziel auf dem Dach / Gegner noch in der Tuer: kein Umweg um dieses Haus. Steht das Ziel nur
+    // dicht AN der Wand (im Rand von rect), braucht es den Umweg sehr wohl - sonst drueckten die
+    // Gegner auf der anderen Seite endlos gegen die Wand
+    if (insideWalls(n, tx, tz) || segHitsRect(n, ex, ez, ex, ez)) continue;
     if (segHitsRect(n, ex, ez, tx, tz) && dn < bd) { bd = dn; block = n; }
   }
   if (!block) return null;

@@ -762,7 +762,9 @@ export class Room {
     const L = C.ENEMY_AVOID_DISTANCE * e.scale;
     for (const ang of [0, 35, -35, 70, -70, 110, -110]) {
       const [x, z] = rotY(dx, dz, ang);
-      if (rayObstacles(this.layout, e.x, e.y + 0.8, e.z, x, 0, z, L) === Infinity) return ang;
+      // Pruefhoehe knapp ueber der Stufenhoehe (0.42 m): alles, was ihn aufhaelt, liegt darueber.
+      // Vorher 0.8 m -> niedrige Sandsack-Mauern galten als frei und er drueckte endlos dagegen
+      if (rayObstacles(this.layout, e.x, e.y + 0.5, e.z, x, 0, z, L) === Infinity) return ang;
     }
     return 0;
   }
@@ -841,7 +843,10 @@ export class Room {
       }
       return rotY(dx, dz, e.steerAngle);
     };
-    const stop = inside ? (e.storm ? 1.6 : Math.min(e.spec.stop, 4)) : e.spec.stop;
+    // Ohne Sicht nicht ewig am Wunschabstand warten (Scharfschuetzen standen sonst minutenlang
+    // hinter einem Haus/Huegel und die Welle endete nie): nach 3 s naeher heran, bis er wieder sieht
+    e.blind = e.los ? 0 : (e.blind || 0) + dt;
+    const stop = inside ? (e.storm ? 1.6 : Math.min(e.spec.stop, 4)) : e.blind > 3 ? Math.min(e.spec.stop, 3) : e.spec.stop;
     if (e.wp && (e.storm || !e.los || e.exit)) {
       // zum naechsten Wegpunkt (Tuer / Treppe / Ecke ums Haus)
       const wx = e.wp.x - e.x, wz = e.wp.z - e.z, wd = Math.hypot(wx, wz) || 1;
@@ -861,6 +866,19 @@ export class Room {
       if (e.strafeDir) {
         const [sx, sz] = steer(fz * e.strafeDir, -fx * e.strafeDir, 'strafe' + e.strafeDir);
         mx = sx * e.speed * 0.45; mz = sz * e.speed * 0.45;
+      }
+    }
+    // Festgeklemmt (z. B. zwischen Kistenstapel und Schuppenwand, alle Ausweichrichtungen zu)?
+    // Er will laufen, kommt aber kaum vom Fleck -> ein paar Schritte in eine zufaellige Richtung
+    if (e.unstick && this.time < e.unstick.until) { mx = e.unstick.x * e.speed; mz = e.unstick.z * e.speed; }
+    else {
+      e.unstick = null;
+      const want = Math.hypot(mx, mz), got = Math.hypot(e.vx, e.vz);
+      e.stuckT = want > 0.5 && got < 0.25 * want ? (e.stuckT || 0) + dt : Math.max(0, (e.stuckT || 0) - dt);
+      if (e.stuckT > 1.2) {
+        const a = Math.atan2(mx, mz) + Math.PI * (0.5 + Math.random()) * (Math.random() < 0.5 ? -1 : 1);
+        e.unstick = { x: Math.sin(a), z: Math.cos(a), until: this.time + rnd(0.8, 1.4) };
+        e.stuckT = 0; e.steerTimer = 0;
       }
     }
     // Abstand zu anderen Gegnern
