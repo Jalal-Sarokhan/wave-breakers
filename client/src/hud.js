@@ -11,7 +11,7 @@ export class HUD {
     this.timers = {};
     const slots = $('slots');
     slots.innerHTML = C.WEAPONS.map((w, i) =>
-      `<div class="slot" id="slot${i}" style="background-image:url(${import.meta.env.BASE_URL}img/${w.image}.png)"><b>${i + 1}</b></div>`).join('');
+      `<div class="slot" id="slot${i}" style="background-image:url(${import.meta.env.BASE_URL}img/${w.image}.${w.melee ? 'svg' : 'png'})"><b>${i + 1}</b></div>`).join('');
     this.radar = $('radar').getContext('2d');
   }
 
@@ -50,8 +50,8 @@ export class HUD {
       return;
     }
     $('weapon-name').textContent = w.spec.name;
-    $('ammo-mag').textContent = w.reloading > 0 ? '…' : w.mags[i];
-    $('ammo-res').textContent = w.reserves[i] === null ? '/ ∞' : `/ ${w.reserves[i]}`;
+    $('ammo-mag').textContent = w.spec.melee ? '—' : w.reloading > 0 ? '…' : w.mags[i];
+    $('ammo-res').textContent = w.spec.melee ? '' : w.reserves[i] === null ? '/ ∞' : `/ ${w.reserves[i]}`;
     $('reload-hint').classList.toggle('hidden', !(w.mags[i] === 0 && w.reserves[i] !== 0 && w.reloading <= 0));
     C.WEAPONS.forEach((_, k) => {
       const s = $(`slot${k}`);

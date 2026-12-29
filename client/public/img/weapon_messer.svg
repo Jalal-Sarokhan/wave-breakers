@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 314 217">
+  <!-- Kampfmesser-Silhouette im Stil der anderen Waffen-Symbole -->
+  <g fill="#26272b">
+    <rect x="30" y="98" width="14" height="26" rx="4"/>
+    <rect x="44" y="101" width="86" height="20" rx="7"/>
+    <rect x="130" y="82" width="10" height="56" rx="3"/>
+    <path d="M140 99 L232 99 Q262 101 286 112 Q262 123 236 124 L140 124 Z"/>
+  </g>
+  <g fill="#3a3c42">
+    <rect x="58" y="104" width="4" height="14"/><rect x="74" y="104" width="4" height="14"/>
+    <rect x="90" y="104" width="4" height="14"/><rect x="106" y="104" width="4" height="14"/>
+  </g>
+  <rect x="150" y="104" width="70" height="4" fill="#4a4d55"/>
+</svg>

@@ -39,6 +39,30 @@ export function aimBone(bone, childPos, desired) {
   bone.updateMatrixWorld(true);
 }
 
+/**
+ * Hand komplett ausrichten: Handruecken (Gelenk -> Mittelfinger-Ansatz) zeigt nach fingerDir,
+ * der Daumen so gut wie moeglich nach thumbDir (Drehung um die Handachse). Sonst ist nur eine
+ * Achse festgelegt und die Handflaeche zeigt zufaellig nach oben/aussen.
+ */
+const _o1 = new THREE.Vector3(), _o2 = new THREE.Vector3(), _o3 = new THREE.Vector3(), _oq = new THREE.Quaternion();
+export function orientHand(hand, mid, thumb, fingerDir, thumbDir) {
+  hand.getWorldPosition(_a);
+  aimBone(hand, mid.getWorldPosition(_o1), _o2.copy(_a).add(fingerDir));
+  if (!thumb) return;
+  const axis = _o3.copy(fingerDir).normalize();
+  const cur = thumb.getWorldPosition(_o1).sub(hand.getWorldPosition(_a));
+  cur.addScaledVector(axis, -cur.dot(axis));
+  const want = _o2.copy(thumbDir).addScaledVector(axis, -thumbDir.dot(axis));
+  if (cur.lengthSq() < 1e-10 || want.lengthSq() < 1e-10) return;
+  cur.normalize(); want.normalize();
+  const ang = Math.atan2(_c.crossVectors(cur, want).dot(axis), cur.dot(want));
+  hand.getWorldQuaternion(_bq);
+  hand.parent.getWorldQuaternion(_pq);
+  _bq.premultiply(_oq.setFromAxisAngle(axis, ang));
+  hand.quaternion.copy(_pq.invert().multiply(_bq));
+  hand.updateMatrixWorld(true);
+}
+
 const _s = new THREE.Vector3(), _e = new THREE.Vector3(), _h = new THREE.Vector3(), _d = new THREE.Vector3(), _p = new THREE.Vector3();
 /** Zwei-Knochen-IK (Oberarm/Unterarm bzw. Oberschenkel/Unterschenkel). */
 export function solveIK(upper, lower, end, target, pole) {
@@ -249,6 +273,7 @@ export function makeRealSoldier(opts = {}) {
     gun = makeGun(name);
     gun.group.rotation.y = Math.PI;           // Modelle zeigen nach -Z -> umdrehen
     gun.group.position.set(-gun.view.x, gun.view.y * 0.8, -gun.view.z);   // RPG liegt auf der Schulter
+    if (gun.melee) gun.group.position.set(0.02, -0.3, 0.34);               // Messer vor der Brust statt an der Schulter
     rifleHolder.add(gun.group);
     gun.muzzle.add(muzzle);
     muzzle.add(flash);

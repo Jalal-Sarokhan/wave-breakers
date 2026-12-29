@@ -168,6 +168,19 @@ function rpg() {      // im Stil einer RPG-7
     view: { x: -0.02, y: 0.06, z: 0.3 }, warhead };
 }
 
+function knife() {    // Kampfmesser: Griff hinten (z = 0..0.12), Klinge nach vorne (-Z)
+  const m = mats(), g = new THREE.Group();
+  cyl(g, 0.016, 0.0, 0.012, m.blued, 0, 0, 14, 0.019);                                                                    // Knauf
+  cyl(g, 0.017, 0.012, 0.11, m.rubber, 0, 0, 14, 0.015);                                                                  // Griff (gummiert)
+  for (let k = 0; k < 5; k++) { const r = new THREE.Mesh(new THREE.TorusGeometry(0.0165, 0.002, 4, 14), m.poly); r.position.z = -(0.025 + k * 0.02); g.add(r); }
+  box(g, 0.026, 0.07, 0.008, m.blued, 0, -0.003, 0.126);                                                                 // Parierstange
+  // Klinge: Seitenprofil mit Spitze und Ruecken (Profil-x = vorwaerts, y = hoch)
+  profile(g, [[0.13, -0.016], [0.13, 0.016], [0.25, 0.016], [0.3, 0.004], [0.315, -0.002], [0.29, -0.012], [0.2, -0.019]], 0.006, m.metal, 0.0015);
+  box(g, 0.0065, 0.004, 0.12, m.blued, 0, 0.012, 0.19);                                                                  // Blutrille
+  return { group: g, length: 0.315, gripR: v(0, -0.004, 0.06), gripL: v(-0.24, -0.12, -0.05), muzzle: v(0, 0, 0.3), sightY: 0.02,
+    view: { x: 0, y: 0, z: 0 }, melee: true };
+}
+
 /** Waffenmodell nach Name (wie in shared/config.js). */
 export function makeGun(name) {
   let gun;
@@ -177,6 +190,7 @@ export function makeGun(name) {
     case 'SCHROTFLINTE': gun = shotgun(); break;
     case 'RAKETE': case 'BOSS-KANONE': gun = rpg(); break;
     case 'SCHARFSCHÜTZE': gun = rifle(true); break;
+    case 'MESSER': gun = knife(); break;
     default: gun = rifle(false);
   }
   gun.group.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });

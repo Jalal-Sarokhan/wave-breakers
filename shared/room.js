@@ -424,6 +424,8 @@ export class Room {
       if (!v || p.seat !== C.MG_SEAT[v.type]) return;
       spec = C.MOUNTED_MG;
     }
+    // Messer nur aus der Naehe (Spielerposition ist hoechstens ein paar Zehntel veraltet)
+    if (spec.melee && Math.hypot(e.x - p.x, e.z - p.z) > spec.range + 1.5) return;
     const head = !!h.head;
     const dmg = Math.min(Number(h.dmg) || 0, spec.damage) * (head ? C.HEADSHOT_MULTIPLIER : 1);
     p.hits++;

@@ -93,7 +93,12 @@ export const WEAPONS = [
   { name: 'RAKETE', image: 'weapon_rakete', sound: 'shot_rocket', color: 0x3c3c1e,
     mag: 2, fireRate: 1.4, reload: 2.4, range: 200, damage: 6, pellets: 1, spread: 0,
     splash: 6, auto: false, reserve: 6, crate: 2, recoil: 4.0 },
+  // Kampfmesser: immer dabei, Nahkampf (2 Treffer pro Soldat), kein Nachladen
+  { name: 'MESSER', image: 'weapon_messer', sound: 'switch', color: 0x2a2a2e, melee: true,
+    mag: 1, fireRate: 0.42, reload: 0, range: 2.3, damage: 1.6, pellets: 1, spread: 0,
+    splash: 0, auto: false, reserve: null, crate: 0, recoil: 0 },
 ];
+export const KNIFE = WEAPONS.findIndex((w) => w.melee);
 
 // ---------- Gegner-Waffen (Uniformfarbe = Waffentyp) ----------
 export const ENEMY_WEAPONS = [

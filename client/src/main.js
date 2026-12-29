@@ -471,7 +471,7 @@ net.on('pshot', ({ id, w, o, e }) => {
   const spec = w === 'mg' ? C.MOUNTED_MG : C.WEAPONS[w] || C.WEAPONS[0];
   if (!Array.isArray(o) || !Array.isArray(e)) return;
   const from = new THREE.Vector3(...o);
-  if (r) { r.model.shootFlash(); }
+  if (r) { if (spec.melee) r.model.raise?.(1); else r.model.shootFlash(); }     // Messer: kein Muendungsfeuer
   for (const end of e.slice(0, 10)) {
     if (spec.splash > 0) continue;
     tracer(from, new THREE.Vector3(...end), 0xffd27a, 0.03, 0.07);
@@ -862,7 +862,7 @@ document.addEventListener('keydown', (e) => {
   if (e.repeat) return;
   const act = canAct();
   switch (e.code) {
-    case 'Digit1': case 'Digit2': case 'Digit3': case 'Digit4': case 'Digit5': case 'Digit6':
+    case 'Digit1': case 'Digit2': case 'Digit3': case 'Digit4': case 'Digit5': case 'Digit6': case 'Digit7':
       weapons.switchTo(Number(e.code.slice(5)) - 1); break;
     case 'KeyQ': weapons.cycle(1); break;
     case 'KeyR': if (act) weapons.reload(); break;

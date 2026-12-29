@@ -28,6 +28,16 @@ function rayEnemy(o, d, e) {
   return Infinity;
 }
 
+// Lage der Waffe in der Ego-Ansicht (Hueftanschlag): weiter vorne/hoeher als "echt", damit beide
+// Haende im Bild sind (vorher lag die rechte Hand unter dem Bildrand)
+const VIEW_HIP = {
+  default: [0.14, -0.17, -0.24],
+  PISTOLE: [0.13, -0.16, -0.06],
+  SCHROTFLINTE: [0.14, -0.17, -0.2],
+  RAKETE: [0.17, -0.175, -0.36],
+  MESSER: [0.16, -0.2, -0.26],
+};
+
 export class Weapons {
   constructor(game) {
     this.game = game;
@@ -45,7 +55,7 @@ export class Weapons {
 
   /** Neustart (Spielbeginn / Rueckkehr nach dem Tod): nur die Pistole. */
   reset() {
-    this.owned = C.WEAPONS.map((_, i) => i === C.START_WEAPON);
+    this.owned = C.WEAPONS.map((w, i) => i === C.START_WEAPON || !!w.melee);     // Messer hat man immer
     this.mags = C.WEAPONS.map((w) => w.mag);
     this.reserves = C.WEAPONS.map((w) => w.reserve);
     this.reloading = 0;
@@ -123,7 +133,8 @@ export class Weapons {
     this.cooldown -= dt;
     this.heat = Math.max(0, this.heat - (this.mounted?.spec.cool || 0.4) * dt);
     this.overheat = Math.max(0, this.overheat - dt);
-    this.aim += ((aiming && canAct && this.reloading <= 0 ? 1 : 0) - this.aim) * Math.min(1, dt * 12);
+    this.aim += ((aiming && canAct && this.reloading <= 0 && !this.spec.melee ? 1 : 0) - this.aim) * Math.min(1, dt * 12);
+    this.slash = Math.max(0, (this.slash || 0) - dt / 0.34);
     this.kick = Math.max(0, this.kick - dt * 8);
     this.switchAnim = Math.max(0, this.switchAnim - dt * 4);
     if (this.reloading > 0) {
@@ -134,8 +145,42 @@ export class Weapons {
     this.animateView(dt);
   }
 
+  /** Messer: kurzer Schnitt, trifft den naechsten Soldaten vor einem (kleiner Kegel, 2,3 m). */
+  melee() {
+    const g = this.game, i = this.index, spec = this.spec;
+    if (this.cooldown > 0) return;
+    this.cooldown = spec.fireRate;
+    this.slash = 1;
+    this.slashSide = -(this.slashSide || 1);              // abwechselnd von rechts und von links
+    audio.play('switch', 0.6, 0.15);
+    const cam = g.camera;
+    const origin = cam.getWorldPosition(new THREE.Vector3());
+    const fwd = cam.getWorldDirection(new THREE.Vector3());
+    const right = new THREE.Vector3().crossVectors(fwd, cam.up).normalize();
+    const wallT = rayWorld(g.layout, origin.x, origin.y, origin.z, fwd.x, fwd.y, fwd.z, spec.range);
+    let best = null, bestT = Math.min(spec.range, wallT + 0.2), head = false;
+    for (const a of [0, -0.25, 0.25, -0.12, 0.12]) {          // Kegel: Schnitt geht etwas in die Breite
+      const d = fwd.clone().addScaledVector(right, a).normalize();
+      for (const e of g.enemies.values()) {
+        if (e.dying) continue;
+        const t = rayEnemy(origin, d, e);
+        if (t < bestT) { bestT = t; best = e; head = (origin.y + d.y * t - e.y) / e.scale >= C.ENEMY_HEAD_HEIGHT; }
+      }
+    }
+    if (best) {
+      const hitPoint = origin.clone().addScaledVector(fwd, bestT);
+      g.net.emit('hit', { e: best.id, dmg: spec.damage, head, w: i });
+      best.model.hitFlash();
+      particles(hitPoint, 0xb81c1c, 9, 3, 0.07);
+      g.hud.hitmarker(head, false);
+      audio.play(head ? 'headshot' : 'hit', 0.55, 0.1);
+    }
+    g.net.emit('shot', { w: i, o: [+origin.x.toFixed(2), +origin.y.toFixed(2), +origin.z.toFixed(2)], e: [] });
+  }
+
   tryShoot() {
     const g = this.game, i = this.index, spec = this.spec;
+    if (!this.mounted && spec.melee) return this.melee();
     if (this.mounted) {
       // Bord-MG: unbegrenzt Munition, aber der Lauf wird heiss
       if (this.cooldown > 0 || this.overheat > 0) return;
@@ -281,6 +326,8 @@ export class Weapons {
       // realistische Modelle (guns.js): Kolben 0,25 m hinter dem Halte-Punkt
       const gun = makeGun(spec.name);
       gun.group.position.set(gun.view.x, gun.view.y, 0.25 + gun.view.z);
+      // Messer: Drehpunkt in der Faust (Griffmitte), sonst fliegt es beim Schnitt aus der Hand
+      if (gun.melee) gun.group.position.set(0, 0.004, 0.06);
       gun.group.traverse((o) => { if (o.isMesh) { o.castShadow = false; o.renderOrder = 10; } });
       h.add(gun.group);
       this.gun = gun;
@@ -363,20 +410,37 @@ export class Weapons {
     const p = this.game.player;
     const h = this.holder;
     const sightY = this.gun ? this.gun.sightY + this.gun.view.y : 0.04 + (this.spec.scope ? 0.05 : 0);
-    const hip = new THREE.Vector3(0.13, -0.19, -0.12), ads = new THREE.Vector3(0, -0.025 - sightY, -0.13);
+    const hip = new THREE.Vector3(...(VIEW_HIP[this.spec.name] || VIEW_HIP.default)), ads = new THREE.Vector3(0, -0.025 - sightY, -0.13);
     const pos = hip.lerp(ads, this.aim);
     const t = performance.now() / 1000;
     const bob = p.moving && p.onGround ? 1 : 0;
     // Waffe im Schritt-Takt (liegende Acht) + Nachschwingen hinter der Maus + leichtes Atmen
     const wk = Math.min(1, p.speedNow / 5) * (p.onGround ? 1 : 0) * (1 - this.aim * 0.85);
-    pos.x += Math.sin(p.bob * 0.5) * 0.014 * wk - p.swayX * 0.35 * (1 - this.aim * 0.7);
-    pos.y += -Math.abs(Math.sin(p.bob)) * 0.012 * wk + p.swayY * 0.3 * (1 - this.aim * 0.7) + Math.sin(t * 1.6) * 0.002 + p.dip * 0.4;
+    // Schritt-Wippen deutlich sichtbar: runter bei jedem Auftreten (alle pi), seitlich langsam (wie die Kamera)
+    pos.x += Math.sin(p.bob * 0.5) * 0.022 * wk - p.swayX * 0.35 * (1 - this.aim * 0.7);
+    pos.y += -Math.abs(Math.sin(p.bob)) * 0.02 * wk + p.swayY * 0.3 * (1 - this.aim * 0.7) + Math.sin(t * 1.6) * 0.002 + p.dip * 0.4;
     pos.z += this.kick * 0.04;
     pos.y -= this.switchAnim * 0.3;
     if (this.reloading > 0) pos.y -= 0.12 * Math.sin(Math.PI * Math.min(1, 1 - this.reloading / this.spec.reload));
-    if (p.sprinting) { pos.x -= 0.02; pos.y -= 0.08; }
+    // Sprinten: Waffe tief und schraeg vor dem Koerper, schwingt kraeftig im Lauftakt
+    this.sprintK = (this.sprintK || 0) + ((p.sprinting ? 1 : 0) - (this.sprintK || 0)) * Math.min(1, dt * 7);
+    const sk = this.sprintK, run = Math.sin(p.bob);           // ein Schwung je zwei Schritte
+    pos.x += sk * (-0.01 + run * 0.025); pos.y += sk * (-0.07 - Math.abs(run) * 0.02); pos.z += sk * 0.05;
+    // Messer: diagonaler Schnitt (von oben aussen nach unten innen), abwechselnd links/rechts
+    let sx = 0, sy = 0, sz = 0;
+    if (this.spec.melee && !this.mounted) {
+      const k = this.slash > 0 ? Math.sin(Math.PI * (1 - this.slash)) : 0, side = this.slashSide || 1;
+      // Bogen um die Schulter (Arm ist nur 0,47 m lang): quer vor dem Koerper, kaum nach vorne
+      pos.x -= k * 0.13 * side; pos.y += k * 0.03; pos.z += k * 0.02;
+      // Ruhehaltung: Klinge leicht nach oben und zur Mitte (Klinge sieht man, Faust darunter)
+      sx = 0.28 - k * 0.35; sy = 0.32 + k * 0.55 * side; sz = -0.25 + k * 0.35 * side;
+    }
     h.position.copy(pos);
-    h.rotation.set(this.kick * 0.12 + (p.sprinting ? -0.3 : 0) - p.swayY * 0.6, (p.sprinting ? 0.5 : 0) - p.swayX * 0.8, -p.swayX * 0.6 + Math.sin(p.bob * 0.5) * 0.02 * wk);
+    // im Hueftanschlag Muendung leicht zur Bildmitte gedreht und etwas gekantet (wirkt natuerlicher)
+    const hipK = 1 - this.aim;
+    h.rotation.set(this.kick * 0.12 - sk * (0.22 + Math.abs(run) * 0.05) - p.swayY * 0.6 + 0.025 * hipK + sx,
+      sk * (0.3 + run * 0.07) - p.swayX * 0.8 + 0.04 * hipK + sy,
+      -p.swayX * 0.6 + Math.sin(p.bob * 0.5) * 0.035 * wk + sk * (0.2 + run * 0.08) - 0.05 * hipK + sz);
     h.visible = !this.scoped && p.view === 'first';
     if (this.gun?.pump) {
       // Repetieren: kurz nach dem Schuss Vorderschaft zurueck und wieder vor (linke Hand geht mit)
