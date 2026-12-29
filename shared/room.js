@@ -520,7 +520,12 @@ export class Room {
       const r = Math.hypot(x, z);
       if (r > R) { x *= R / r; z *= R / r; }
       const near = players.length ? Math.min(...players.map((p) => Math.hypot(p.x - x, p.z - z))) : 99;
-      if (near > 35 && heightAt(x, z) > 0.3) return [x, z];
+      // nie in einem Haus oder in einem Hindernis erscheinen (sonst findet er manchmal nicht hinaus)
+      const h = heightAt(x, z);
+      if (h <= 0.3 || zoneOf(this.layout, x, h, z) !== 'out') continue;
+      const [cx, cz] = resolveCircle(this.layout, x, z, 0.5, h + 0.1);
+      if (Math.hypot(cx - x, cz - z) > 0.01) continue;
+      if (near > 35) return [x, z];
       if (near > bestD) { bestD = near; best = [x, z]; }
     }
     return best;
@@ -795,13 +800,23 @@ export class Room {
 
     // ---- Weg in / durch Gebaeude (Tuer, Zwischenwand, Treppe)
     e.navTimer -= dt;
+    let replan = false;
     if (e.navTimer <= 0) {
       e.navTimer = 0.25;
       e.zone = zoneOf(this.layout, e.x, e.y, e.z);
+      // Durch eine Tuer erst ganz hindurchgehen: Die Zonengrenze liegt mitten in der Tuer,
+      // sonst kehrt er auf der Schwelle um und pendelt endlos hin und her
+      if (e.exit && (Math.hypot(e.exit.wp.x - e.x, e.exit.wp.z - e.z) < 0.45 || this.time > e.exit.until)) e.exit = null;
+      replan = !e.exit;
+    }
+    if (replan) {
       if (e.zone !== e.lastZone) { e.committed = null; e.lastZone = e.zone; }
       const tzone = zoneOf(this.layout, p.x, p.y, p.z);
-      e.wp = navStep(this.layout, e.x, e.z, e.zone, tzone, e.committed);
-      if (e.wp?.through) e.committed = e.wp.portal;
+      e.wp = navStep(this.layout, e.x, e.z, e.zone, tzone, e.committed, p.x, p.z);
+      if (e.wp?.through) {
+        e.committed = e.wp.portal;
+        if (e.wp.win === undefined) e.exit = { wp: e.wp, until: this.time + 2.5 };
+      }
       // Fenster erreicht -> hindurchklettern (Scheibe geht dabei kaputt)
       if (e.wp?.through && e.wp.win !== undefined && Math.hypot(e.wp.near.x - e.x, e.wp.near.z - e.z) < 1.2) {
         const w = e.wp;
@@ -824,7 +839,7 @@ export class Room {
       return rotY(dx, dz, e.steerAngle);
     };
     const stop = inside ? (e.storm ? 1.6 : Math.min(e.spec.stop, 4)) : e.spec.stop;
-    if (e.wp && (e.storm || !e.los)) {
+    if (e.wp && (e.storm || !e.los || e.exit)) {
       // zum naechsten Wegpunkt (Tuer / Treppe / Ecke ums Haus)
       const wx = e.wp.x - e.x, wz = e.wp.z - e.z, wd = Math.hypot(wx, wz) || 1;
       let [sx, sz] = [wx / wd, wz / wd];

@@ -667,6 +667,8 @@ function detour(layout, ex, ez, tx, tz) {
   for (const n of layout.nav) {
     const dn = Math.hypot(n.b.x - ex, n.b.z - ez);
     if (dn > Math.hypot(tx - ex, tz - ez) + 15) continue;
+    // Ziel auf dem Dach / Gegner noch in der Tuer: kein Umweg um dieses Haus
+    if (segHitsRect(n, tx, tz, tx, tz) || segHitsRect(n, ex, ez, ex, ez)) continue;
     if (segHitsRect(n, ex, ez, tx, tz) && dn < bd) { bd = dn; block = n; }
   }
   if (!block) return null;
@@ -689,9 +691,10 @@ function detour(layout, ex, ez, tx, tz) {
 /**
  * Naechster Wegpunkt fuer einen Gegner auf dem Weg von Zone 'from' nach 'to'.
  * Gibt {x, z, portal} zurueck oder null (gleiche Zone -> direkt zum Ziel).
+ * tx/tz (Zielposition): sind beide draussen und steht ein Haus dazwischen, geht es aussen herum.
  */
-export function navStep(layout, ex, ez, from, to, committed) {
-  if (from === to) return null;
+export function navStep(layout, ex, ez, from, to, committed, tx, tz) {
+  if (from === to) return from === 'out' && tx !== undefined ? detour(layout, ex, ez, tx, tz) : null;
   // Breitensuche ueber die Zonen
   const edges = new Map();
   const add = (a, b, p, rev) => { if (!edges.has(a)) edges.set(a, []); edges.get(a).push({ to: b, p, rev }); };
