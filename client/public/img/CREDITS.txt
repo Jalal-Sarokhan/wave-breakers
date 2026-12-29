@@ -1,0 +1,16 @@
+Bildnachweise (client/public/img)
+
+char_hiro_face.png
+  Ausschnitt aus "CBRN Marines Conduct Bilateral Training with Finnish Coastal Brigade Engineers (8781198).jpg"
+  Quelle: Wikimedia Commons, U.S. Marine Corps / DVIDS - gemeinfrei (Werk der US-Regierung).
+  Zugeschnitten (nur die Person mit Schutzmaske), verkleinert, Metadaten entfernt.
+  Die Verwendung bedeutet keine Billigung durch das US-Verteidigungsministerium.
+  https://commons.wikimedia.org/wiki/File:CBRN_Marines_Conduct_Bilateral_Training_with_Finnish_Coastal_Brigade_Engineers_(8781198).jpg
+
+char_boss_face.png
+  Ausschnitt aus "Swedish soldier with m21 helmet and m23 gas mask, ca 1924.jpg"
+  Quelle: Wikimedia Commons - gemeinfrei.
+  Zugeschnitten, verkleinert, Kontrast/Helligkeit angepasst.
+  https://commons.wikimedia.org/wiki/File:Swedish_soldier_with_m21_helmet_and_m23_gas_mask,_ca_1924.jpg
+
+Alle uebrigen Bilder in diesem Ordner stammen aus dem Projekt selbst.
