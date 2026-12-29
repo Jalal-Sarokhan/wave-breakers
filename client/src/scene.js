@@ -11,8 +11,15 @@ export function createRenderer(container, low = false) {
   const renderer = new THREE.WebGLRenderer({ antialias: !low, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, low ? 1.25 : 1.75));
   renderer.setSize(window.innerWidth, window.innerHeight);
-  renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFShadowMap;
+  // iPhone/iPad (Safari, WebGL ueber Metal): die weichen PCF-Schatten (Tiefenvergleich mit linearem
+  // Filter) liefern dort Unsinn -> Boden und alles im Schatten wurde komplett schwarz.
+  // Dort einfache Schatten (BasicShadowMap, ohne Hardware-Vergleich). Zum Testen per URL:
+  // ?schatten=pcf | basic | aus
+  const ios = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const pick = new URLSearchParams(location.search).get('schatten');
+  const mode = pick === 'pcf' || pick === 'basic' || pick === 'aus' ? pick : ios ? 'basic' : 'pcf';
+  renderer.shadowMap.enabled = mode !== 'aus';
+  renderer.shadowMap.type = mode === 'basic' ? THREE.BasicShadowMap : THREE.PCFShadowMap;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;   // filmischer Kontrast
   renderer.toneMappingExposure = 0.95;
