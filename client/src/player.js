@@ -32,6 +32,7 @@ export class LocalPlayer {
     this.bob = 0;
     this.stepT = 0;
     this.sensitivity = 1;
+    this.weaponSpeed = 1;                // Tempo-Faktor der Waffe in der Hand (main.js setzt ihn)
     this.speedNow = 0;
     this.swimming = false;               // im tiefen Wasser
     this.diving = false;                 // abgetaucht (C), Leertaste = auftauchen
@@ -209,7 +210,7 @@ export class LocalPlayer {
     } else {
       this.stamina = Math.min(C.STAMINA_MAX, this.stamina + C.STAMINA_REGEN * dt);
     }
-    let speed = C.PLAYER_SPEED * C.STANCE_SPEED[this.stance] * (this.sprinting ? C.PLAYER_SPRINT_FACTOR : 1);
+    let speed = C.PLAYER_SPEED * C.STANCE_SPEED[this.stance] * (this.sprinting ? C.PLAYER_SPRINT_FACTOR : 1) * (this.weaponSpeed || 1);
     if (this.swimming) speed = this.sprinting ? 3.4 : 2.3;       // Kraulen ist langsamer
     if (this.aiming) speed *= 0.6;
     // Rueckwaerts und seitwaerts ist man langsamer als vorwaerts

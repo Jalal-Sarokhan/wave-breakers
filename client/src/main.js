@@ -14,7 +14,7 @@ import { Grenades } from './grenades.js';
 import { shatterGlass, resetGlass, glassIntact } from './buildings.js';
 import { breakablesNear } from '../../shared/world.js';
 import { WeatherSystem, clockText } from './weather.js';
-import { initEffects, updateEffects, tracer, explosion, particles, rocket } from './effects.js';
+import { initEffects, updateEffects, tracer, explosion, particles, rocket, clearBulletHoles } from './effects.js';
 import { LocalPlayer } from './player.js';
 import { Weapons } from './weapons.js';
 import { HUD, esc, hex } from './hud.js';
@@ -287,6 +287,7 @@ net.on('left', ({ id, name }) => {
   if (game.state === 'PLAYING') hud.feed(`${esc(name)} hat den Raum verlassen`);
 });
 net.on('started', () => {
+  clearBulletHoles();
   $('results').classList.add('hidden');
   grenades.clear(); grenades.reset();
   startPlaying();
@@ -1233,6 +1234,7 @@ function frame() {
     });
   }
 
+  player.weaponSpeed = weapons.mounted ? 1 : weapons.spec.speed || 1;
   // HUD
   hud.setWeapon(weapons);
   hudAcc += dt;

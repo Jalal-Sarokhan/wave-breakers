@@ -86,7 +86,54 @@ export function rocket(from, to, onArrive, speed = 70) {
   }, done: onArrive });
 }
 
+// ---- Einschusslöcher: kleine dunkle Flecken an Waenden/Boden, bleiben eine Weile und verblassen
+const HOLES = 90, HOLE_LIFE = 30;
+let holeTex = null;
+const holes = [];
+let holeNext = 0;
+function makeHoleTex() {
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const g = c.getContext('2d');
+  const grad = g.createRadialGradient(32, 32, 2, 32, 32, 30);
+  grad.addColorStop(0, 'rgba(8,8,8,1)'); grad.addColorStop(0.32, 'rgba(20,18,16,0.95)');
+  grad.addColorStop(0.55, 'rgba(60,52,44,0.45)'); grad.addColorStop(1, 'rgba(60,52,44,0)');
+  g.fillStyle = grad; g.beginPath(); g.arc(32, 32, 30, 0, Math.PI * 2); g.fill();
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+const holeGeo = new THREE.PlaneGeometry(1, 1);
+const _hn = new THREE.Vector3(), _hz = new THREE.Vector3(0, 0, 1);
+/** Einschussloch an point, Flaeche zeigt in Richtung normal (Weltkoordinaten). */
+export function bulletHole(point, normal, size = 0.07) {
+  if (!scene) return;
+  holeTex ??= makeHoleTex();
+  let h = holes[holeNext];
+  if (!h) {
+    const m = new THREE.Mesh(holeGeo, new THREE.MeshBasicMaterial({ map: holeTex, transparent: true, depthWrite: false,
+      polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+    h = holes[holeNext] = { m, t: 0 };
+    scene.add(m);
+  }
+  holeNext = (holeNext + 1) % HOLES;
+  _hn.copy(normal).normalize();
+  h.m.position.copy(point).addScaledVector(_hn, 0.006);
+  h.m.quaternion.setFromUnitVectors(_hz, _hn);
+  h.m.rotateZ(Math.random() * Math.PI * 2);
+  h.m.scale.setScalar(size * (0.8 + Math.random() * 0.4));
+  h.m.material.opacity = 1;
+  h.m.visible = true;
+  h.t = 0;
+}
+/** Alle Einschussloecher weg (neues Spiel) */
+export function clearBulletHoles() { for (const h of holes) if (h) { h.m.visible = false; h.t = HOLE_LIFE; } }
+
 export function updateEffects(dt) {
+  for (const h of holes) {
+    if (!h || !h.m.visible) continue;
+    h.t += dt;
+    if (h.t >= HOLE_LIFE) h.m.visible = false;
+    else if (h.t > HOLE_LIFE - 5) h.m.material.opacity = (HOLE_LIFE - h.t) / 5;
+  }
   for (let i = live.length - 1; i >= 0; i--) {
     const e = live[i];
     e.t += dt;

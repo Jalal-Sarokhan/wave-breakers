@@ -60,6 +60,11 @@ export class HUD {
       s.classList.toggle('empty', w.owned[k] && w.totalLeft(k) <= 0);
     });
     $('crosshair').style.opacity = w.scoped ? 0 : 1 - w.aim * 0.7;
+    // Luecke = Streuung in Pixeln (sanft nachgefuehrt): breit beim Laufen/Springen/Dauerfeuer, eng geduckt
+    const cam = w.game.camera;
+    const px = (Math.tan((w.currentSpread() * Math.PI) / 180) / Math.tan((cam.fov * Math.PI) / 360)) * (innerHeight / 2);
+    this.gap = (this.gap ?? 6) + (Math.min(90, Math.max(3, px)) - (this.gap ?? 6)) * 0.3;
+    $('crosshair').style.setProperty('--gap', `${this.gap.toFixed(1)}px`);
     $('scope').classList.toggle('hidden', !w.scoped);
   }
 

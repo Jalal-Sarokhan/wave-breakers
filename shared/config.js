@@ -75,26 +75,27 @@ export const ENEMY_HEIGHT = 1.85;     // Trefferzylinder (Modell 1.82 m inkl. He
 export const START_WEAPON = 0;
 export const WEAPON_DROP_CHANCE = 0.3;   // Gegner laesst seine Waffe fallen
 export const WEAPONS = [
-  { name: 'PISTOLE', image: 'weapon_pistole', sound: 'shot_smg', color: 0x2a2a2e,
+  // speed = Lauftempo mit dieser Waffe in der Hand (schwere Waffen bremsen, mit dem Messer ist man am schnellsten)
+  { name: 'PISTOLE', speed: 1.0, image: 'weapon_pistole', sound: 'shot_smg', color: 0x2a2a2e,
     mag: 12, fireRate: 0.2, reload: 1.1, range: 70, damage: 1, pellets: 1, spread: 1.2,
     splash: 0, auto: false, reserve: null, crate: 0, recoil: 1.4 },
-  { name: 'GEWEHR', image: 'weapon_gewehr', sound: 'shot_rifle', color: 0x2d2d34,
+  { name: 'GEWEHR', speed: 0.95, image: 'weapon_gewehr', sound: 'shot_rifle', color: 0x2d2d34,
     mag: 12, fireRate: 0.16, reload: 1.2, range: 120, damage: 1, pellets: 1, spread: 0,
     splash: 0, auto: true, reserve: 96, crate: 36, recoil: 0.7 },
-  { name: 'SMG', image: 'weapon_smg', sound: 'shot_smg', color: 0x28373c,
+  { name: 'SMG', speed: 0.99, image: 'weapon_smg', sound: 'shot_smg', color: 0x28373c,
     mag: 30, fireRate: 0.08, reload: 1.4, range: 90, damage: 1, pellets: 1, spread: 2.5,
     splash: 0, auto: true, reserve: 150, crate: 60, recoil: 0.4 },
-  { name: 'SCHROTFLINTE', image: 'weapon_schrotflinte', sound: 'shot_shotgun', color: 0x463223,
+  { name: 'SCHROTFLINTE', speed: 0.94, image: 'weapon_schrotflinte', sound: 'shot_shotgun', color: 0x463223,
     mag: 6, fireRate: 0.75, reload: 1.8, range: 45, damage: 1, pellets: 8, spread: 8,
     splash: 0, auto: false, reserve: 30, crate: 12, recoil: 3.5 },
-  { name: 'SCHARFSCHÜTZE', image: 'weapon_scharfschuetze', sound: 'shot_sniper', color: 0x1e281e,
+  { name: 'SCHARFSCHÜTZE', speed: 0.9, image: 'weapon_scharfschuetze', sound: 'shot_sniper', color: 0x1e281e,
     mag: 5, fireRate: 1.1, reload: 2.0, range: 300, damage: 5, pellets: 1, spread: 0,
     splash: 0, auto: false, reserve: 20, crate: 8, recoil: 3.0, scope: true },
-  { name: 'RAKETE', image: 'weapon_rakete', sound: 'shot_rocket', color: 0x3c3c1e,
+  { name: 'RAKETE', speed: 0.86, image: 'weapon_rakete', sound: 'shot_rocket', color: 0x3c3c1e,
     mag: 2, fireRate: 1.4, reload: 2.4, range: 200, damage: 6, pellets: 1, spread: 0,
     splash: 6, auto: false, reserve: 6, crate: 2, recoil: 4.0 },
   // Kampfmesser: immer dabei, Nahkampf (2 Treffer pro Soldat), kein Nachladen
-  { name: 'MESSER', image: 'weapon_messer', sound: 'switch', color: 0x2a2a2e, melee: true,
+  { name: 'MESSER', speed: 1.08, image: 'weapon_messer', sound: 'switch', color: 0x2a2a2e, melee: true,
     mag: 1, fireRate: 0.42, reload: 0, range: 2.3, damage: 1.6, pellets: 1, spread: 0,
     splash: 0, auto: false, reserve: null, crate: 0, recoil: 0 },
 ];
@@ -145,9 +146,10 @@ export const PICKUP_LIFETIME = 30;
 
 // ---------- Schwierigkeit ----------
 export const DIFFICULTIES = {
-  LEICHT: { dmg: 0.6, acc: 0.8, hp: 1.0, score: 0.75, speed: 0.9 },
-  NORMAL: { dmg: 1.0, acc: 1.0, hp: 1.0, score: 1.0, speed: 1.0 },
-  SCHWER: { dmg: 1.35, acc: 1.15, hp: 1.34, score: 1.5, speed: 1.12 },
+  // react = Sekunden, bis ein Gegner nach dem Entdecken zum ersten Mal schiesst (Reaktion + Zoegern)
+  LEICHT: { dmg: 0.6, acc: 0.8, hp: 1.0, score: 0.75, speed: 0.9, react: 1.4 },
+  NORMAL: { dmg: 1.0, acc: 1.0, hp: 1.0, score: 1.0, speed: 1.0, react: 0.85 },
+  SCHWER: { dmg: 1.35, acc: 1.15, hp: 1.34, score: 1.5, speed: 1.12, react: 0.45 },
 };
 export const DEFAULT_DIFFICULTY = 'NORMAL';
 

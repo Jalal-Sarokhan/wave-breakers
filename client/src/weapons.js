@@ -4,11 +4,26 @@ import * as C from '../../shared/config.js';
 import { rayWorld, rayWindows } from '../../shared/world.js';
 import { glassIntact, shatterGlass } from './buildings.js';
 import { audio } from './audio.js';
-import { tracer, particles, explosion, rocket } from './effects.js';
+import { tracer, particles, explosion, rocket, bulletHole } from './effects.js';
 import { assets } from './assets.js';
 import { makeGun } from './guns.js';
 
 /** Strahl gegen einen stehenden Zylinder (Gegner-Trefferzone). Gibt Abstand oder Infinity. */
+/** Flaechennormale an einem Treffpunkt (Hindernis aus world.js oder - ohne o - der Boden). */
+function surfaceNormal(o, p, d) {
+  if (!o) return new THREE.Vector3(0, 1, 0);
+  if (o.t === 'sph') return new THREE.Vector3(p.x - o.x, p.y - o.y, p.z - o.z).normalize();
+  if (o.t === 'cyl') return new THREE.Vector3(p.x - o.x, 0, p.z - o.z).normalize();
+  // Kasten (gedreht um rot): Seite mit dem groessten relativen Abstand vom Mittelpunkt
+  const cs = Math.cos(o.rot || 0), sn = Math.sin(o.rot || 0), rx = p.x - o.x, rz = p.z - o.z;
+  const lx = rx * cs + rz * sn, lz = -rx * sn + rz * cs, ly = p.y - (o.y0 + o.h / 2);
+  const ax = Math.abs(lx) / Math.max(0.01, o.hw), az = Math.abs(lz) / Math.max(0.01, o.hd), ay = Math.abs(ly) / Math.max(0.01, o.h / 2);
+  if (ay >= ax && ay >= az) return new THREE.Vector3(0, Math.sign(ly) || 1, 0);
+  const [nx, nz] = ax >= az ? [Math.sign(lx), 0] : [0, Math.sign(lz)];
+  const n = new THREE.Vector3(nx * cs - nz * sn, 0, nx * sn + nz * cs);
+  return n.lengthSq() > 0.5 ? n : d.clone().negate();
+}
+
 function rayEnemy(o, d, e) {
   const s = e.scale;
   const r = 0.42 * s, y0 = e.y, y1 = e.y + C.ENEMY_HEIGHT * s;
@@ -127,6 +142,25 @@ export class Weapons {
     }
   }
 
+  /**
+   * Aktuelle Streuung in Grad: Grundstreuung der Waffe, Laufen/Sprinten/Springen machen ungenau,
+   * Ducken/Liegen genauer, Dauerfeuer laesst sie anwachsen. Das Fadenkreuz zeigt genau diesen Wert.
+   */
+  currentSpread() {
+    const p = this.game.player, spec = this.spec;
+    if (this.mounted || spec.melee || spec.splash > 0) return 0;
+    let s = spec.spread * (1 - 0.6 * this.aim);
+    // Praezisionswaffe still angelegt: der erste Schuss sitzt genau
+    if (spec.spread === 0 && this.aim > 0.8 && !p.moving) s = 0;
+    if (p.moving) s += 2 * (1 - 0.5 * this.aim);
+    if (p.sprinting) s += 3;
+    if (!p.onGround && !p.swimming) s += 6;                                  // im Sprung kaum zu treffen
+    s += this.bloom || 0;
+    if (p.onGround && p.stance === 'crouch') s *= 0.75;
+    else if (p.onGround && p.stance === 'prone') s *= 0.6;
+    return s;
+  }
+
   get scoped() { return !!this.spec.scope && this.aim > 0.85; }
 
   update(dt, firing, aiming, canAct) {
@@ -135,6 +169,7 @@ export class Weapons {
     this.overheat = Math.max(0, this.overheat - dt);
     this.aim += ((aiming && canAct && this.reloading <= 0 && !this.spec.melee ? 1 : 0) - this.aim) * Math.min(1, dt * 12);
     this.slash = Math.max(0, (this.slash || 0) - dt / 0.34);
+    if (this.cooldown < -0.05) this.bloom = Math.max(0, (this.bloom || 0) - dt * 6);   // Feuerpause -> wieder genau
     this.kick = Math.max(0, this.kick - dt * 8);
     this.switchAnim = Math.max(0, this.switchAnim - dt * 4);
     if (this.reloading > 0) {
@@ -207,10 +242,9 @@ export class Weapons {
     const fwd = cam.getWorldDirection(new THREE.Vector3());
     const muzzle = this.muzzleWorld();
     const ends = [];
-    let spread = spec.spread * (1 - 0.6 * this.aim);
-    if (g.player.moving) spread += 2 * (1 - 0.5 * this.aim);
-    if (g.player.sprinting) spread += 3;
-    if (spec.spread === 0 && this.aim > 0.8 && !g.player.moving) spread = 0;
+    const spread = this.currentSpread();
+    // Dauerfeuer: jeder Schuss streut den naechsten etwas mehr (erholt sich in Feuerpausen)
+    this.bloom = Math.min(spec.auto ? 4 : 3, (this.bloom || 0) + (spec.auto ? 0.45 : spec.pellets > 1 ? 0.3 : 0.9));
     const right = new THREE.Vector3().crossVectors(fwd, cam.up).normalize();
     const up = new THREE.Vector3().crossVectors(right, fwd).normalize();
 
@@ -295,7 +329,10 @@ export class Weapons {
         if (o?.brk) {
           objHits.set(objI, (objHits.get(objI) || 0) + spec.damage);
           particles(hitPoint, o.brk === 'barrel' ? 0xffd080 : 0xb08a58, 7, 3.5, 0.06);   // Funken bzw. Splitter
-        } else particles(hitPoint, 0x9a8a6a, 4, 2.5, 0.06);
+        } else {
+          particles(hitPoint, 0x9a8a6a, 4, 2.5, 0.06);
+          bulletHole(hitPoint, surfaceNormal(o, hitPoint, d));      // Einschussloch an Wand / Fels / Boden
+        }
       }
     }
     if (objHits.size) g.net.emit('shotobj', { h: [...objHits].map(([k, v]) => [k, +v.toFixed(2)]) });

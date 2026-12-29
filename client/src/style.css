@@ -74,12 +74,13 @@ label.sens input { grid-column: 1 / -1; width: 100%; accent-color: var(--accent)
 
 /* ---------- HUD ---------- */
 #hud { position: fixed; inset: 0; pointer-events: none; z-index: 10; text-shadow: 0 1px 3px rgba(0,0,0,0.8); }
-#crosshair { position: absolute; left: 50%; top: 50%; width: 0; height: 0; transition: opacity .1s; }
+/* dynamisches Fadenkreuz: --gap (px) = aktuelle Streuung der Waffe auf dem Bildschirm */
+#crosshair { --gap: 6px; position: absolute; left: 50%; top: 50%; width: 0; height: 0; transition: opacity .1s; }
 #crosshair i { position: absolute; background: rgba(255,255,255,0.9); box-shadow: 0 0 2px #000; }
-#crosshair i:nth-child(1) { width: 2px; height: 8px; left: -1px; top: -14px; }
-#crosshair i:nth-child(2) { width: 2px; height: 8px; left: -1px; top: 6px; }
-#crosshair i:nth-child(3) { width: 8px; height: 2px; left: -14px; top: -1px; }
-#crosshair i:nth-child(4) { width: 8px; height: 2px; left: 6px; top: -1px; }
+#crosshair i:nth-child(1) { width: 2px; height: 8px; left: -1px; top: calc(-8px - var(--gap)); }
+#crosshair i:nth-child(2) { width: 2px; height: 8px; left: -1px; top: var(--gap); }
+#crosshair i:nth-child(3) { width: 8px; height: 2px; left: calc(-8px - var(--gap)); top: -1px; }
+#crosshair i:nth-child(4) { width: 8px; height: 2px; left: var(--gap); top: -1px; }
 #hitmarker { position: absolute; left: 50%; top: 50%; width: 26px; height: 26px; margin: -13px 0 0 -13px; opacity: 0;
   background: linear-gradient(45deg, transparent 45%, #fff 45%, #fff 55%, transparent 55%),
               linear-gradient(-45deg, transparent 45%, #fff 45%, #fff 55%, transparent 55%);

@@ -916,8 +916,12 @@ export class Room {
     // Sicht pruefen (nicht jeden Tick)
     e.losTimer -= dt;
     if (e.losTimer <= 0) {
+      const had = e.los;
       e.los = dist <= e.spec.range && lineOfSight(this.layout, e.x, chestY, e.z, ax, ay, az);
       e.losTimer = rnd(0.15, 0.25);
+      // Gerade erst entdeckt (z. B. Spieler kommt um die Ecke): erst reagieren, dann schiessen.
+      // Vorher lief der Schuss-Timer hinter der Deckung weiter -> sofortiger Treffer beim Hervorschauen
+      if (e.los && !had) e.shootTimer = Math.max(e.shootTimer, this.difficulty.react * rnd(0.8, 1.25));
     }
     const vis = this.enemyVisibility();
     if (dist <= Math.min(e.spec.range, vis) && e.los) {
