@@ -132,13 +132,20 @@ export function makeRealRocks(layout, assets) {
   const g = new THREE.Group();
   const big = firstMesh(assets.rocks[0]);
   const small = firstMesh(assets.rocks[1]);
-  const bw = big.geo.boundingBox.max.x - big.geo.boundingBox.min.x;
+  // Das Felsmodell ist fast doppelt so lang wie breit und steht nicht mittig: mittig auf den Boden
+  // setzen und auf die Kollisionskugel (Radius 0.95 * s) zuschneiden, sonst steckt man mit der
+  // Kamera im Felsen und Schuesse gehen durch den sichtbaren Stein
+  const bb = big.geo.boundingBox;
+  big.geo.translate(-(bb.min.x + bb.max.x) / 2, -bb.min.y, -(bb.min.z + bb.max.z) / 2);
+  const bw = bb.max.x - bb.min.x, bd = bb.max.z - bb.min.z, bh = bb.max.y - bb.min.y;
   const sw = small.geo.boundingBox.max.x - small.geo.boundingBox.min.x;
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3();
   const up = new THREE.Vector3(0, 1, 0);
   const bigList = layout.rocks.map((r) => {
-    const sc = (r.s * 2.1) / bw;
-    return m.clone().compose(p.set(r.x, r.y - 0.1 * r.s, r.z), q.setFromAxisAngle(up, r.rot), s.set(sc, sc * 1.1, sc));
+    // Grundflaeche ~1.8 * s breit, oben etwas ueber der Kugel (Mitte = Boden, Kugel-Radius 0.95 * s)
+    const g0 = r.y + 0.2 * r.s;
+    return m.clone().compose(p.set(r.x, g0 - 0.3 * r.s, r.z), q.setFromAxisAngle(up, r.rot),
+      s.set((1.8 * r.s) / bw, (1.45 * r.s) / bh, (1.8 * r.s) / bd));
   });
   const rng = mulberry32(5);
   const smallList = [];

@@ -218,6 +218,16 @@ const updateSoundButtons = () => {
 $('btn-sound').onclick = () => { audio.toggle(); updateSoundButtons(); };
 $('btn-music').onclick = () => { audio.toggleMusic(); updateSoundButtons(); };
 updateSoundButtons();
+// Maus-/Wisch-Empfindlichkeit (wird gespeichert)
+const setSensitivity = (v) => {
+  v = Math.min(2.5, Math.max(0.3, Number(v) || 1));
+  player.sensitivity = v;
+  $('sens-input').value = String(v);
+  $('sens-val').textContent = v.toFixed(1);
+  store.set('wb_sens', String(v));
+};
+$('sens-input').oninput = (e) => setSensitivity(e.target.value);
+setSensitivity(store.get('wb_sens', '1'));
 
 function renderLobby(r) {
   $('lobby-code').textContent = r.code;

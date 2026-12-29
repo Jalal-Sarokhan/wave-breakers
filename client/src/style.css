@@ -53,6 +53,9 @@ summary { cursor: pointer; color: var(--muted); }
 .controls span { color: var(--text); background: rgba(255,255,255,0.08); border-radius: 4px; padding: 1px 6px; margin: 0 4px 0 0; }
 .row-btns { display: flex; gap: 8px; }
 .row-btns button { flex: 1; }
+label.sens { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; margin: 12px 0 4px; text-align: left; }
+label.sens b { color: var(--text); }
+label.sens input { grid-column: 1 / -1; width: 100%; accent-color: var(--accent); }
 .code { color: var(--accent); letter-spacing: .15em; }
 #lobby-players { display: flex; flex-direction: column; gap: 6px; }
 .lp { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: 6px; background: rgba(255,255,255,0.05); }
