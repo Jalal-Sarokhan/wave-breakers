@@ -10,6 +10,8 @@ self.onmessage = ({ data: m }) => {
   switch (m.t) {
     case 'init':
       room = new Room(m.code, buildLayout(WORLD_SEED), (to, except, ev, data) => self.postMessage({ to, except, ev, data }));
+      if (m.level >= 1 && m.level <= 10) room.level = m.level | 0;
+      room.god = !!m.god;              // nur Tests: Spieler nehmen keinen Schaden
       break;
     case 'join':
       room.addPlayer(m.id, m.name);

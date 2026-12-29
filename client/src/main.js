@@ -155,7 +155,7 @@ const touch = new TouchControls({
   },
 });
 player.stick = touch.stick;
-if (new URLSearchParams(location.search).has('debug')) window.wb = game;
+if (new URLSearchParams(location.search).has('debug')) { window.wb = game; game.THREE = THREE; game.heightAt = heightAt; }
 
 // Groesse an das Fenster anpassen. Auf Handys (v. a. iOS Safari) kommt das
 // resize-Event beim Drehen ins Querformat oft mit veralteten Massen an ->
@@ -404,19 +404,24 @@ function updateMissionScene(m) {
   const [step, kind, x, y, z, , carrier, , item, obj, , ex, ez] = m;
   if (!missionUI.beam) {
     missionUI.beam = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 70, 8, 1, true),
-      new THREE.MeshBasicMaterial({ color: 0xffd23c, transparent: true, opacity: 0.28, depthWrite: false, blending: THREE.AdditiveBlending }));
+      new THREE.MeshBasicMaterial({ color: 0xffd23c, transparent: true, opacity: 0.5, depthWrite: false, blending: THREE.AdditiveBlending, fog: false, toneMapped: false }));
     missionUI.marker = makeNameTag('◆ ZIEL', 0xffd23c, true);
     missionUI.marker.scale.set(1.6, 0.4, 1);
+    if (missionUI.marker.material) missionUI.marker.material.fog = false;      // auch nachts / bei Nebel sichtbar
     const zone = new THREE.Group();
     zone.add(new THREE.Mesh(new THREE.RingGeometry(C.MISSION_TIMES.extractR - 0.4, C.MISSION_TIMES.extractR, 48).rotateX(-Math.PI / 2),
       new THREE.MeshBasicMaterial({ color: 0x5aff7a, transparent: true, opacity: 0.45, depthWrite: false, side: THREE.DoubleSide })));
     const zb = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.25, 70, 8, 1, true),
-      new THREE.MeshBasicMaterial({ color: 0x5aff7a, transparent: true, opacity: 0.25, depthWrite: false, blending: THREE.AdditiveBlending }));
+      new THREE.MeshBasicMaterial({ color: 0x5aff7a, transparent: true, opacity: 0.45, depthWrite: false, blending: THREE.AdditiveBlending, fog: false, toneMapped: false }));
     zb.position.y = 35; zone.add(zb);
     missionUI.zone = zone;
     scene.add(missionUI.beam, missionUI.marker, zone);
   }
   missionUI.beam.position.set(x, y + 35, z);
+  // Lichtsaeulen werden mit der Entfernung breiter (sonst weit weg duenner als ein Pixel)
+  const wid = (px, pz) => Math.max(1, Math.hypot(px - camera.position.x, pz - camera.position.z) / 22);
+  missionUI.beam.scale.set(wid(x, z), 1, wid(x, z));
+  missionUI.zone.children[1].scale.set(wid(ex, ez), 1, wid(ex, ez));
   missionUI.marker.position.set(x, y + 3.2, z);
   const extracting = kind === 'extract' && !item;
   missionUI.beam.material.color.setHex(extracting ? 0x5aff7a : 0xffd23c);
@@ -1114,7 +1119,10 @@ function exitPlaying() {
 }
 
 // ================================================================ Eingabe
+// Test-Schalter (?debug&nolock): ohne Mauszeiger-Sperre spielbar (automatisierte Tests im Browser)
+const NOLOCK = new URLSearchParams(location.search).has('debug') && new URLSearchParams(location.search).has('nolock');
 function lockPointer() {
+  if (NOLOCK) { showScreen(null); return; }
   if (touchMode) {
     // Handy: kein Mauszeiger zum Sperren -> Vollbild + Querformat versuchen
     game.touchPaused = false;
@@ -1131,7 +1139,7 @@ function lockPointer() {
     if (p && p.catch) p.catch(() => el.requestPointerLock());
   } catch { el.requestPointerLock(); }
 }
-const locked = () => document.pointerLockElement === renderer.domElement;
+const locked = () => NOLOCK || document.pointerLockElement === renderer.domElement;
 // Eingaben aktiv? (PC: Maus gesperrt, Handy: nicht im Pause-Menue)
 const inputActive = () => (touchMode ? !game.touchPaused : locked()) && !game.chatting;
 
@@ -1372,7 +1380,13 @@ function updateEnemies(dt) {
     const sp = Math.hypot(e.x - px, e.z - pz) / Math.max(dt, 1e-3);
     e.model.root.position.set(e.x, e.y, e.z);
     e.model.root.rotation.y = e.yaw;
-    e.model.root.visible = Math.hypot(e.x - camera.position.x, e.z - camera.position.z) < (touchMode ? 140 : 190);
+    // viele Soldaten auf der Insel: weit weg nicht zeichnen, seltener animieren, kein Schatten
+    const camD = Math.hypot(e.x - camera.position.x, e.z - camera.position.z);
+    e.model.root.visible = camD < (touchMode ? 140 : 190);
+    const wantShadow = camD < 45;
+    if (e.shadowOn !== wantShadow) { e.shadowOn = wantShadow; e.model.root.traverse((o) => { if (o.isMesh) o.castShadow = wantShadow; }); }
+    e.animAcc = (e.animAcc || 0) + dt;
+    e.skipAnim = !e.model.root.visible || (camD > 60 && (e.animN = ((e.animN || 0) + 1) % 3) !== 0);
     const mvA = sp > 0.3 ? Math.atan2(e.x - px, e.z - pz) - e.yaw : 0;
     e.model.setLowered?.(e.reloading);                                    // beim Nachladen Waffe gesenkt
     if (e.sights || e.glint) {
@@ -1383,7 +1397,7 @@ function updateEnemies(dt) {
       e.glint.position.set(e.x + Math.sin(fy) * 0.25, e.y + (e.crouch ? 1.05 : 1.6) * (e.model.root.scale.y || 1), e.z + Math.cos(fy) * 0.25);
       e.glint.scale.setScalar(0.07 * k);
     }
-    e.model.animate(dt, e.moving ? Math.max(sp, 1.5) : sp, e.aim, e.vaulting || e.crouch ? 'crouch' : 'stand', false, mvA);
+    if (!e.skipAnim) { e.model.animate(Math.min(0.25, e.animAcc), e.moving ? Math.max(sp, 1.5) : sp, e.aim, e.vaulting || e.crouch ? 'crouch' : 'stand', false, mvA); e.animAcc = 0; }
     // Schritte naher Gegner hoeren
     if (e.moving) {
       e.stepT -= dt;
@@ -1671,6 +1685,8 @@ function frame() {
     hud.drawRadar(player.pos, player.yaw, game.playersInfo.filter((p) => p.id !== game.myId), seenE, [...game.pickups.values()], game.enemyNades, missionUI.goal);
   }
 
+  // Test-Kamera (nur ?debug): frei gesetzte Beobachtung fuer automatisierte Tests
+  if (game.debugCam) { camera.position.copy(game.debugCam.pos); camera.lookAt(game.debugCam.look); weapons.holder.visible = false; if (fpArms.rig) fpArms.rig.visible = false; }
   renderer.render(scene, camera);
 }
 frame();

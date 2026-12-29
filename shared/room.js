@@ -762,7 +762,7 @@ export class Room {
   }
 
   damagePlayer(p, amount, src, cause) {
-    if (p.downed || p.dead) return;
+    if (p.downed || p.dead || this.god) return;
     if (p.vehicle) amount *= C.vehicleType(this.vehicles.get(p.vehicle)?.type).occupantDamage;
     let dmg = amount * this.difficulty.dmg;
     // Schutzweste faengt einen Teil ab (nicht bei Sturz / Ertrinken)

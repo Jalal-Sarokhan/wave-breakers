@@ -66,7 +66,9 @@ export class Net {
       const worker = new Worker(new URL('./host.worker.js', import.meta.url), { type: 'module' });
       this.worker = worker;
       worker.onmessage = ({ data: m }) => this.route(m);
-      worker.postMessage({ t: 'init', code });
+      // Test-Schalter (?debug&mission=N): gleich mit Mission N anfangen
+      const q = new URLSearchParams(location.search);
+      worker.postMessage({ t: 'init', code, level: q.has('debug') ? Number(q.get('mission')) || 1 : 1, god: q.has('debug') && q.has('god') });
       this.pendingAck = ack;
       worker.postMessage({ t: 'join', id, name });
     });

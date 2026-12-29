@@ -3,7 +3,7 @@
 // (Gegenstand sichern, Zielperson ausschalten, Sprengen, Abholzone). Entdeckt -> Alarm -> Verstaerkung.
 // Wird als Methoden in die Room-Klasse eingebaut (installMission).
 import * as C from './config.js';
-import { heightAt, groundAt, resolveCircle, zoneOf, rayObstacles } from './world.js';
+import { heightAt, groundAt, resolveCircle, zoneOf, rayObstacles, detour } from './world.js';
 
 const rnd = (a, b) => a + Math.random() * (b - a);
 const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
@@ -42,6 +42,7 @@ export function installMission(Room) {
   P.startMission = function () {
     const def = this.missionDef();
     this.wave = this.level;                      // fuer Anzeige/Bosswerte (alte Wellen-Logik ist aus)
+    if (def.hour !== undefined) this.hour = def.hour;
     this.spawnQueue = 0; this.breakTimer = 0;
     const L = this.layout;
     // Landepunkt: jede Mission von einer anderen Seite
@@ -54,7 +55,15 @@ export function installMission(Room) {
     const pool = far.length ? far : cands.slice(0, 1);
     const tb = pool[this.level % pool.length]?.b || L.buildings[0];
     const nav = L.nav.find((n) => n.b === tb) || null;
-    const extract = insert;
+    // Abholzone: eigener Strandabschnitt, nicht zu nah und nicht zu weit vom Ziel (nicht der lange Weg zurueck)
+    let extract = insert, bestE = Infinity;
+    for (let k = 0; k < 32; k++) {
+      const p = beachPoint(L, (k / 32) * Math.PI * 2);
+      const d = Math.hypot(p.x - tb.x, p.z - tb.z);
+      if (d < 75 || Math.hypot(p.x - insert.x, p.z - insert.z) < 60) continue;
+      const score = Math.abs(d - 105);
+      if (score < bestE) { bestE = score; extract = p; }
+    }
     const M = this.mission = {
       def, step: 0, insert, extract, b: tb, nav, prog: 0, carrier: null, item: null, obj: null, charge: null,
       bossId: null, alarm: 0, alarmPos: null, alarmOn: false, reinT: 0, extra: 0, done: false,
@@ -106,7 +115,8 @@ export function installMission(Room) {
       const at = M.nav ? interiorPoint(L, M.nav, -0.6, 0.9) : { x: tx, z: tz, y: heightAt(tx, tz) };
       const e = this.spawnEnemy(true, { ...at });
       e.name = def.boss;
-      if (def.boss === 'GENERAL') Object.assign(e, { maxHp: Math.round(C.BOSS_FINAL.hp * this.difficulty.hp), hp: Math.round(C.BOSS_FINAL.hp * this.difficulty.hp), spec: C.BOSS_FINAL.weapon, scale: C.BOSS_FINAL.scale });
+      if (def.boss === 'GENERAL') Object.assign(e, { maxHp: Math.round(C.BOSS_FINAL.hp * this.difficulty.hp), hp: Math.round(C.BOSS_FINAL.hp * this.difficulty.hp), spec: C.BOSS_FINAL.weapon });
+      e.scale = 1.12;                 // Mensch in normaler Groesse (passt durch Tueren, Kopf nicht in der Decke)
       e.guard = { x: at.x, z: at.z, yaw: Math.atan2(tx - at.x, tz - at.z) + Math.PI };
       M.bossId = e.id;
     }
@@ -283,6 +293,8 @@ export function installMission(Room) {
           const r = Math.hypot(x, z), R = C.ISLAND_RADIUS - 14;
           if (r > R) { x *= R / r; z *= R / r; }
           if (heightAt(x, z) < 0.8 || zoneOf(L, x, heightAt(x, z), z) !== 'out') continue;
+          // Streifenziel im freien Gelaende (nicht zwischen den Haeusern eines Dorfs)
+          if (L.buildings.some((b) => b.type !== 'wall' && b.type !== 'sandbags' && Math.hypot(b.x - x, b.z - z) < b.rad + 9)) continue;
           v.route = { x, z }; break;
         }
       }
@@ -290,17 +302,22 @@ export function installMission(Room) {
       if (v.mode !== 'halt' && v.route) {
         const dx = v.route.x - v.x, dz = v.route.z - v.z, d = Math.hypot(dx, dz);
         if (v.mode === 'respond' && d < 22) v.mode = 'halt';
+        if (v.mode === 'respond' && v.respondT === undefined) v.respondT = this.time;
+        if (v.mode === 'respond' && this.time - v.respondT > 45) v.mode = 'halt';     // kommt nicht hin -> aussteigen und zu Fuss
         want = v.mode === 'respond' ? (v.type === 'bike' ? 15 : 13) : (v.type === 'bike' ? 9 : 7.5);
         if (d < 15) want *= 0.5;
-        // Richtung + Ausweichen (Hindernisse, Wasser, Haeuser)
-        let goal = Math.atan2(dx, dz);
+        // Richtung + Ausweichen (Hindernisse, Wasser, Haeuser); steht ein Haus im Weg, ueber dessen Ecken
+        v.detT = (v.detT || 0) - dt;
+        if (v.detT <= 0) { v.det = detour(L, v.x, v.z, v.route.x, v.route.z); v.detT = 0.6; }
+        const gx = v.det ? v.det.x - v.x : dx, gz = v.det ? v.det.z - v.z : dz;
+        let goal = Math.atan2(gx, gz);
         const free = (yaw) => {
           const fx = Math.sin(yaw), fz = Math.cos(yaw);
           if (rayObstacles(L, v.x, v.y + 0.7, v.z, fx, 0, fz, 7) < 7) return false;
           const px = v.x + fx * 7, pz = v.z + fz * 7, h = heightAt(px, pz);
           return h > 0.6 && zoneOf(L, px, h, pz) === 'out';
         };
-        for (const off of [0, 0.5, -0.5, 1.0, -1.0, 1.6, -1.6]) if (free(goal + off)) { goal += off; break; }
+        for (const off of [0, 0.35, -0.35, 0.7, -0.7, 1.1, -1.1, 1.6, -1.6, 2.2, -2.2]) if (free(goal + off)) { goal += off; break; }
         let dy = goal - v.yaw;
         while (dy > Math.PI) dy -= 2 * Math.PI;
         while (dy < -Math.PI) dy += 2 * Math.PI;

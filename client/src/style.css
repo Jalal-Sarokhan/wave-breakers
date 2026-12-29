@@ -275,3 +275,13 @@ body.touch .desk-only { display: none; }
 #briefing .brief li { margin: 4px 0; font-weight: 600; }
 #briefing .brief button { width: 100%; margin-top: 6px; }
 #enemies-label { max-width: 70vw; }
+/* Briefing auf flachen Bildschirmen (Handy quer): kompakt, Knopf immer sichtbar */
+@media (max-height: 500px) {
+  #briefing .brief { padding: 12px 18px; max-height: 96vh; }
+  #briefing .brief h2 { font-size: 20px; margin: 0 0 6px; }
+  #briefing .brief p { font-size: 12.5px; line-height: 1.35; margin: 4px 0; }
+  #briefing .brief ol { margin: 4px 0 6px 18px; font-size: 13px; }
+  #briefing .brief li { margin: 1px 0; }
+  #briefing .brief p.tiny:not(:first-child) { display: none; }
+  #briefing .brief button { position: sticky; bottom: 0; margin-top: 4px; padding: 9px; }
+}
