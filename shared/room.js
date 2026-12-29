@@ -826,7 +826,7 @@ export class Room {
     const T = Math.min(1.6, Math.max(0.8, Math.hypot(tx - ox, tz - oz) / 13));
     const v = [(tx - ox) / T, (ty - oy + 0.5 * 9.81 * T * T) / T, (tz - oz) / T];
     this.emit('nade', { o: [r2(ox), r2(oy), r2(oz)], v: v.map(r2), enemy: 1, at: [r2(tx), r2(tz)] });
-    this.nadeCd = N.roomCooldown;
+    this.nadeCd = N.roomCooldown / this.difficulty.nade;
     const fuse = C.GRENADE.fuse;
     setTimeout(() => {
       if (this.state !== 'PLAYING') return;
@@ -1033,6 +1033,8 @@ export class Room {
       if (e.los && !had) e.shootTimer = Math.max(e.shootTimer, this.difficulty.react * rnd(0.8, 1.25));
     }
     const vis = this.enemyVisibility();
+    // Scharfschuetze legt gleich an: Zielfernrohr blitzt (Warnung fuer den Spieler, Zeit fuer Deckung)
+    e.sights = e.w === 3 && e.los && e.reloadT <= 0 && dist <= Math.min(e.spec.range, vis) && e.shootTimer < 1.4;
     if (dist <= Math.min(e.spec.range, vis) && e.los && e.reloadT <= 0) {
       e.shootTimer -= dt;
       if (e.shootTimer <= 0) {
@@ -1050,7 +1052,7 @@ export class Room {
       e.nadeCheck = (e.nadeCheck || 0) - dt;
       if (e.nadeCheck <= 0) {
         e.nadeCheck = 1;
-        if (Math.random() < N.chance && zoneOf(this.layout, p.x, p.y, p.z) === 'out') {
+        if (Math.random() < N.chance * this.difficulty.nade && zoneOf(this.layout, p.x, p.y, p.z) === 'out') {
           e.nades--; this.enemyNade(e, p); e.shootTimer = Math.max(e.shootTimer, 1);
         }
       }
@@ -1110,7 +1112,7 @@ export class Room {
     const enemies = [];
     for (const e of this.enemies.values()) {
       enemies.push([e.id, r2(e.x), r2(e.y), r2(e.z), r2(e.yaw), Math.ceil(e.hp * 10) / 10, e.vaulting ? 2 : e.moving ? 1 : 0,
-        e.w, e.maxHp, e.scale, r2(e.aim), (e.crouch ? 1 : 0) | (e.reloadT > 0 ? 2 : 0)]);
+        e.w, e.maxHp, e.scale, r2(e.aim), (e.crouch ? 1 : 0) | (e.reloadT > 0 ? 2 : 0) | (e.sights ? 4 : 0)]);
     }
     const pickups = [...this.pickups.values()].map((k) => [k.id, k.kind, r2(k.x), r2(k.y), r2(k.z), r2(k.age), k.w ?? -1, k.spot !== undefined ? 1 : 0]);
     const vehicles = [...this.vehicles.values()].map((v) => [v.id, r2(v.x), r2(v.y), r2(v.z), r2(v.yaw), r2(v.pitch), r2(v.roll),

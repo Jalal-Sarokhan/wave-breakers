@@ -375,9 +375,10 @@ net.on('snap', (s) => {
     Object.assign(e.target, { x, y, z, yaw });
     e.hp = hp; e.moving = moving === 1; e.vaulting = moving === 2; e.aim = aim;
     e.crouch = !!(flags & 1); e.reloading = !!(flags & 2);          // geduckt / laedt nach (in Deckung)
+    e.sights = !!(flags & 4);                                         // Scharfschuetze legt auf einen an
     e.hpBar.set(hp / maxHp);
   }
-  for (const [id, e] of game.enemies) if (!seenE.has(id)) { scene.remove(e.model.root); game.enemies.delete(id); }
+  for (const [id, e] of game.enemies) if (!seenE.has(id)) { scene.remove(e.model.root); if (e.glint) scene.remove(e.glint); game.enemies.delete(id); }
 
   // Fahrzeuge
   const seenV = new Set();
@@ -426,6 +427,7 @@ function killIcon(how) {
 net.on('ekill', (k) => {
   const e = game.enemies.get(k.e);
   if (e) {
+    if (e.glint) { scene.remove(e.glint); e.glint = null; }
     game.enemies.delete(k.e);
     e.dying = true;
     e.dieT = 0;
@@ -508,6 +510,7 @@ net.on('pshot', ({ id, w, o, e }) => {
 net.on('nade', ({ o, v, enemy, at }) => {
   grenades.spawn(new THREE.Vector3(...o), new THREE.Vector3(...v), false);
   // Gegner-Granate landet in der Naehe: deutlich warnen (sonst merkt man sie erst beim Knall)
+  if (enemy && Array.isArray(at)) (game.enemyNades ||= []).push({ x: at[0], z: at[1], t: C.GRENADE.fuse });   // Radar-Markierung
   if (enemy && Array.isArray(at) && game.state === 'PLAYING' && Math.hypot(at[0] - player.pos.x, at[1] - player.pos.z) < 11) {
     hud.notify('⚠ GRANATE! WEG HIER!', 1.8);
     audio.play('empty', 0.7, 0);
@@ -1013,6 +1016,26 @@ function updateRemotes(dt) {
   }
 }
 
+// ---- Zielfernrohr-Blitzen: Scharfschuetze, der gleich schiesst, ist als heller Lichtpunkt am Kopf zu sehen
+let glintTex = null;
+function makeGlint() {
+  if (!glintTex) {
+    const c = document.createElement('canvas'); c.width = c.height = 64;
+    const g = c.getContext('2d');
+    const rg = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+    rg.addColorStop(0, 'rgba(255,255,255,1)'); rg.addColorStop(0.18, 'rgba(255,250,220,0.9)'); rg.addColorStop(1, 'rgba(255,240,200,0)');
+    g.fillStyle = rg; g.fillRect(0, 0, 64, 64);
+    g.fillStyle = 'rgba(255,255,255,0.85)';                       // Strahlen (Stern)
+    g.fillRect(0, 31, 64, 2); g.fillRect(31, 0, 2, 64);
+    glintTex = new THREE.CanvasTexture(c);
+  }
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: glintTex, color: 0xfff2cc, transparent: true, depthWrite: false,
+    blending: THREE.AdditiveBlending, sizeAttenuation: false }));
+  sp.renderOrder = 5;
+  scene.add(sp);
+  return sp;
+}
+
 function updateEnemies(dt) {
   const t = Math.min(1, dt * 10);
   for (const e of game.enemies.values()) {
@@ -1027,6 +1050,14 @@ function updateEnemies(dt) {
     e.model.root.rotation.y = e.yaw;
     const mvA = sp > 0.3 ? Math.atan2(e.x - px, e.z - pz) - e.yaw : 0;
     e.model.setLowered?.(e.reloading);                                    // beim Nachladen Waffe gesenkt
+    if (e.sights || e.glint) {
+      e.glint ??= makeGlint();
+      e.glintK = Math.max(0, Math.min(1, (e.glintK || 0) + (e.sights ? dt * 3 : -dt * 5)));
+      e.glint.visible = e.glintK > 0.01;
+      const fy = e.yaw, k = e.glintK * (0.75 + 0.25 * Math.sin(performance.now() / 70));
+      e.glint.position.set(e.x + Math.sin(fy) * 0.25, e.y + (e.crouch ? 1.05 : 1.6) * (e.model.root.scale.y || 1), e.z + Math.cos(fy) * 0.25);
+      e.glint.scale.setScalar(0.07 * k);
+    }
     e.model.animate(dt, e.moving ? Math.max(sp, 1.5) : sp, e.aim, e.vaulting || e.crouch ? 'crouch' : 'stand', false, mvA);
     // Schritte naher Gegner hoeren
     if (e.moving) {
@@ -1293,7 +1324,8 @@ function frame() {
     hud.scoreboard(game.showScores, game.playersInfo);
     hud.downed(me.downed, me.revive > 0 ? 'Du wirst wiederbelebt …'
       : `${game.lastDown ? `Erwischt von: ${game.lastDown} · ` : ''}Ein Mitspieler kann dich mit E wiederbeleben (${Math.ceil(me.downedT)} s)`, me.revive);
-    hud.drawRadar(player.pos, player.yaw, game.playersInfo.filter((p) => p.id !== game.myId), [...game.enemies.values()], [...game.pickups.values()]);
+    game.enemyNades = (game.enemyNades || []).filter((n) => (n.t -= dt) > 0);
+    hud.drawRadar(player.pos, player.yaw, game.playersInfo.filter((p) => p.id !== game.myId), [...game.enemies.values()], [...game.pickups.values()], game.enemyNades);
   }
 
   renderer.render(scene, camera);

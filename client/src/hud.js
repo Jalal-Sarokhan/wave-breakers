@@ -182,7 +182,7 @@ export class HUD {
     s.innerHTML = `<table><tr><th>Spieler</th><th>Punkte</th><th>Kills</th><th>Leben</th></tr>${rows}</table>`;
   }
 
-  drawRadar(me, yaw, players, enemies, pickups) {
+  drawRadar(me, yaw, players, enemies, pickups, nades = []) {
     const g = this.radar, W = 180, R = 90, range = 45;
     g.clearRect(0, 0, W, W);
     g.save();
@@ -223,6 +223,16 @@ export class HUD {
       g.fillStyle = hex(p.color);
       g.beginPath(); g.arc(x, y, 4, 0, Math.PI * 2); g.fill();
       if (p.downed) { g.strokeStyle = '#ff3b30'; g.lineWidth = 2; g.beginPath(); g.arc(x, y, 7, 0, Math.PI * 2); g.stroke(); }
+    }
+    // Gegner-Granaten: blinkender oranger Kreis (Sprengradius) bis zur Explosion
+    const blink = 0.55 + 0.45 * Math.sin(performance.now() / 90);
+    for (const n of nades) {
+      const [x, y] = toR(n.x, n.z);
+      const rr = (C.GRENADE.radius / range) * R;
+      g.fillStyle = `rgba(255,120,30,${(0.25 * blink).toFixed(2)})`;
+      g.strokeStyle = `rgba(255,150,40,${blink.toFixed(2)})`; g.lineWidth = 2;
+      g.beginPath(); g.arc(x, y, rr, 0, Math.PI * 2); g.fill(); g.stroke();
+      g.fillStyle = '#ffb22e'; g.beginPath(); g.arc(x, y, 2.5, 0, Math.PI * 2); g.fill();
     }
     g.fillStyle = '#fff';
     g.beginPath(); g.moveTo(0, -7); g.lineTo(5, 5); g.lineTo(-5, 5); g.closePath(); g.fill();

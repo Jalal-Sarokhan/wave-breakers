@@ -152,9 +152,10 @@ export const PICKUP_LIFETIME = 30;
 // ---------- Schwierigkeit ----------
 export const DIFFICULTIES = {
   // react = Sekunden, bis ein Gegner nach dem Entdecken zum ersten Mal schiesst (Reaktion + Zoegern)
-  LEICHT: { dmg: 0.6, acc: 0.8, hp: 1.0, score: 0.75, speed: 0.9, react: 1.4 },
-  NORMAL: { dmg: 1.0, acc: 1.0, hp: 1.0, score: 1.0, speed: 1.0, react: 0.85 },
-  SCHWER: { dmg: 1.35, acc: 1.15, hp: 1.34, score: 1.5, speed: 1.12, react: 0.45 },
+  // nade = wie oft Gegner Granaten werfen (Faktor auf Wahrscheinlichkeit, Pause dazwischen entsprechend laenger)
+  LEICHT: { dmg: 0.6, acc: 0.8, hp: 1.0, score: 0.75, speed: 0.9, react: 1.4, nade: 0.4 },
+  NORMAL: { dmg: 1.0, acc: 1.0, hp: 1.0, score: 1.0, speed: 1.0, react: 0.85, nade: 1 },
+  SCHWER: { dmg: 1.35, acc: 1.15, hp: 1.34, score: 1.5, speed: 1.12, react: 0.45, nade: 1.3 },
 };
 export const DEFAULT_DIFFICULTY = 'NORMAL';
 
