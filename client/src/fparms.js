@@ -21,7 +21,7 @@ const HOLD = {
   SCHROTFLINTE: { reach: 0.04, rF: 0.7, rD: 0.7, rSide: 0.028, rDrop: 0.03, lDrop: 0.05, rCurl: 1.05, lCurl: 1.25, thumb: 0.35, trigger: true },
   // Messer in der Faust: Knoechel entlang des Griffs, Klinge nach vorne
   MESSER: { oneHand: true, rF: 0.95, rD: 0.3, rSide: 0.024, rDrop: 0.0, rCurl: 1.3, thumb: 1.2, trigger: false },
-  RAKETE: { reach: 0.04, rF: 0.4, rD: 0.9, rSide: 0.026, rDrop: 0.04, lSide: 0.02, rCurl: 1.1, lCurl: 1.1, thumb: 0.3, trigger: true, left: 'vgrip' },
+  RAKETE: { reach: 0.1, drop: 0.12, rF: 0.4, rD: 0.9, rSide: 0.026, rDrop: 0.04, lSide: 0.02, rCurl: 1.1, lCurl: 1.1, thumb: 0.3, trigger: true, left: 'vgrip' },
 };
 
 export class FirstPersonArms {
@@ -92,7 +92,8 @@ export class FirstPersonArms {
     // Weit vorne liegende Griffe (Pistole mit gestreckten Armen, Pumpe, RPG): Schultern etwas vor,
     // sonst reichen die Arme (0,47 m) nicht bis dorthin (Figur ist um 180 Grad gedreht -> +z = vorne)
     this.char.position.x = this.offset.x; this.char.position.z = this.offset.z + (hold.reach || 0);
-    this.char.position.y = this.baseY + this.offset.y;
+    // drop: Oberkoerper tiefer setzen, damit die Brust nicht ins Bild ragt (RPG liegt hoch auf der Schulter)
+    this.char.position.y = this.baseY + this.offset.y - (hold.drop || 0);
     this.rig.updateMatrixWorld(true);
     camera.updateMatrixWorld(true);
     const B = this.B;

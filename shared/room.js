@@ -136,7 +136,7 @@ export class Room {
       }
       for (const q of this.players.values()) {
         const dd = Math.hypot(q.x - o.x, q.y + 1 - y, q.z - o.z);
-        if (dd < B.radius) this.damagePlayer(q, (B.playerDamage * (1 - dd / B.radius)) / this.difficulty.dmg, { x: o.x, z: o.z });
+        if (dd < B.radius) this.damagePlayer(q, (B.playerDamage * (1 - dd / B.radius)) / this.difficulty.dmg, { x: o.x, z: o.z }, 'explodierendes Fass');
       }
       setTimeout(() => this.blastObjects(o.x, y, o.z, B.radius * 0.8, by), 120);   // Kettenreaktion
       this.blastTyres(o.x, o.z, B.radius * 0.6);
@@ -259,7 +259,7 @@ export class Room {
     for (const q of this.players.values()) {
       if (inside.has(q) || q.dead) continue;
       const dd = Math.hypot(q.x - v.x, q.y + 1 - y, q.z - v.z);
-      if (dd < B.radius) this.damagePlayer(q, (B.playerDamage * (1 - dd / B.radius)) / this.difficulty.dmg, { x: v.x, z: v.z });
+      if (dd < B.radius) this.damagePlayer(q, (B.playerDamage * (1 - dd / B.radius)) / this.difficulty.dmg, { x: v.x, z: v.z }, 'explodierendes Fahrzeug');
     }
     const credit = by || [...this.players.values()][0];
     if (credit) for (const e of [...this.enemies.values()]) {
@@ -450,7 +450,7 @@ export class Room {
       // Granaten verletzen auch Spieler in der Naehe (auch den Werfer)
       for (const q of this.players.values()) {
         const dd = Math.hypot(q.x - b.x, q.y + 1 - b.y, q.z - b.z);
-        if (dd < spec.splash * 0.8 && !q.vehicle) this.damagePlayer(q, (C.GRENADE.playerDamage * (1 - dd / (spec.splash * 0.8))) / this.difficulty.dmg, { x: b.x, z: b.z });
+        if (dd < spec.splash * 0.8 && !q.vehicle) this.damagePlayer(q, (C.GRENADE.playerDamage * (1 - dd / (spec.splash * 0.8))) / this.difficulty.dmg, { x: b.x, z: b.z }, q === p ? 'eigene Granate' : `Granate von ${p.name}`);
       }
     }
     let any = false;
@@ -621,7 +621,20 @@ export class Room {
     else if (roll < C.DROP_HEALTH_CHANCE + C.DROP_AMMO_CHANCE) add('ammo', 0, 0);
   }
 
-  damagePlayer(p, amount, src) {
+  /** Wodurch der Spieler getroffen wurde (fuer die Anzeige "Ausgeschaltet durch ..."). */
+  describeHit(p, src, cause) {
+    const ENEMY = { GEWEHR: 'Gewehrschütze', SMG: 'MP-Schütze', SCHROTFLINTE: 'Schrotflinten-Schütze',
+      'SCHARFSCHÜTZE': 'Scharfschütze', RAKETE: 'Raketenschütze' };
+    let who = cause;
+    if (!who && src?.spec) who = src.boss ? src.name : ENEMY[src.spec.name] || 'Soldat';
+    else if (!who && src?.seats) who = 'explodierendes Fahrzeug';
+    else if (!who) who = 'Explosion';
+    if (src?.spec && cause) who = `${cause} (${src.boss ? src.name : ENEMY[src.spec.name] || 'Soldat'})`;
+    const d = src && src !== p && Number.isFinite(src.x) ? Math.round(Math.hypot(src.x - p.x, src.z - p.z)) : null;
+    return { who, d };
+  }
+
+  damagePlayer(p, amount, src, cause) {
     if (p.downed || p.dead) return;
     if (p.vehicle) amount *= C.vehicleType(this.vehicles.get(p.vehicle)?.type).occupantDamage;
     p.hp -= amount * this.difficulty.dmg;
@@ -633,7 +646,8 @@ export class Room {
       p.downedT = C.BLEEDOUT_TIME;
       p.revive = 0;
       if (p.vehicle) { this.leaveVehicle(p); this.emitTo(p.id, 'ejected', {}); }
-      this.emit('downed', { id: p.id, name: p.name });
+      const hit = this.describeHit(p, src, cause);
+      this.emit('downed', { id: p.id, name: p.name, by: hit.who, d: hit.d });
       this.checkAllDown();
     }
   }
@@ -710,7 +724,7 @@ export class Room {
         // Luft anhalten / ertrinken
         if (p.uw && deep) {
           p.air -= dt;
-          if (p.air <= 0) { p.air = 0; this.damagePlayer(p, (C.DROWN_DPS * dt) / this.difficulty.dmg, p); }
+          if (p.air <= 0) { p.air = 0; this.damagePlayer(p, (C.DROWN_DPS * dt) / this.difficulty.dmg, p, 'ertrunken'); }
         } else p.air = Math.min(C.AIR_TIME, p.air + dt * 4);
         continue;
       }
@@ -822,7 +836,7 @@ export class Room {
       for (const q of this.players.values()) {
         const dd = Math.hypot(q.x - tx, q.y + 1 - y, q.z - tz);
         if (dd < R && !q.vehicle && lineOfSight(this.layout, tx, y + 0.3, tz, q.x, q.y + 1, q.z)) {
-          this.damagePlayer(q, N.playerDamage * (1 - dd / R), { x: tx, z: tz });
+          this.damagePlayer(q, N.playerDamage * (1 - dd / R), { x: tx, z: tz }, 'Granate eines Soldaten');
         }
       }
       this.blastObjects(tx, y, tz, C.GRENADE.radius * 0.6, null);
@@ -1052,7 +1066,7 @@ export class Room {
       if (!e.meleeLos) { e.attackTimer = Math.max(e.attackTimer, 0.3); return; }
       e.attackTimer -= dt;
       if (e.attackTimer <= 0) {
-        this.damagePlayer(p, C.ENEMY_DAMAGE, e);
+        this.damagePlayer(p, C.ENEMY_DAMAGE, e, 'Nahkampf');
         e.attackTimer = C.ENEMY_ATTACK_COOLDOWN;
       }
     }

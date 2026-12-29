@@ -257,6 +257,7 @@ function showResults(f) {
     `<p class="muted tiny">Welle ${f.wave} · ${f.difficulty} · ${Math.floor(f.time / 60)}:${String(f.time % 60).padStart(2, '0')} min · ` +
     `Team-Score <b style="color:var(--accent)">${f.score}</b>${f.score >= best && f.score > 0 ? ' · NEUER REKORD!' : ''}</p>` +
     `<table><tr><th>Spieler</th><th>Punkte</th><th>Kills</th><th>Kopf</th><th>Treffer</th><th>Rettungen</th></tr>${rows}</table>` +
+    (!win && game.lastDown ? `<p class="muted tiny">Zuletzt erwischt von: <b>${esc(game.lastDown)}</b></p>` : '') +
     (win ? `<p class="credit">developed by Hüseyin</p>` : '');
   r.classList.remove('hidden');
 }
@@ -288,6 +289,7 @@ net.on('left', ({ id, name }) => {
 });
 net.on('started', () => {
   clearBulletHoles();
+  game.lastDown = '';
   $('results').classList.add('hidden');
   grenades.clear(); grenades.reset();
   startPlaying();
@@ -533,9 +535,14 @@ net.on('pickupgone', ({ id, by, kind, w }) => {
   } else if (pk) audio.playAt(kind === 'ammo' ? 'pickup_ammo' : 'pickup_health', pk.x, pk.y, pk.z, { volume: 0.4, maxDist: 25 });
 });
 
-net.on('downed', ({ id, name }) => {
-  if (id === game.myId) { hud.banner('DU BIST AM BODEN!', '#ff4b3e'); game.firing = false; }
-  else hud.feed(`<b style="color:#ff4b3e">${esc(name)}</b> ist am Boden – hilf mit E!`);
+net.on('downed', ({ id, name, by, d }) => {
+  // wodurch? (wie in Taktik-Shootern: man soll wissen, was einen erwischt hat)
+  const how = by ? `${by}${d ? ` · ${d} m` : ''}` : '';
+  if (id === game.myId) {
+    hud.banner('DU BIST AM BODEN!', '#ff4b3e');
+    game.firing = false;
+    game.lastDown = how;
+  } else hud.feed(`<b style="color:#ff4b3e">${esc(name)}</b> ist am Boden${how ? ` (${esc(how)})` : ''} – hilf mit E!`);
 });
 net.on('revived', ({ id, name, by }) => {
   if (id === game.myId) hud.banner(`${by} hat dich gerettet!`, '#7ed957', 1.8);
@@ -1284,7 +1291,8 @@ function frame() {
     hud.setBoss(game.boss);
     hud.team(game.playersInfo, game.myId);
     hud.scoreboard(game.showScores, game.playersInfo);
-    hud.downed(me.downed, me.revive > 0 ? 'Du wirst wiederbelebt …' : `Ein Mitspieler kann dich mit E wiederbeleben (${Math.ceil(me.downedT)} s)`, me.revive);
+    hud.downed(me.downed, me.revive > 0 ? 'Du wirst wiederbelebt …'
+      : `${game.lastDown ? `Erwischt von: ${game.lastDown} · ` : ''}Ein Mitspieler kann dich mit E wiederbeleben (${Math.ceil(me.downedT)} s)`, me.revive);
     hud.drawRadar(player.pos, player.yaw, game.playersInfo.filter((p) => p.id !== game.myId), [...game.enemies.values()], [...game.pickups.values()]);
   }
 
