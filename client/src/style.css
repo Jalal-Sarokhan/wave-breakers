@@ -316,3 +316,16 @@ canvas.map { display: block; border: 1px solid var(--line); border-radius: 8px; 
   background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; font-size: 13px; z-index: 2; }
 #t-edit button { padding: 7px 10px; font-size: 12px; }
 #btn-layout { width: 100%; margin-top: 8px; }
+/* Chat auf dem Handy: Nachrichten oben in der Mitte, Fenster mit Schnellnachrichten */
+body.touch #chat { display: block !important; left: 50%; transform: translateX(-50%); top: 92px; bottom: auto; width: min(380px, 62vw); text-align: center; }
+body.touch #chat-log { font-size: 12px; gap: 1px; align-items: center; }
+body.touch #chat-log div { background: rgba(0, 0, 0, 0.4); padding: 1px 8px; border-radius: 6px; }
+body.touch #chat-input { display: none !important; }
+#chat-box { position: fixed; left: 50%; top: 8px; transform: translateX(-50%); z-index: 35; width: min(560px, 94vw);
+  background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 8px; }
+#chat-box .quick { display: flex; flex-wrap: wrap; gap: 5px; justify-content: center; margin-bottom: 7px; }
+#chat-box .quick button { padding: 7px 9px; font-size: 12px; }
+#chat-box .row { display: flex; gap: 6px; }
+#chat-box input { flex: 1; min-width: 0; font-size: 16px; }
+#chat-box .row button { padding: 7px 10px; font-size: 12px; }
+#t-chat { left: 220px; top: 10px; width: 46px; height: 46px; font-size: 18px; }

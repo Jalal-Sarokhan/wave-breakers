@@ -147,6 +147,7 @@ const touch = new TouchControls({
   seat() { switchSeat(); },
   torch() { toggleTorch(); },
   nvg() { toggleNvg(); },
+  chat() { if (!game.chatting) openChat(); },
   menu() {
     game.touchPaused = true;
     game.firing = false;
@@ -1260,20 +1261,37 @@ document.addEventListener('wheel', (e) => {
 }, { passive: true });
 
 const chatInput = $('chat-input');
+// Handy: eigenes Chat-Fenster ueber der Touch-Steuerung (Schnellnachrichten mit einem Tipp + Eingabefeld)
+const QUICK_MSGS = ['Folgt mir!', 'Feind gesichtet!', 'Brauche Hilfe!', 'Wartet!', 'Los!', 'Deckung!', 'Ich hab das Ziel!', 'Verstanden'];
+const chatBox = document.createElement('div');
+chatBox.id = 'chat-box';
+chatBox.className = 'hidden';
+chatBox.innerHTML = `<div class="quick">${QUICK_MSGS.map((q) => `<button data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div>` +
+  '<div class="row"><input id="chat-input-m" maxlength="120" placeholder="Nachricht schreiben …" enterkeyhint="send" /><button id="chat-send" class="primary">SENDEN</button><button id="chat-x">✕</button></div>';
+document.body.appendChild(chatBox);
+const chatInputM = chatBox.querySelector('#chat-input-m');
+chatBox.querySelectorAll('.quick button').forEach((b) => (b.onclick = () => { net.emit('chat', b.dataset.q); closeChat(false); }));
+chatBox.querySelector('#chat-send').onclick = () => closeChat(true);
+chatBox.querySelector('#chat-x').onclick = () => closeChat(false);
+chatInputM.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') closeChat(true); });
 function openChat() {
   game.chatting = true;
   player.keys.clear();
+  game.firing = false;
+  if (touchMode) { touch.releaseAll(); chatBox.classList.remove('hidden'); return; }   // Tastatur erst beim Tippen ins Feld
   chatInput.classList.remove('hidden');
   document.exitPointerLock();
   setTimeout(() => chatInput.focus(), 0);
 }
 function closeChat(send) {
-  if (send && chatInput.value.trim()) net.emit('chat', chatInput.value);
-  chatInput.value = '';
+  const inp = touchMode ? chatInputM : chatInput;
+  if (send && inp.value.trim()) net.emit('chat', inp.value);
+  inp.value = '';
+  inp.blur();
   chatInput.classList.add('hidden');
-  chatInput.blur();
+  chatBox.classList.add('hidden');
   game.chatting = false;
-  lockPointer();
+  if (!touchMode) lockPointer();
 }
 chatInput.addEventListener('keydown', (e) => {
   e.stopPropagation();

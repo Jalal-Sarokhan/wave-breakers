@@ -43,7 +43,8 @@ export class TouchControls {
       <button class="tb wide hidden" id="t-veh">JEEP</button>
       <button class="tb wide hidden" id="t-seat">ZUM MG</button>
       <button class="tb hidden" id="t-torch" aria-label="Taschenlampe">LICHT</button>
-      <button class="tb hidden" id="t-nvg" aria-label="Nachtsicht">NV</button>`;
+      <button class="tb hidden" id="t-nvg" aria-label="Nachtsicht">NV</button>
+      <button class="tb" id="t-chat" aria-label="Chat">💬</button>`;
     document.body.appendChild(root);
     this.root = root;
     this.stickEl = root.querySelector('#t-stick');
@@ -83,6 +84,7 @@ export class TouchControls {
     tap('#t-seat', () => this.h.seat?.());
     tap('#t-torch', () => this.h.torch?.());
     tap('#t-nvg', () => this.h.nvg?.());
+    tap('#t-chat', () => this.h.chat?.());
     this.nvgBtn = root.querySelector('#t-nvg');
     this.torchBtn = root.querySelector('#t-torch');
     this.vehBtn = root.querySelector('#t-veh');
