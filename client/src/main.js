@@ -701,6 +701,8 @@ function toggleVehicle() {
     placeBesideVehicle(game.vehicles.get(prev.id), prev.seat);
     game.myVeh = null;
     player.inVehicle = false; player.stance = 'stand';
+    weapons.mounted = null; player.gunnerEye = 0;      // Bord-MG loslassen -> wieder eigene Waffe
+    game.firing = false;
     engine.stop();
     audio.play('switch', 0.5);
   } else {
@@ -849,6 +851,7 @@ function clearWorldObjects() {
   game.vehicles.clear();
   game.myVeh = null;
   player.inVehicle = false;
+  weapons.mounted = null; player.gunnerEye = 0;
   engine.stop();
 }
 
