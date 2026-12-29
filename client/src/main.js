@@ -52,6 +52,38 @@ $('menu').classList.remove('hidden');
 const makeFigure = (o) => (realAssets ? makeRealSoldier(o) : makeSoldier(o));
 const fpArms = new FirstPersonArms(scene);
 const world = buildWorld(scene, layout, { low: touchMode, assets: realAssets, renderer });
+// ---- Fehlersuche auf dem Handy (ohne Entwicklerwerkzeuge): ?diag zeigt Grafikchip, Grenzen und
+// alle Fehlermeldungen direkt im Bild; ?env=aus schaltet das Umgebungslicht (Himmel-Spiegelung) ab
+{
+  const q = new URLSearchParams(location.search);
+  if (q.get('env') === 'aus') { scene.environment = null; window.__noEnv = true; }
+  if (q.has('diag')) {
+    const box = document.createElement('pre');
+    box.style.cssText = 'position:fixed;left:50%;top:40px;transform:translateX(-50%);z-index:99999;max-width:90vw;max-height:60vh;overflow:auto;margin:0;padding:8px 10px;background:rgba(0,0,0,.82);color:#9f9;font:11px/1.35 monospace;white-space:pre-wrap;pointer-events:auto;border-radius:6px';
+    document.body.appendChild(box);
+    const lines = [];
+    const add = (t) => { lines.push(String(t).slice(0, 600)); box.textContent = lines.join('\n'); };
+    const gl = renderer.getContext();
+    const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+    add(`GPU: ${dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)}`);
+    add(`WebGL2: ${renderer.capabilities.isWebGL2 !== false} | precision: ${renderer.capabilities.precision} | maxTex: ${renderer.capabilities.maxTextures} | maxSize: ${renderer.capabilities.maxTextureSize}`);
+    add(`Schatten: ${renderer.shadowMap.enabled ? (renderer.shadowMap.type === THREE.BasicShadowMap ? 'basic' : 'pcf') : 'aus'} | env: ${scene.environment ? 'an' : 'aus'} | Modelle: ${realAssets ? 'ja' : 'NEIN'}`);
+    add(`Ext: float-linear=${!!gl.getExtension('OES_texture_float_linear')} half-float=${!!gl.getExtension('EXT_color_buffer_half_float')} float-cb=${!!gl.getExtension('EXT_color_buffer_float')}`);
+    for (const k of ['error', 'warn']) {
+      const orig = console[k].bind(console);
+      console[k] = (...a) => { add(`[${k}] ${a.map((x) => (x && x.message) || x).join(' ')}`); orig(...a); };
+    }
+    window.addEventListener('error', (ev) => add(`[js] ${ev.message}`));
+    renderer.debug.checkShaderErrors = true;
+    const t = world.terrain || scene.getObjectByName('terrain');
+    setTimeout(() => {
+      add(`Programme: ${renderer.info.programs?.length ?? '?'} | Texturen: ${renderer.info.memory.textures} | Geometrien: ${renderer.info.memory.geometries}`);
+      const g = realAssets?.ground;
+      if (g) add(`Bodentex: ${['grass', 'sand', 'rock', 'cliff', 'snow'].map((n) => `${n}=${g[n]?.image ? g[n].image.width + 'px' : 'FEHLT'}`).join(' ')}`);
+      if (t) add(`Gelaende: sichtbar=${t.visible} material=${t.material?.type}`);
+    }, 4000);
+  }
+}
 const weather = new WeatherSystem({ scene, camera, world, renderer, low: touchMode });
 const breakables = new Breakables(scene, layout, world.breakRefs);
 // Unterwasser: blaugruene Toenung
