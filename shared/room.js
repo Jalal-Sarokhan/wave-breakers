@@ -442,7 +442,7 @@ export class Room {
     const n = s.n | 0;
     if (n > 0 && this.time >= (p.noiseT || 0)) {
       p.noiseT = this.time + C.NOISE.every;
-      const R = n === 2 ? C.NOISE.sprint : C.NOISE.walk;
+      const R = (n === 2 ? C.NOISE.sprint : C.NOISE.walk) * (this.weather === 'rain' ? C.RAIN.hear : 1);
       for (const e of this.enemies.values()) {
         if (e.los || Math.hypot(e.x - p.x, e.z - p.z) > R) continue;
         if (!e.known || e.known.t < this.time - 1 || e.known.vague) e.known = this.guessPos(p, n === 2 ? 3 : 5);
@@ -469,7 +469,8 @@ export class Room {
     this.emitExcept(id, 'pshot', { id, w: s.w | 0, o: s.o, e: s.e });
     // Schuesse sind zu hoeren -> Gegner in der Naehe wissen ungefaehr, wo er ist (Messer nicht)
     if (!C.WEAPONS[s.w | 0]?.melee) {
-      const H = C.ENEMY_INTEL.hear * (C.WEAPONS[s.w | 0]?.name === 'SCHARFSCHÜTZE' ? 1.6 : 1);
+      const sw = C.WEAPONS[s.w | 0];
+      const H = (sw?.silenced ? C.SILENCED_HEAR : C.ENEMY_INTEL.hear * (sw?.name === 'SCHARFSCHÜTZE' ? 1.6 : 1)) * (this.weather === 'rain' ? C.RAIN.hear : 1);
       for (const e of this.enemies.values()) {
         if (e.los || Math.hypot(e.x - p.x, e.z - p.z) > H) continue;
         if (!e.known || e.known.t < this.time - 0.8 || e.known.vague) e.known = this.guessPos(p, 4);
@@ -818,7 +819,8 @@ export class Room {
     const def = this.mission?.def;
     const level = this.level;
     if (result === 'WIN') this.level = level >= C.MISSIONS.length ? 1 : level + 1;   // danach wieder von vorn
-    this.emit('finish', { result, wave: level, level, title: def?.title, campaign: result === 'WIN' && level >= C.MISSIONS.length,
+    this.emit('finish', { result, wave: level, level, title: def?.title, stealth: !!this.mission?.stealth, bonus: this.mission?.bonus || 0,
+      alarms: this.mission?.everAlarm ? 1 : 0, mtime: Math.round(this.time), campaign: result === 'WIN' && level >= C.MISSIONS.length,
       next: C.MISSIONS[this.level - 1]?.title, nextLevel: this.level, score: this.teamScore,
       time: Math.round(this.time), difficulty: this.difficultyName, stats });
     this.mission = null;
@@ -1464,7 +1466,8 @@ export class Room {
           // Entdecken dauert: weit weg, geduckt/liegend, still, nachts -> laenger; schon alarmiert -> schneller
           const stanceF = p.stance === 'prone' ? S.prone : p.stance === 'crouch' ? S.crouch : 1;
           const still = (p.spd || 0) < 0.6 ? S.still : 1;
-          const night = 1 + S.night * C.nightFactor(this.hour);
+          const torch = dist < C.ENEMY_TORCH.range ? C.ENEMY_TORCH.night : 1;              // nachts: Taschenlampe leuchtet nur nah
+          const night = (1 + S.night * C.nightFactor(this.hour) * torch) * (this.weather === 'rain' ? C.RAIN.spot : 1);
           const alert = kAge < 3 && !K.vague ? S.alert : 1;
           const tSpot = ((S.base + dist / S.perM) * still * night) / (stanceF * alert * (e.prof?.skill ?? 1));
           e.spot = (e.spot || 0) + step / tSpot;

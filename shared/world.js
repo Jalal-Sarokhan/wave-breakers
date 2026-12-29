@@ -576,7 +576,7 @@ function buildWeaponSpots(nav) {
     const t = n.b.type;
     const inside = { x: door.nb.x, y: door.nb.y, z: door.nb.z };
     if (t === 'bunker') spots.push({ ...inside, w: idx('RAKETE') });
-    else if (t === 'shed') { if (k++ % 2 === 0) spots.push({ ...inside, w: idx('SCHROTFLINTE') }); }
+    else if (t === 'shed') { if (k++ % 2 === 0) spots.push({ ...inside, w: idx('SCHROTFLINTE') }); else spots.push({ ...inside, w: idx('SD-PISTOLE') }); }
     else if (t === 'house2') {
       const st = n.portals.find((p) => p.stairs);
       spots.push({ x: st.nb.x, y: st.nb.y, z: st.nb.z, w: idx('SCHARFSCHÜTZE') });

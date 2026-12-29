@@ -298,3 +298,21 @@ body.touch .desk-only { display: none; }
 #mission-row button { min-width: 34px; padding: 6px 8px; font-size: 12px; }
 #mission-row button.sel { background: var(--accent); color: #111; }
 #mission-row button:disabled { opacity: .3; }
+/* Inselkarte */
+canvas.map { display: block; border: 1px solid var(--line); border-radius: 8px; background: #1e3a4a; }
+#briefing .brief { width: min(720px, 100%); }
+#briefing .brief-top { display: flex; gap: 16px; align-items: flex-start; }
+#briefing .brief-text { flex: 1; min-width: 0; }
+#briefing .brief canvas.map { flex: none; width: 210px; height: 210px; margin-top: 6px; }
+#pause-map { width: 220px; height: 220px; margin: 8px auto; }
+@media (max-height: 500px) { #briefing .brief canvas.map { width: 150px; height: 150px; } #pause-map { width: 150px; height: 150px; } }
+/* Handy-Tasten anordnen */
+#touch.editing { z-index: 60; background: rgba(0, 0, 0, 0.35); }
+#touch.editing .tb.hidden { display: block !important; opacity: 0.75; }
+#touch.editing .tb { outline: 2px dashed rgba(255, 210, 60, 0.85); outline-offset: 2px; touch-action: none; cursor: grab; }
+#touch.editing .tb.drag { outline-color: #fff; background: rgba(255, 178, 46, 0.55); }
+#touch.editing #t-look, #touch.editing #t-stick-zone { pointer-events: none; }
+#t-edit { position: absolute; left: 50%; top: 6px; transform: translateX(-50%); display: flex; gap: 8px; align-items: center;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; font-size: 13px; z-index: 2; }
+#t-edit button { padding: 7px 10px; font-size: 12px; }
+#btn-layout { width: 100%; margin-top: 8px; }

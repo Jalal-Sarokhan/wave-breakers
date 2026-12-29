@@ -76,7 +76,12 @@ function pistol(variant) {   // Dienstpistole (Poly Haven, CC0): liegt entlang +
     const tint = variant === 'REVOLVER' ? new THREE.Color(0.95, 0.95, 1.0) : new THREE.Color(0.35, 0.35, 0.38);
     p.traverse((o) => { if (o.isMesh) { o.material = o.material.clone(); o.material.color.multiply(tint); if (variant === 'REVOLVER') o.material.metalness = 0.9; } });
     if (variant === 'REVOLVER') { g.scale.setScalar(1.15); L *= 1.15; }
-    else {
+    else if (variant === 'SD-PISTOLE') {
+      // Schalldaempfer: mattschwarzes Rohr vor dem Lauf
+      const sd = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.16, 14).rotateX(Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0x121214, roughness: 0.5, metalness: 0.4 }));
+      sd.position.set(0, -0.004, L + 0.075); g.add(sd);
+      L += 0.15;
+    } else {
       const mag = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.09, 0.03), new THREE.MeshStandardMaterial({ color: 0x18181a, roughness: 0.6 }));
       mag.position.set(0, -0.15, 0.04); g.add(mag);
     }
@@ -196,7 +201,7 @@ export function makeGun(name) {
   let gun;
   switch (name) {
     case 'PISTOLE': gun = pistol(); break;
-    case 'REVOLVER': case 'AUTOMATIK': gun = pistol(name); break;
+    case 'REVOLVER': case 'AUTOMATIK': case 'SD-PISTOLE': gun = pistol(name); break;
     case 'SMG': gun = smg(); break;
     case 'SCHROTFLINTE': gun = shotgun(); break;
     case 'RAKETE': case 'BOSS-KANONE': gun = rpg(); break;

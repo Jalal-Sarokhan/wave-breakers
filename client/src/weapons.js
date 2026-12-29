@@ -292,7 +292,7 @@ export class Weapons {
     g.player.recoil += kick * (n <= 3 ? 1 : n <= 8 ? 0.65 : 0.45);
     if (spec.auto && n >= 4) g.player.recoilYaw = (g.player.recoilYaw || 0) - kick * 0.8 * Math.sin((n - 4) * 0.45 + 0.6);
     g.player.recoilHold = spec.fireRate + 0.12;
-    audio.play(spec.sound, 0.55);
+    audio.play(spec.sound, spec.silenced ? 0.14 : 0.55);
 
     const cam = g.camera;
     const origin = cam.getWorldPosition(new THREE.Vector3());

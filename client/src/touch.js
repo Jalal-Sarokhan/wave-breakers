@@ -5,6 +5,7 @@
 export const isTouchDevice = () =>
   new URLSearchParams(location.search).has('touch') || !!window.matchMedia?.('(pointer: coarse)').matches;
 
+const LAYOUT_KEY = 'wb_touch_layout';
 const LOOK_SPEED = 2.1;     // Pixel Fingerbewegung -> wie Mausbewegung
 const STICK_R = 56;
 
@@ -16,6 +17,7 @@ export class TouchControls {
     this.aimOn = false;
     this.touches = new Map();   // identifier -> { kind, x, y }
     this.build();
+    this.applyLayout();
   }
 
   build() {
@@ -97,8 +99,77 @@ export class TouchControls {
   }
 
   show(v) {
-    this.root.classList.toggle('hidden', !v);
+    this.root.classList.toggle('hidden', !v && !this.editing);
     if (!v) this.releaseAll();
+  }
+
+  // ------------------------------------------------------------ Tasten frei anordnen
+  /** Gespeicherte Positionen (Mittelpunkt als Anteil der Bildschirmbreite/-hoehe) */
+  loadLayout() { try { return JSON.parse(localStorage.getItem(LAYOUT_KEY) || '{}') || {}; } catch { return {}; } }
+  saveLayout(l) { try { localStorage.setItem(LAYOUT_KEY, JSON.stringify(l)); } catch { /* privat / blockiert */ } }
+  placeAt(el, cx, cy) {
+    Object.assign(el.style, { left: `${(cx * 100).toFixed(2)}vw`, top: `${(cy * 100).toFixed(2)}vh`, right: 'auto', bottom: 'auto',
+      transform: 'translate(-50%, -50%)', margin: '0' });
+  }
+  applyLayout() {
+    const l = this.loadLayout();
+    for (const el of this.root.querySelectorAll('.tb')) {
+      const p = l[el.id];
+      if (p) this.placeAt(el, p[0], p[1]);
+      else for (const k of ['left', 'top', 'right', 'bottom', 'transform', 'margin']) el.style[k] = '';
+    }
+  }
+
+  /** Anordnen-Modus: Tasten mit dem Finger verschieben, FERTIG speichert, ZURUECKSETZEN = Standard */
+  startEdit(done) {
+    if (this.editing) return;
+    this.editing = true;
+    this.releaseAll();
+    const root = this.root;
+    root.classList.remove('hidden');
+    root.classList.add('editing');
+    const bar = document.createElement('div');
+    bar.id = 't-edit';
+    bar.innerHTML = '<span>Tasten mit dem Finger an ihren Platz ziehen</span><button id="t-edit-reset">ZURÜCKSETZEN</button><button id="t-edit-done" class="primary">FERTIG</button>';
+    root.appendChild(bar);
+    const layout = this.loadLayout();
+    let drag = null;
+    // waehrend des Anordnens loesen die Tasten nichts aus (Ereignis wird vorher abgefangen)
+    const block = (e) => { if (e.target.closest?.('.tb')) { e.stopPropagation(); if (e.cancelable) e.preventDefault(); } };
+    const down = (e) => {
+      const el = e.target.closest?.('.tb');
+      if (!el) return;
+      e.stopPropagation(); e.preventDefault();
+      const r = el.getBoundingClientRect();
+      drag = { el, id: e.pointerId, dx: e.clientX - (r.left + r.width / 2), dy: e.clientY - (r.top + r.height / 2) };
+      el.classList.add('drag');
+      try { el.setPointerCapture?.(e.pointerId); } catch { /* ohne Capture geht es auch (window-Ereignisse) */ }
+    };
+    const move = (e) => {
+      if (!drag || e.pointerId !== drag.id) return;
+      e.preventDefault();
+      const cx = Math.min(0.98, Math.max(0.02, (e.clientX - drag.dx) / innerWidth));
+      const cy = Math.min(0.97, Math.max(0.03, (e.clientY - drag.dy) / innerHeight));
+      this.placeAt(drag.el, cx, cy);
+      layout[drag.el.id] = [+cx.toFixed(4), +cy.toFixed(4)];
+    };
+    const up = (e) => { if (drag && e.pointerId === drag.id) { drag.el.classList.remove('drag'); drag = null; } };
+    root.addEventListener('touchstart', block, { capture: true, passive: false });
+    root.addEventListener('pointerdown', down, { capture: true });
+    window.addEventListener('pointermove', move, { passive: false });
+    window.addEventListener('pointerup', up);
+    const finish = () => {
+      root.removeEventListener('touchstart', block, { capture: true });
+      root.removeEventListener('pointerdown', down, { capture: true });
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      bar.remove();
+      root.classList.remove('editing');
+      this.editing = false;
+      done?.();
+    };
+    bar.querySelector('#t-edit-done').onclick = () => { this.saveLayout(layout); this.applyLayout(); finish(); };
+    bar.querySelector('#t-edit-reset').onclick = () => { for (const k of Object.keys(layout)) delete layout[k]; this.saveLayout({}); this.applyLayout(); };
   }
 
   releaseAll() {

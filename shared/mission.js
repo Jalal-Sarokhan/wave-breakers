@@ -87,7 +87,7 @@ export function installMission(Room) {
     const M = this.mission, def = M.def;
     return { level: this.level, total: C.MISSIONS.length, title: def.title, text: def.text,
       steps: def.steps.map((s) => s.label), insert: [r2(M.insert.x), r2(M.insert.z)], target: [r2(M.b.x), r2(M.b.z)],
-      item: def.item || def.object || null };
+      item: def.item || def.object || null, extract: [r2(M.extract.x), r2(M.extract.z)] };
   };
 
   P.placeAtInsert = function (p) {
@@ -353,7 +353,7 @@ export function installMission(Room) {
     if (!M) return;
     M.alarm = this.time; M.alarmPos = { x: p.x, z: p.z };
     if (!M.alarmOn) {
-      M.alarmOn = true; M.reinT = C.ALARM.reinforceEvery * 0.6;
+      M.alarmOn = true; M.everAlarm = true; M.reinT = C.ALARM.reinforceEvery * 0.6;
       this.emit('alarm', { on: true });
       // Streifen in der Naehe hoeren die Schuesse/Rufe
       for (const o of this.enemies.values()) if (!o.ride && !o.known && Math.hypot(o.x - p.x, o.z - p.z) < 70) o.known = this.guessPos(p, 12);
@@ -451,7 +451,8 @@ export function installMission(Room) {
       this.emit('mstep', { step: M.step, done: st.label, next: nx ? nx.label : null });
       if (!nx) {
         M.done = true;
-        const bonus = Math.round(250 * this.level * this.difficulty.score);
+        const bonus = Math.round(250 * this.level * this.difficulty.score * (M.everAlarm ? 1 : 2));   // unentdeckt: doppelt
+        M.stealth = !M.everAlarm; M.bonus = bonus;
         this.teamScore += bonus;
         for (const p of this.players.values()) p.score += Math.round(bonus / Math.max(1, this.players.size));
         this.finish('WIN');

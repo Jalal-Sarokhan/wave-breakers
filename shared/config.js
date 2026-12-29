@@ -115,6 +115,10 @@ export const WEAPONS = [
   { name: 'AUTOMATIK', secondary: true, falloff: 0.84, speed: 1.0, image: 'weapon_pistole', sound: 'shot_smg', color: 0x1e1e22,
     mag: 18, fireRate: 0.085, reload: 1.3, range: 60, damage: 0.75, pellets: 1, spread: 2.2,
     splash: 0, auto: true, reserve: 90, crate: 36, recoil: 0.9 },
+  // Pistole mit Schalldaempfer: leise (Gegner hoeren sie nur auf wenige Meter), etwas schwaecher
+  { name: 'SD-PISTOLE', secondary: true, silenced: true, falloff: 0.84, speed: 1.0, image: 'weapon_pistole', sound: 'shot_smg', color: 0x2a2a2e,
+    mag: 10, fireRate: 0.26, reload: 1.4, range: 60, damage: 0.9, pellets: 1, spread: 1.1,
+    splash: 0, auto: false, reserve: 40, crate: 20, recoil: 1.1 },
 ];
 export const KNIFE = WEAPONS.findIndex((w) => w.melee);
 /** Schaden nimmt mit der Entfernung ab (je 10 m ueber 15 m mal falloff, nie unter 45 %) */
@@ -161,6 +165,11 @@ export const ENEMY_PROFILES = [
 export const PROFILE_WEIGHTS = { LEICHT: [5, 4, 1, 0], NORMAL: [2, 5, 2.5, 0.5], SCHWER: [0.5, 3, 4, 2.5] };
 // Leichen: wie lange sie liegen (s), ab welcher Entfernung (m) Gegner sie entdecken -> Alarm
 export const CORPSE = { stay: 45, see: 24 };
+// Schalldaempfer: so weit hoeren Gegner den Schuss (m). Regen: Gehoer und Sicht schlechter (Faktor)
+export const SILENCED_HEAR = 7;
+export const RAIN = { hear: 0.65, spot: 1.3 };
+// Gegner-Taschenlampen bei Nacht: Reichweite (m), so viel besser sehen sie darin
+export const ENEMY_TORCH = { range: 16, night: 0.25 };
 export const ENEMY_INTEL = { hear: 45, share: 30, shareErr: 4, radio: 45, radioErr: 30, spawnErr: 35 };
 // Entdecken: Sichtfeld (Grad), ganz nah (m) merkt er es immer, Grundzeit (s) + 1 s je perM Meter;
 // Faktoren: geduckt/liegend schneller verborgen (kleiner = schwerer zu sehen), still = laenger,

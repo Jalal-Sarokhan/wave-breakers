@@ -195,6 +195,8 @@ function showScreen(id) {
     if (paused !== game.pauseSent) { game.pauseSent = paused; net.emit('pause', paused); }
     $('pause-note').textContent = game.playersInfo.length <= 1
       ? 'Spiel angehalten – du bist allein im Raum.' : 'Das Spiel läuft weiter, deine Mitspieler kämpfen!';
+    $('pause-map').classList.toggle('hidden', !missionUI.info);
+    if (paused && missionUI.info) drawMissionMap($('pause-map'), missionUI.info, true);
   }
 }
 
@@ -263,6 +265,8 @@ const leaveRoom = () => {
 $('btn-lobby-leave').onclick = leaveRoom;
 $('btn-leave').onclick = leaveRoom;
 $('btn-resume').onclick = () => lockPointer();
+// Handy: Tasten frei anordnen (Pause bleibt, danach zurueck ins Pause-Menue)
+$('btn-layout').onclick = () => { $('click-to-play').classList.add('hidden'); touch.startEdit(() => $('click-to-play').classList.remove('hidden')); };
 const updateSoundButtons = () => {
   $('btn-sound').textContent = `TON: ${audio.enabled ? 'AN' : 'AUS'}`;
   $('btn-music').textContent = `MUSIK: ${audio.musicEnabled ? 'AN' : 'AUS'}`;
@@ -320,6 +324,7 @@ function showResults(f) {
   r.innerHTML = `<h2 class="${win ? 'win' : 'lose'}">${win ? (f.campaign ? 'INSEL BEFREIT!' : 'MISSION ERFÜLLT') : 'MISSION GESCHEITERT'}</h2>` +
     `<p class="muted tiny">Mission ${f.level}: ${esc(f.title || '')} · ${f.difficulty} · ${Math.floor(f.time / 60)}:${String(f.time % 60).padStart(2, '0')} min · ` +
     `Team-Score <b style="color:var(--accent)">${f.score}</b>${f.score >= best && f.score > 0 ? ' · NEUER REKORD!' : ''}</p>` +
+    (win ? `<p class="${f.stealth ? 'win' : 'muted'} tiny">${f.stealth ? '★ UNENTDECKT – doppelter Missionsbonus' : 'Alarm ausgelöst'} · Bonus +${f.bonus}</p>` : '') +
     `<table><tr><th>Spieler</th><th>Punkte</th><th>Kills</th><th>Kopf</th><th>Treffer</th><th>Rettungen</th></tr>${rows}</table>` +
     (!win && game.lastDown ? `<p class="muted tiny">Zuletzt erwischt von: <b>${esc(game.lastDown)}</b></p>` : '') +
     `<p class="muted tiny">${win ? (f.campaign ? 'Alle 10 Missionen geschafft! Die Kampagne beginnt von vorn.' : `Nächste Mission: <b>${esc(f.next || '')}</b>`) : 'Versucht es noch einmal – vielleicht leiser?'}</p>` +
@@ -375,14 +380,74 @@ briefing.id = 'briefing';
 briefing.className = 'overlay hidden';
 document.body.appendChild(briefing);
 function showBriefing(info) {
-  briefing.innerHTML = `<div class="panel brief"><p class="muted tiny">MISSION ${info.level} / ${info.total}</p><h2>${esc(info.title)}</h2>` +
-    `<p>${esc(info.text)}</p><ol>${info.steps.map((s) => `<li>${esc(s)}</li>`).join('')}</ol>` +
+  briefing.innerHTML = `<div class="panel brief"><div class="brief-top"><div class="brief-text"><p class="muted tiny">MISSION ${info.level} / ${info.total}</p><h2>${esc(info.title)}</h2>` +
+    `<p>${esc(info.text)}</p><ol>${info.steps.map((s) => `<li>${esc(s)}</li>`).join('')}</ol></div>` +
+    `<canvas class="map" id="brief-map" width="256" height="256"></canvas></div>` +
     `<p class="muted tiny">Tipp: Geduckt und liegend seid ihr leise und schwer zu sehen. Wer entdeckt wird, löst Alarm aus – dann kommt Verstärkung.</p>` +
     `<button class="primary" id="brief-go">LOS GEHT'S</button></div>`;
   briefing.classList.remove('hidden');
+  drawMissionMap(briefing.querySelector('#brief-map'), info);
   const close = () => { briefing.classList.add('hidden'); clearTimeout(briefing.timer); if (!touchMode && game.state === 'PLAYING') lockPointer(); };
   briefing.querySelector('#brief-go').onclick = close;
   briefing.timer = setTimeout(() => briefing.classList.add('hidden'), 25000);
+}
+// ---- Inselkarte (Briefing + Pause-Menue): Gelaende, Gebaeude, Landepunkt, Ziel, Abholzone, Spieler
+let mapBase = null;
+const MAP_E = C.ISLAND_RADIUS + 18;
+function mapBaseImage() {
+  if (mapBase) return mapBase;
+  const N = 256, c = document.createElement('canvas'); c.width = c.height = N;
+  const g = c.getContext('2d'), img = g.createImageData(N, N);
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+    const x = -MAP_E + ((i + 0.5) / N) * 2 * MAP_E, z = -MAP_E + ((j + 0.5) / N) * 2 * MAP_E, h = heightAt(x, z);
+    let r, gg, b;
+    if (h < C.WATER_LEVEL) { const k = Math.max(0, Math.min(1, -h / 8)); r = 30 - 20 * k; gg = 90 - 40 * k; b = 120 - 30 * k; }
+    else if (h < 0.7) { r = 196; gg = 182; b = 132; }
+    else if (h < 9) { const k = h / 9; r = 88 + 40 * k; gg = 118 - 10 * k; b = 62; }
+    else { const k = Math.min(1, (h - 9) / 25); r = 128 + 70 * k; gg = 104 + 80 * k; b = 76 + 110 * k; }
+    const o = (j * N + i) * 4; img.data[o] = r; img.data[o + 1] = gg; img.data[o + 2] = b; img.data[o + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+  const s = N / (2 * MAP_E);
+  for (const bd of layout.buildings) {
+    if (bd.type === 'wall' || bd.type === 'sandbags') continue;
+    g.save(); g.translate((bd.x + MAP_E) * s, (bd.z + MAP_E) * s); g.rotate(bd.rot);
+    g.fillStyle = bd.type === 'tower' ? '#2a2a2a' : bd.type === 'bunker' ? '#4a4a44' : '#5a3a2e';
+    g.fillRect(-bd.hw * s, -bd.hd * s, bd.hw * 2 * s, bd.hd * 2 * s);
+    g.restore();
+  }
+  mapBase = c;
+  return c;
+}
+function drawMissionMap(cv, info, live = false) {
+  const g = cv.getContext('2d'), N = cv.width, s = N / (2 * MAP_E);
+  const P = (x, z) => [(x + MAP_E) * s, (z + MAP_E) * s];
+  g.drawImage(mapBaseImage(), 0, 0, N, N);
+  const mark = (x, z, color, label, shape = 'c') => {
+    const [px, py] = P(x, z);
+    g.fillStyle = color; g.strokeStyle = '#000'; g.lineWidth = 2;
+    g.beginPath();
+    if (shape === 'd') { g.moveTo(px, py - 9); g.lineTo(px + 8, py); g.lineTo(px, py + 9); g.lineTo(px - 8, py); g.closePath(); }
+    else g.arc(px, py, 7, 0, Math.PI * 2);
+    g.fill(); g.stroke();
+    g.font = 'bold 11px sans-serif'; g.fillStyle = '#fff'; g.strokeStyle = 'rgba(0,0,0,.8)'; g.lineWidth = 3;
+    const w = g.measureText(label).width, lx = px + 10 + w > N - 2 ? px - 10 - w : px + 10;   // am rechten Rand links daneben
+    g.strokeText(label, lx, py + 4); g.fillText(label, lx, py + 4);
+  };
+  mark(info.insert[0], info.insert[1], '#5ab4ff', 'LANDEPUNKT');
+  mark(info.extract[0], info.extract[1], '#5aff7a', 'ABHOLZONE');
+  const goal = live && missionUI.goal && !missionUI.goal.extract ? [missionUI.goal.x, missionUI.goal.z] : info.target;
+  mark(goal[0], goal[1], '#ffd23c', 'ZIEL', 'd');
+  if (live) {
+    for (const p of game.playersInfo) {
+      if (p.dead) continue;
+      const [px, py] = P(p.x, p.z);
+      g.fillStyle = p.id === game.myId ? '#fff' : hex(p.color); g.beginPath(); g.arc(px, py, 4, 0, Math.PI * 2); g.fill();
+    }
+    const [mx, my] = P(player.pos.x, player.pos.z);
+    g.save(); g.translate(mx, my); g.rotate(-player.yaw); g.fillStyle = '#fff'; g.strokeStyle = '#000'; g.lineWidth = 1.5;
+    g.beginPath(); g.moveTo(0, -8); g.lineTo(5, 5); g.lineTo(-5, 5); g.closePath(); g.fill(); g.stroke(); g.restore();
+  }
 }
 const goldMat = new THREE.MeshStandardMaterial({ color: 0xffc935, metalness: 0.9, roughness: 0.25, emissive: 0x3a2a00 });
 function makeMissionThing(kind) {
@@ -719,7 +784,7 @@ net.on('pshot', ({ id, w, o, e }) => {
     if (spec.splash > 0) continue;
     tracer(from, new THREE.Vector3(...end), 0xffd27a, 0.03, 0.07);
   }
-  audio.playAt(spec.sound, from.x, from.y, from.z, { volume: 0.5, maxDist: 90 });
+  audio.playAt(spec.sound, from.x, from.y, from.z, spec.silenced ? { volume: 0.15, maxDist: 15 } : { volume: 0.5, maxDist: 90 });
   if (spec.splash > 0 && e[0]) {
     rocket(from, new THREE.Vector3(...e[0]), () => {});
   }
@@ -1390,6 +1455,18 @@ function makeGlint() {
   return sp;
 }
 
+// Taschenlampen der Gegner bei Nacht: durchscheinender Lichtkegel + heller Punkt (keine echten Lichter -> Handy bleibt fluessig)
+const torchGeo = new THREE.ConeGeometry(1.3, 9, 16, 1, true).translate(0, -4.5, 0).rotateX(-Math.PI / 2 - 0.2);
+const torchMat = new THREE.MeshBasicMaterial({ color: 0xfff2c8, transparent: true, opacity: 0.055, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide });
+const torchDot = new THREE.MeshBasicMaterial({ color: 0xfff6d8, toneMapped: false });
+function enemyTorch(e) {
+  const g = new THREE.Group();
+  g.add(new THREE.Mesh(torchGeo, torchMat));
+  g.add(new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 6), torchDot));
+  g.position.set(0.18, 1.32, 0.35);
+  e.model.root.add(g);
+  return g;
+}
 function updateEnemies(dt) {
   const t = Math.min(1, dt * 10);
   for (const e of game.enemies.values()) {
@@ -1411,6 +1488,9 @@ function updateEnemies(dt) {
     e.skipAnim = !e.model.root.visible || (camD > 60 && (e.animN = ((e.animN || 0) + 1) % 3) !== 0);
     const mvA = sp > 0.3 ? Math.atan2(e.x - px, e.z - pz) - e.yaw : 0;
     e.model.setLowered?.(e.reloading);                                    // beim Nachladen Waffe gesenkt
+    const lampOn = VehicleView.night > 0.45 && e.w !== -1;
+    if (lampOn && !e.torch) e.torch = enemyTorch(e);
+    if (e.torch) { e.torch.visible = lampOn; e.torch.position.y = e.crouch ? 0.95 : 1.32; }
     if (e.sights || e.glint) {
       e.glint ??= makeGlint();
       e.glintK = Math.max(0, Math.min(1, (e.glintK || 0) + (e.sights ? dt * 3 : -dt * 5)));
