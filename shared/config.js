@@ -86,19 +86,19 @@ export const SMOKE = { start: 1, max: 1, perWave: 1, fuse: 1.6, radius: 5.5, hei
 export const WEAPON_DROP_CHANCE = 0.3;   // Gegner laesst seine Waffe fallen
 export const WEAPONS = [
   // speed = Lauftempo mit dieser Waffe in der Hand (schwere Waffen bremsen, mit dem Messer ist man am schnellsten)
-  { name: 'PISTOLE', speed: 1.0, image: 'weapon_pistole', sound: 'shot_smg', color: 0x2a2a2e,
+  { name: 'PISTOLE', falloff: 0.86, speed: 1.0, image: 'weapon_pistole', sound: 'shot_smg', color: 0x2a2a2e,
     mag: 12, fireRate: 0.2, reload: 1.1, range: 70, damage: 1, pellets: 1, spread: 1.2,
     splash: 0, auto: false, reserve: null, crate: 0, recoil: 1.4 },
-  { name: 'GEWEHR', speed: 0.95, image: 'weapon_gewehr', sound: 'shot_rifle', color: 0x2d2d34,
+  { name: 'GEWEHR', falloff: 0.96, speed: 0.95, image: 'weapon_gewehr', sound: 'shot_rifle', color: 0x2d2d34,
     mag: 12, fireRate: 0.16, reload: 1.2, range: 120, damage: 1, pellets: 1, spread: 0,
     splash: 0, auto: true, reserve: 96, crate: 36, recoil: 0.7 },
-  { name: 'SMG', speed: 0.99, image: 'weapon_smg', sound: 'shot_smg', color: 0x28373c,
+  { name: 'SMG', falloff: 0.84, speed: 0.99, image: 'weapon_smg', sound: 'shot_smg', color: 0x28373c,
     mag: 30, fireRate: 0.08, reload: 1.4, range: 90, damage: 1, pellets: 1, spread: 2.5,
     splash: 0, auto: true, reserve: 150, crate: 60, recoil: 0.4 },
-  { name: 'SCHROTFLINTE', speed: 0.94, image: 'weapon_schrotflinte', sound: 'shot_shotgun', color: 0x463223,
+  { name: 'SCHROTFLINTE', falloff: 0.72, speed: 0.94, image: 'weapon_schrotflinte', sound: 'shot_shotgun', color: 0x463223,
     mag: 6, fireRate: 0.75, reload: 1.8, range: 45, damage: 1, pellets: 8, spread: 8,
     splash: 0, auto: false, reserve: 30, crate: 12, recoil: 3.5 },
-  { name: 'SCHARFSCHÜTZE', speed: 0.9, image: 'weapon_scharfschuetze', sound: 'shot_sniper', color: 0x1e281e,
+  { name: 'SCHARFSCHÜTZE', falloff: 0.99, speed: 0.9, image: 'weapon_scharfschuetze', sound: 'shot_sniper', color: 0x1e281e,
     mag: 5, fireRate: 1.1, reload: 2.0, range: 300, damage: 5, pellets: 1, spread: 0,
     splash: 0, auto: false, reserve: 20, crate: 8, recoil: 3.0, scope: true },
   { name: 'RAKETE', speed: 0.86, image: 'weapon_rakete', sound: 'shot_rocket', color: 0x3c3c1e,
@@ -110,6 +110,8 @@ export const WEAPONS = [
     splash: 0, auto: false, reserve: null, crate: 0, recoil: 0 },
 ];
 export const KNIFE = WEAPONS.findIndex((w) => w.melee);
+/** Schaden nimmt mit der Entfernung ab (je 10 m ueber 15 m mal falloff, nie unter 45 %) */
+export const falloff = (spec, d) => (spec.melee || !spec.falloff ? 1 : Math.max(0.45, spec.falloff ** (Math.max(0, d - 15) / 10)));
 export const isPrimary = (i) => i !== START_WEAPON && !!WEAPONS[i] && !WEAPONS[i].melee;
 
 // ---------- Gegner-Waffen (Uniformfarbe = Waffentyp) ----------
@@ -134,6 +136,21 @@ export const ENEMY_WEAPONS = [
 // win = Chance, sich stattdessen in einem Haus neben einem Fenster zu verstecken und hinauszuschiessen)
 // Was Gegner ueber den Spieler wissen: Schuesse hoeren (m), Kameraden informieren (m, Fehler m),
 // ungenaue Funkmeldung nach so vielen Sekunden ohne Info (Fehler m), Startwissen (Fehler m)
+// Schritte sind zu hoeren: Radius (m), in dem Gegner einen laufenden Spieler bemerken. Ducken/Liegen = leise
+export const NOISE = { walk: 9, sprint: 24, every: 0.5 };
+// Fallschaden: ab dieser Aufprallgeschwindigkeit (m/s, ~3,5 m Fallhoehe), Schaden pro m/s darueber
+export const FALL = { safe: 11, perMs: 9 };
+// Schutzweste mit Helm (Fundstueck): faengt die Haelfte des Schadens ab, solange sie haelt
+export const ARMOR = { max: 100, absorb: 0.5 };
+// Gegner-Persoenlichkeiten: skill = Treffsicherheit, aggr = wie nah / wie oft er aus der Deckung kommt,
+// react = Reaktionszeit-Faktor, team = wie weit er Kameraden informiert. Verteilung je Schwierigkeit.
+export const ENEMY_PROFILES = [
+  { name: 'Rekrut', skill: 0.8, aggr: 0.3, react: 1.35, team: 0.6 },
+  { name: 'Soldat', skill: 1.0, aggr: 0.5, react: 1.0, team: 1.0 },
+  { name: 'Veteran', skill: 1.12, aggr: 0.6, react: 0.8, team: 1.25 },
+  { name: 'Elite', skill: 1.25, aggr: 0.8, react: 0.62, team: 1.5 },
+];
+export const PROFILE_WEIGHTS = { LEICHT: [5, 4, 1, 0], NORMAL: [2, 5, 2.5, 0.5], SCHWER: [0.5, 3, 4, 2.5] };
 export const ENEMY_INTEL = { hear: 45, share: 30, shareErr: 4, radio: 22, radioErr: 15, spawnErr: 18 };
 export const ENEMY_POSTS = {
   'SCHARFSCHÜTZE': { min: 32, max: 56, hold: [16, 28], high: 1.0, spread: 1.3, cover: 3.5, win: 0.55 },

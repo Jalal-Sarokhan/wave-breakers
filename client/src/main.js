@@ -398,13 +398,13 @@ net.on('snap', (s) => {
   game.playersInfo = [];
   const info = new Map((game.room?.players || []).map((p) => [p.id, p]));
   for (const a of s.players) {
-    const [id, x, y, z, yaw, pitch, stance, w, hp, downed, dead, revive, sprint, score, kills, combo, downedT] = a;
+    const [id, x, y, z, yaw, pitch, stance, w, hp, downed, dead, revive, sprint, score, kills, combo, downedT, armor] = a;
     const meta = info.get(id) || { name: '?', color: 0xffffff };
     game.playersInfo.push({ id, x, y, z, hp, downed: !!downed, dead: !!dead, score, kills, name: meta.name, color: meta.color, revive });
     if (id === game.myId) {
       const m = game.me;
       if (hp > m.hp + 0.5 && !m.downed && !downed) hud.heal();
-      m.hp = hp; m.revive = revive; m.score = score; m.kills = kills; m.combo = combo; m.downedT = downedT;
+      m.hp = hp; m.armor = armor || 0; m.revive = revive; m.score = score; m.kills = kills; m.combo = combo; m.downedT = downedT;
       if (!m.downed && downed) { game.firing = false; }
       m.downed = !!downed; m.dead = !!dead;
       continue;
@@ -593,6 +593,7 @@ net.on('pickupgone', ({ id, by, kind, w, mag, res: ammoRes }) => {
     } else if (kind === 'ammo') { weapons.addCrate(); hud.notify('+ MUNITION'); audio.play('pickup_ammo', 0.7); }
     else if (kind === 'nade') { grenades.count = Math.min(C.GRENADE.max, grenades.count + 1); hud.notify('+ GRANATE'); audio.play('pickup_ammo', 0.7); }
     else if (kind === 'smoke') { grenades.smoke = Math.min(C.SMOKE.max, grenades.smoke + 1); hud.notify('+ RAUCHGRANATE'); audio.play('pickup_ammo', 0.7); }
+    else if (kind === 'armor') { hud.notify('SCHUTZWESTE + HELM', 1.6); audio.play('pickup_ammo', 0.8); }
     else if (kind === 'nvg') { nvg.owned = true; hud.notify(`NACHTSICHTGERÄT – ${touchMode ? 'Knopf NV' : 'Taste J'} ein/aus`, 2.5); audio.play('switch', 0.8); }
     else { hud.notify('+ LEBEN'); hud.heal(); audio.play('pickup_health', 0.7); }
   } else if (pk) audio.playAt(kind === 'ammo' ? 'pickup_ammo' : 'pickup_health', pk.x, pk.y, pk.z, { volume: 0.4, maxDist: 25 });
@@ -869,6 +870,15 @@ function addPickup(pk) {
     }
     const tag = makeNameTag(pk.kind === 'nade' ? 'GRANATE' : 'RAUCH', pk.kind === 'nade' ? 0xb4d27a : 0xd8dde2, false);
     tag.scale.set(1.0, 0.25, 1); tag.position.y = 1.05; g.add(tag);
+  } else if (pk.kind === 'armor') {
+    // Schutzweste (olivgruen, mit Taschen) + Helm obendrauf
+    const vest = new THREE.MeshLambertMaterial({ color: 0x4d5a3a });
+    const v = new THREE.Mesh(pickupGeo.box, vest); v.scale.set(0.5, 0.55, 0.16); v.castShadow = true; inner.add(v);
+    for (const dx of [-0.13, 0.13]) { const pk2 = new THREE.Mesh(pickupGeo.box, new THREE.MeshLambertMaterial({ color: 0x3e4a2e })); pk2.scale.set(0.16, 0.14, 0.06); pk2.position.set(dx, -0.12, 0.1); inner.add(pk2); }
+    const helm = new THREE.Mesh(new THREE.SphereGeometry(0.17, 14, 10, 0, Math.PI * 2, 0, Math.PI / 2), vest);
+    helm.position.y = 0.33; helm.castShadow = true; inner.add(helm);
+    const tag = makeNameTag('WESTE', 0xb8c8dc, false);
+    tag.scale.set(0.9, 0.24, 1); tag.position.y = 1.1; g.add(tag);
   } else if (pk.kind === 'nvg') {
     // Nachtsichtgeraet: Halteplatte + zwei Roehren mit gruenem Glas
     const dark = new THREE.MeshLambertMaterial({ color: 0x23262a });
@@ -885,7 +895,7 @@ function addPickup(pk) {
   } else {
     box(0xf0f0f0, 0.7, 0.45, 0.45); box(0xdc1e1e, 0.46, 0.13, 0.47); box(0xdc1e1e, 0.13, 0.46, 0.47);
   }
-  const RING = { weapon: 0x5ab4ff, ammo: 0xffdc50, nade: 0xb4d27a, smoke: 0xd8dde2, nvg: 0x3cff6e };
+  const RING = { weapon: 0x5ab4ff, ammo: 0xffdc50, nade: 0xb4d27a, smoke: 0xd8dde2, nvg: 0x3cff6e, armor: 0x8fa8c8 };
   const ring = new THREE.Mesh(pickupGeo.ring, new THREE.MeshBasicMaterial({
     color: RING[pk.kind] ?? 0x5aff78, transparent: true, opacity: 0.5, depthWrite: false }));
   ring.position.y = 0.06;
@@ -1460,6 +1470,8 @@ function frame() {
     touch.showSeat(st === null ? '' : seatLabel(st, inVeh));
   }
 
+  // Sturz -> Fallschaden beim Host
+  if (player.fallImpact) { if (!inVeh) net.emit('fall', { v: +player.fallImpact.toFixed(2) }); player.fallImpact = 0; }
   // Position an den Server
   sendAcc += dt;
   if (sendAcc >= 1 / C.CLIENT_SEND_RATE) {
@@ -1467,7 +1479,8 @@ function frame() {
     net.emit('state', {
       p: [+player.pos.x.toFixed(2), +player.pos.y.toFixed(2), +player.pos.z.toFixed(2)],
       yaw: +(climbing ? player.ladderYaw : player.yaw).toFixed(3), pitch: +player.pitch.toFixed(3), st: climbing ? 'climb' : swim ? (player.underwater ? 'dive' : 'swim') : player.stance,
-      sp: player.sprinting, w: weapons.index, inv: weapons.inventory(), gr: [grenades.count, grenades.smoke], nv: nvg.owned, u: using, uw: player.underwater && !inVeh,
+      sp: player.sprinting, w: weapons.index, inv: weapons.inventory(), gr: [grenades.count, grenades.smoke], nv: nvg.owned,
+      n: !player.onGround || !player.moving || inVeh || swim || player.stance !== 'stand' ? 0 : player.sprinting ? 2 : 1, u: using, uw: player.underwater && !inVeh,
       v: driver ? [drive.x, drive.y, drive.z, drive.yaw, drive.pitch, drive.roll, drive.speed].map((n) => +n.toFixed(3)) : undefined,
     });
   }
@@ -1480,6 +1493,7 @@ function frame() {
     hudAcc = 0;
     hud.setHealth(me.hp);
     hud.setStamina(player.stamina);
+    hud.setArmor?.(me.armor || 0);
     $('nades').textContent = `GRANATEN ${grenades.count} · RAUCH ${grenades.smoke}`;
     if (grenades.aiming && !canThrow()) grenades.cancelAim();
     hud.setAir?.(player.air, player.swimming && !inVeh);

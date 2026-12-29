@@ -57,6 +57,7 @@ export class Room {
       case 'nade': return this.onNade(id, data || {});
       case 'smoke': return this.onSmoke(id, data || {});
       case 'drop': return this.onDrop(id, data || {});
+      case 'fall': return this.onFall(id, data || {});
       case 'pause': { const p = this.players.get(id); if (p) p.paused = !!data; return undefined; }
       default: return undefined;
     }
@@ -381,7 +382,7 @@ export class Room {
     const base = midGame && mate ? [mate.x, mate.z] : [0, 0];
     const a = Math.random() * Math.PI * 2;
     const x = base[0] + Math.cos(a) * 2.5, z = base[1] + Math.sin(a) * 2.5;
-    Object.assign(p, { x, z, y: heightAt(x, z), hp: C.PLAYER_MAX_HEALTH, downed: false, dead: false, revive: 0, air: C.AIR_TIME, uw: false, inv: [C.START_WEAPON] });
+    Object.assign(p, { x, z, y: heightAt(x, z), hp: C.PLAYER_MAX_HEALTH, downed: false, dead: false, revive: 0, air: C.AIR_TIME, uw: false, inv: [C.START_WEAPON], armor: 0 });
     this.emitTo(p.id, 'respawn', { x, y: p.y, z });
   }
 
@@ -414,6 +415,16 @@ export class Room {
     p.x = s.p[0]; p.y = s.p[1]; p.z = s.p[2];
     if (Array.isArray(s.gr) && s.gr.length === 2) p.gr = s.gr.map((n) => Math.max(0, Math.min(9, n | 0)));
     p.nvg = !!s.nv;
+    // Schritte: wer laeuft (nicht geduckt/liegend), ist zu hoeren -> Gegner in der Naehe wissen ungefaehr, wo
+    const n = s.n | 0;
+    if (n > 0 && this.time >= (p.noiseT || 0)) {
+      p.noiseT = this.time + C.NOISE.every;
+      const R = n === 2 ? C.NOISE.sprint : C.NOISE.walk;
+      for (const e of this.enemies.values()) {
+        if (e.los || Math.hypot(e.x - p.x, e.z - p.z) > R) continue;
+        if (!e.known || e.known.t < this.time - 1 || e.known.vague) e.known = this.guessPos(p, n === 2 ? 3 : 5);
+      }
+    }
     if (Array.isArray(s.inv)) p.inv = s.inv.filter((i) => Number.isInteger(i) && C.WEAPONS[i]).slice(0, C.WEAPONS.length);
     p.yaw = +s.yaw || 0; p.pitch = +s.pitch || 0;
     p.stance = ['stand', 'crouch', 'prone', 'swim', 'dive', 'climb'].includes(s.st) ? s.st : 'stand';
@@ -494,6 +505,14 @@ export class Room {
   }
 
   /** Waffe weggeworfen: liegt vor dem Spieler (mit ihrer Munition), er selbst hebt sie nicht sofort wieder auf */
+  /** Sturz aus der Hoehe (der Client misst die Aufprallgeschwindigkeit) */
+  onFall(id, d) {
+    const p = this.players.get(id);
+    const v = +d.v;
+    if (!p || p.dead || p.downed || this.state !== 'PLAYING' || !Number.isFinite(v) || v <= C.FALL.safe || v > 60) return;
+    this.damagePlayer(p, ((v - C.FALL.safe) * C.FALL.perMs) / this.difficulty.dmg, p, 'Sturz');
+  }
+
   onDrop(id, d) {
     const p = this.players.get(id);
     const w = d.w;
@@ -632,6 +651,11 @@ export class Room {
       ammo: e.spec.mag ?? 99, reloadT: 0, cover: null, crouch: false, dodge: null, dodgeCd: rnd(1, 3),
       nades: e.boss ? 0 : 1, flank: 0, post: null, postT: 0, postSearch: 0, atPost: false, postWp: null, postWpT: 0,
     });
+    // Persoenlichkeit (Rekrut ... Elite), haeufiger gute Leute auf hoeher Schwierigkeit und in spaeten Wellen
+    const wts = (C.PROFILE_WEIGHTS[this.difficultyName] || C.PROFILE_WEIGHTS.NORMAL).map((w, i) => w * (1 + (i >= 2 ? (this.wave - 1) * 0.12 : 0)));
+    let r = Math.random() * wts.reduce((a, b) => a + b, 0), pi = 0;
+    while (pi < wts.length - 1 && (r -= wts[pi]) > 0) pi++;
+    e.prof = e.boss ? C.ENEMY_PROFILES[3] : C.ENEMY_PROFILES[pi];
     // Manche kommen nicht geradeaus, sondern schraeg von der Seite (Flanke); im Haus fuehrt die Navigation
     if (!e.boss && e.w !== 3 && Math.random() < 0.45) e.flank = pick([-1, 1]) * rnd(0.5, 0.9);
     this.enemies.set(e.id, e);
@@ -727,7 +751,13 @@ export class Room {
   damagePlayer(p, amount, src, cause) {
     if (p.downed || p.dead) return;
     if (p.vehicle) amount *= C.vehicleType(this.vehicles.get(p.vehicle)?.type).occupantDamage;
-    p.hp -= amount * this.difficulty.dmg;
+    let dmg = amount * this.difficulty.dmg;
+    // Schutzweste faengt einen Teil ab (nicht bei Sturz / Ertrinken)
+    if (p.armor > 0 && cause !== 'Sturz' && cause !== 'Ertrinken') {
+      const a = Math.min(p.armor, dmg * C.ARMOR.absorb);
+      p.armor -= a; dmg -= a;
+    }
+    p.hp -= dmg;
     this.emitTo(p.id, 'hurt', { amt: r2(amount), x: r2(src.x), z: r2(src.z) });
     if (p.hp <= 0) {
       p.hp = 0;
@@ -858,6 +888,7 @@ export class Room {
         if (pk.kind === 'nade' && (p.gr?.[0] ?? 0) >= C.GRENADE.max) continue;
         if (pk.kind === 'smoke' && (p.gr?.[1] ?? 0) >= C.SMOKE.max) continue;
         if (pk.kind === 'nvg' && p.nvg) continue;
+        if (pk.kind === 'armor' && (p.armor || 0) >= C.ARMOR.max * 0.95) continue;
         if (pk.kind === 'health') {
           if (p.hp >= C.PLAYER_MAX_HEALTH) continue;
           p.hp = Math.min(C.PLAYER_MAX_HEALTH, p.hp + C.HEALTH_PACK_AMOUNT);
@@ -866,6 +897,7 @@ export class Room {
         if (pk.kind === 'weapon') p.inv = [...new Set([...(p.inv || [C.START_WEAPON]), pk.w])];
         if (pk.kind === 'nade' || pk.kind === 'smoke') { p.gr = [...(p.gr || [0, 0])]; p.gr[pk.kind === 'nade' ? 0 : 1]++; }
         if (pk.kind === 'nvg') p.nvg = true;
+        if (pk.kind === 'armor') p.armor = C.ARMOR.max;
         this.emit('pickupgone', { id: pk.id, by: p.id, kind: pk.kind, w: pk.w, mag: pk.mag, res: pk.res });
         break;
       }
@@ -1165,7 +1197,9 @@ export class Room {
     if (e.dodge && this.time > e.dodge.until) e.dodge = null;
     const stop = inside ? (e.storm ? 1.6 : Math.min(e.spec.stop, 4)) : e.boss && e.blind > 3 ? Math.min(e.spec.stop, 3) : e.spec.stop;
     // ---- eigene Stellung (statt dem Spieler hinterherzulaufen)
-    const ps = !e.boss && (!inside || e.post?.zone) && !(e.storm && e.pzone && e.pzone !== 'out') && C.ENEMY_POSTS[e.spec.name];
+    const ps0 = !e.boss && (!inside || e.post?.zone) && !(e.storm && e.pzone && e.pzone !== 'out') && C.ENEMY_POSTS[e.spec.name];
+    const ak = 1.2 - 0.4 * (e.prof?.aggr ?? 0.5);              // aggressiv -> naeher dran, zaghaft -> weiter weg
+    const ps = ps0 && { ...ps0, min: ps0.min * ak, max: ps0.max * ak };
     if (!ps) { e.post = null; e.atPost = false; }
     else {
       // Haltezeit laeuft erst richtig, wenn er dort ist (sonst gibt er den Weg ins Haus unterwegs auf);
@@ -1216,7 +1250,7 @@ export class Room {
         else {
           e.peekT = (e.peekT ?? rnd(0.5, 2)) - dt;
           if (e.peeking) {
-            if (e.justShot || e.peekT <= 0) { e.peeking = false; e.peekT = rnd(1.6, 3.6) * (e.w === 3 ? 1.4 : 1); }
+            if (e.justShot || e.peekT <= 0) { e.peeking = false; e.peekT = rnd(1.6, 3.6) * (e.w === 3 ? 1.4 : 1) * (1.3 - 0.6 * (e.prof?.aggr ?? 0.5)); }
           } else if (e.peekT <= 0) { e.peeking = true; e.peekT = 2.6 + this.difficulty.react; }
           e.hiding = !e.peeking;
         }
@@ -1250,7 +1284,7 @@ export class Room {
           else {
             e.peekT = (e.peekT ?? rnd(0.5, 2)) - dt;
             if (e.peeking) {
-              if (e.justShot || e.peekT <= 0) { e.peeking = false; e.peekT = rnd(1.4, 3.4) * (e.w === 3 ? 1.4 : 1); }
+              if (e.justShot || e.peekT <= 0) { e.peeking = false; e.peekT = rnd(1.4, 3.4) * (e.w === 3 ? 1.4 : 1) * (1.3 - 0.6 * (e.prof?.aggr ?? 0.5)); }
             } else if (e.peekT <= 0) { e.peeking = true; e.peekT = 2.4 + this.difficulty.react; }
             e.hiding = !e.peeking;
           }
@@ -1341,14 +1375,14 @@ export class Room {
       e.losTimer = rnd(0.15, 0.25);
       // Gerade erst entdeckt (z. B. Spieler kommt um die Ecke): erst reagieren, dann schiessen.
       // Vorher lief der Schuss-Timer hinter der Deckung weiter -> sofortiger Treffer beim Hervorschauen
-      if (e.los && !had) e.shootTimer = Math.max(e.shootTimer, this.difficulty.react * rnd(0.8, 1.25));
+      if (e.los && !had) e.shootTimer = Math.max(e.shootTimer, this.difficulty.react * (e.prof?.react ?? 1) * rnd(0.8, 1.25));
     }
     const vis = this.enemyVisibility();
     // sieht ihn -> ruft es den Kameraden in der Naehe zu (etwas ungenau)
     if (e.los && this.time > (e.shareT || 0)) {
       e.shareT = this.time + 1.5;
       for (const o of this.enemies.values()) {
-        if (o === e || o.los || Math.hypot(o.x - e.x, o.z - e.z) > I.share) continue;
+        if (o === e || o.los || Math.hypot(o.x - e.x, o.z - e.z) > I.share * (e.prof?.team ?? 1)) continue;
         if (!o.known || o.known.t < this.time - 1) o.known = this.guessPos(p, I.shareErr);
       }
     }
@@ -1396,7 +1430,7 @@ export class Room {
 
   enemyShoot(e, p, dist) {
     const spec = e.spec;
-    let acc = spec.accuracy * this.difficulty.acc * (1 - (0.3 * dist) / Math.max(1, spec.range));
+    let acc = spec.accuracy * this.difficulty.acc * (e.prof?.skill ?? 1) * (1 - (0.3 * dist) / Math.max(1, spec.range));
     if (p.sprint) acc *= 0.65;
     if (p.stance === 'prone') acc *= 0.8;
     // Nebel/Regen/Nacht: schlechter zielen
@@ -1427,7 +1461,7 @@ export class Room {
     const players = [...this.players.values()].map((p) => [
       p.id, r2(p.x), r2(p.y), r2(p.z), r2(p.yaw), r2(p.pitch), p.stance, p.weapon,
       Math.ceil(p.hp), p.downed ? 1 : 0, p.dead ? 1 : 0, r2(p.revive / C.REVIVE_TIME), p.sprint ? 1 : 0,
-      p.score, p.kills, p.combo, r2(Math.max(0, p.downedT)),
+      p.score, p.kills, p.combo, r2(Math.max(0, p.downedT)), Math.ceil(p.armor || 0),
     ]);
     const enemies = [];
     for (const e of this.enemies.values()) {

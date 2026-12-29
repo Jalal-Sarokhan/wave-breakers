@@ -155,10 +155,11 @@ label.sens input { grid-column: 1 / -1; width: 100%; accent-color: var(--accent)
 #bottom-left .bar { flex: 1; height: 12px; }
 #hp-fill { background: linear-gradient(90deg, #e0453a, #ff7a5a); }
 #st-fill { background: linear-gradient(90deg, #3fa9f5, #8fd3ff); }
+#ar-fill { background: linear-gradient(90deg, #7d8fa6, #c3d0e0); }
 #air-fill { background: linear-gradient(90deg, #d8f4ff, #ffffff); height: 100%; }
 #air-row.low #air-fill { background: #ff4b3e; animation: airblink 0.5s infinite alternate; }
 @keyframes airblink { to { opacity: 0.35; } }
-#hp-num { width: 32px; text-align: right; }
+#hp-num, #ar-num { width: 32px; text-align: right; }
 #stance { color: var(--muted); font-size: 13px; }
 
 #bottom-right { position: absolute; right: 16px; bottom: 16px; text-align: right; }

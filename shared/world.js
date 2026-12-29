@@ -595,7 +595,7 @@ function buildLootSpots(layout) {
   const rng = mulberry32(C.WORLD_SEED * 7 + 13);
   const spots = [];
   const pickKind = (table) => { let r = rng() * table.reduce((s, t) => s + t[1], 0); for (const [k, w] of table) if ((r -= w) <= 0) return k; return table[0][0]; };
-  const inside = [['health', 35], ['ammo', 30], ['nade', 20], ['smoke', 15]];
+  const inside = [['health', 30], ['ammo', 27], ['nade', 17], ['smoke', 13], ['armor', 13]];
   let nvgHouse = false;
   for (const n of layout.nav) {
     const door = n.portals.find((p) => p.door);

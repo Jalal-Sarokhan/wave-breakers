@@ -32,6 +32,13 @@ export class HUD {
     $('air-fill').style.width = `${(100 * a) / C.AIR_TIME}%`;
     row.classList.toggle('low', a < 6);
   }
+  setArmor(a) {
+    const row = $('ar-row');
+    if (!row) return;
+    row.style.display = a > 0 ? '' : 'none';
+    $('ar-fill').style.width = `${Math.min(100, (100 * a) / C.ARMOR.max)}%`;
+    $('ar-num').textContent = Math.ceil(a);
+  }
   setStamina(s) { $('st-fill').style.width = `${(100 * s) / C.STAMINA_MAX}%`; }
   /** Haltung; mode (Fahrzeug, Schwimmen, Leiter) hat Vorrang vor stehen/geduckt/liegend. */
   setStance(st, sprint, mode = null) {

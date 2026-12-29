@@ -295,6 +295,7 @@ export class LocalPlayer {
     this.pos.y += this.velY * dt;
     if (this.pos.y <= g) {
       if (!this.onGround && this.velY < -6) audio.play('land', 0.4);
+      if (!this.onGround && -this.velY > C.FALL.safe && !this.swimming) this.fallImpact = -this.velY;   // main meldet es dem Host
       if (!this.onGround && this.velY < -2.5) this.dipV -= Math.min(2.2, -this.velY * 0.22);   // Einfedern
       this.pos.y = g;
       this.velY = 0;

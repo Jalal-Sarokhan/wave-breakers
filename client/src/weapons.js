@@ -361,7 +361,8 @@ export class Weapons {
       if (best) {
         const localH = (hitPoint.y - best.y) / best.scale;
         const isHead = localH >= headH(best), isLeg = localH < (best.crouch ? 0.45 : C.ENEMY_LEG_HEIGHT);
-        g.net.emit('hit', { e: best.id, dmg: spec.damage, head: isHead, leg: isLeg, w: netW });
+        const fo = this.mounted ? 1 : C.falloff(spec, muzzle.distanceTo(hitPoint));            // weiter weg = weniger Schaden
+        g.net.emit('hit', { e: best.id, dmg: spec.damage * fo, head: isHead, leg: isLeg, w: netW });
         best.model.hitFlash();
         particles(hitPoint, 0xb81c1c, 6, 3.5, 0.07);
         anyHit = true;
