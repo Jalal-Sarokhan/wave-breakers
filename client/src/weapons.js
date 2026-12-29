@@ -9,6 +9,12 @@ import { assets } from './assets.js';
 import { makeGun } from './guns.js';
 
 /** Strahl gegen einen stehenden Zylinder (Gegner-Trefferzone). Gibt Abstand oder Infinity. */
+/** Ab dieser Hoehe (lokal) ist es ein Kopftreffer - geduckt sitzt der Kopf tiefer */
+const headH = (e) => (e.crouch ? C.ENEMY_HEAD_HEIGHT - 0.5 : C.ENEMY_HEAD_HEIGHT);
+
+/** Geduckt/liegend springt die Waffe weniger (wie in klassischen Taktik-Shootern). */
+const crouchKick = (p) => (p.stance === 'prone' ? 0.6 : p.stance === 'crouch' ? 0.8 : 1);
+
 /** Flaechennormale an einem Treffpunkt (Hindernis aus world.js oder - ohne o - der Boden). */
 function surfaceNormal(o, p, d) {
   if (!o) return new THREE.Vector3(0, 1, 0);
@@ -26,7 +32,7 @@ function surfaceNormal(o, p, d) {
 
 function rayEnemy(o, d, e) {
   const s = e.scale;
-  const r = 0.42 * s, y0 = e.y, y1 = e.y + C.ENEMY_HEIGHT * s;
+  const r = 0.42 * s, y0 = e.y, y1 = e.y + (e.crouch ? 1.3 : C.ENEMY_HEIGHT) * s;      // geduckt deutlich kleiner
   const px = o.x - e.x, pz = o.z - e.z;
   const a = d.x * d.x + d.z * d.z;
   if (a < 1e-9) return Infinity;
@@ -170,6 +176,7 @@ export class Weapons {
     this.aim += ((aiming && canAct && this.reloading <= 0 && !this.spec.melee ? 1 : 0) - this.aim) * Math.min(1, dt * 12);
     this.slash = Math.max(0, (this.slash || 0) - dt / 0.34);
     if (this.cooldown < -0.05) this.bloom = Math.max(0, (this.bloom || 0) - dt * 6);   // Feuerpause -> wieder genau
+    if (this.cooldown < -0.2) this.sprayN = 0;                                         // neue Salve beginnt mit dem Muster von vorn
     this.kick = Math.max(0, this.kick - dt * 8);
     this.switchAnim = Math.max(0, this.switchAnim - dt * 4);
     if (this.reloading > 0) {
@@ -199,7 +206,7 @@ export class Weapons {
       for (const e of g.enemies.values()) {
         if (e.dying) continue;
         const t = rayEnemy(origin, d, e);
-        if (t < bestT) { bestT = t; best = e; head = (origin.y + d.y * t - e.y) / e.scale >= C.ENEMY_HEAD_HEIGHT; }
+        if (t < bestT) { bestT = t; best = e; head = (origin.y + d.y * t - e.y) / e.scale >= headH(e); }
       }
     }
     if (best) {
@@ -234,7 +241,13 @@ export class Weapons {
     this.cooldown = spec.fireRate;
     this.shotRecently = true;
     this.kick = 1;
-    g.player.recoil += THREE.MathUtils.degToRad(spec.recoil) * (1 - 0.4 * this.aim);
+    // Rueckstoss-Muster (immer gleich -> lernbar): die ersten Schuesse steigen gerade nach oben,
+    // ab dem 4. Schuss pendelt die Salve seitlich (erst nach rechts, dann nach links), der Anstieg flacht ab
+    const n = this.sprayN = (this.sprayN || 0) + 1;
+    const kick = THREE.MathUtils.degToRad(spec.recoil) * (1 - 0.4 * this.aim) * (crouchKick(g.player));
+    g.player.recoil += kick * (n <= 3 ? 1 : n <= 8 ? 0.65 : 0.45);
+    if (spec.auto && n >= 4) g.player.recoilYaw = (g.player.recoilYaw || 0) - kick * 0.8 * Math.sin((n - 4) * 0.45 + 0.6);
+    g.player.recoilHold = spec.fireRate + 0.12;
     audio.play(spec.sound, 0.55);
 
     const cam = g.camera;
@@ -318,8 +331,8 @@ export class Weapons {
       tracer(muzzle, hitPoint, 0xffd27a, spec.scope ? 0.05 : 0.03, spec.scope ? 0.16 : 0.07);
       if (best) {
         const localH = (hitPoint.y - best.y) / best.scale;
-        const isHead = localH >= C.ENEMY_HEAD_HEIGHT;
-        g.net.emit('hit', { e: best.id, dmg: spec.damage, head: isHead, w: netW });
+        const isHead = localH >= headH(best), isLeg = localH < (best.crouch ? 0.45 : C.ENEMY_LEG_HEIGHT);
+        g.net.emit('hit', { e: best.id, dmg: spec.damage, head: isHead, leg: isLeg, w: netW });
         best.model.hitFlash();
         particles(hitPoint, 0xb81c1c, 6, 3.5, 0.07);
         anyHit = true;

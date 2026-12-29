@@ -60,8 +60,12 @@ export const ENEMY_SPEED = 2.6;
 export const ENEMY_DAMAGE = 12;
 export const ENEMY_ATTACK_RANGE = 2.2;
 export const ENEMY_ATTACK_COOLDOWN = 1.0;
+// Gegner-Granaten: wer den Spieler laenger nicht sieht (er versteckt sich), wirft eine
+export const ENEMY_NADE = { minBlind: 2.5, minDist: 7, maxDist: 24, chance: 0.3, roomCooldown: 9, playerDamage: 42 };
 export const ENEMY_SCORE = 10;
 export const HEADSHOT_MULTIPLIER = 2;
+export const LEG_MULTIPLIER = 0.75;     // Treffer in die Beine machen weniger Schaden
+export const ENEMY_LEG_HEIGHT = 0.9;     // bis zu dieser Hoehe (lokal) = Beintreffer
 export const HEADSHOT_BONUS = 5;
 export const COMBO_WINDOW = 3.5;
 export const COMBO_MAX = 5;
@@ -103,15 +107,16 @@ export const KNIFE = WEAPONS.findIndex((w) => w.melee);
 
 // ---------- Gegner-Waffen (Uniformfarbe = Waffentyp) ----------
 export const ENEMY_WEAPONS = [
-  { name: 'GEWEHR', damage: 8, range: 26, interval: 2.6, accuracy: 0.5, stop: 13,
+  // mag/reload: Magazin + Nachladezeit (zum Nachladen suchen sie Deckung), crouch: geduckt schiessen auf Distanz
+  { name: 'GEWEHR', damage: 8, range: 26, interval: 2.6, accuracy: 0.5, stop: 13, mag: 5, reload: 2.4, crouch: true,
     gun: 0x19191e, gunLen: 0.75, tracer: 0xffc850, body: 0xb42d2d },
-  { name: 'SMG', damage: 4, range: 18, interval: 1.1, accuracy: 0.45, stop: 9,
+  { name: 'SMG', damage: 4, range: 18, interval: 1.1, accuracy: 0.45, stop: 9, mag: 10, reload: 2.2,
     gun: 0x28373c, gunLen: 0.6, tracer: 0xffeb82, body: 0xc86e28 },
-  { name: 'SCHROTFLINTE', damage: 15, range: 12, interval: 2.0, accuracy: 0.65, stop: 6,
+  { name: 'SCHROTFLINTE', damage: 15, range: 12, interval: 2.0, accuracy: 0.65, stop: 6, mag: 4, reload: 2.6,
     gun: 0x4b3423, gunLen: 0.55, tracer: 0xffa03c, body: 0x824628, pellets: 5 },
-  { name: 'SCHARFSCHÜTZE', damage: 26, range: 60, interval: 3.6, accuracy: 0.7, stop: 40,
+  { name: 'SCHARFSCHÜTZE', damage: 26, range: 60, interval: 3.6, accuracy: 0.7, stop: 40, mag: 3, reload: 2.8, crouch: true,
     gun: 0x1e2a1e, gunLen: 1.1, tracer: 0x82dcff, body: 0x3c5f37 },
-  { name: 'RAKETE', damage: 22, range: 32, interval: 3.9, accuracy: 0.42, stop: 20,
+  { name: 'RAKETE', damage: 22, range: 32, interval: 3.9, accuracy: 0.42, stop: 20, mag: 1, reload: 2.5,
     gun: 0x3c3c1e, gunLen: 0.9, tracer: 0xff7828, body: 0x464650, explosive: true },
 ];
 

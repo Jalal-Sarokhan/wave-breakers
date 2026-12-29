@@ -366,12 +366,13 @@ net.on('snap', (s) => {
 
   const seenE = new Set();
   for (const a of s.enemies) {
-    const [id, x, y, z, yaw, hp, moving, w, maxHp, scale, aim] = a;
+    const [id, x, y, z, yaw, hp, moving, w, maxHp, scale, aim, flags] = a;
     seenE.add(id);
     let e = game.enemies.get(id);
     if (!e) e = addEnemy(id, x, y, z, w, maxHp, scale);
     Object.assign(e.target, { x, y, z, yaw });
     e.hp = hp; e.moving = moving === 1; e.vaulting = moving === 2; e.aim = aim;
+    e.crouch = !!(flags & 1); e.reloading = !!(flags & 2);          // geduckt / laedt nach (in Deckung)
     e.hpBar.set(hp / maxHp);
   }
   for (const [id, e] of game.enemies) if (!seenE.has(id)) { scene.remove(e.model.root); game.enemies.delete(id); }
@@ -403,6 +404,23 @@ net.on('snap', (s) => {
   for (const id of [...game.pickups.keys()]) if (!seenK.has(id)) removePickup(id);
 });
 
+// ---- Killfeed-Symbole (Waffenbild bzw. kleines SVG fuer Granate/Explosion/Fahrzeug, Kopfschuss)
+const svgIcon = (body, w = 26) => `<svg class="kf-ic" viewBox="0 0 ${w} 16" width="${w * 1.2}" height="19" aria-hidden="true">${body}</svg>`;
+const HEADSHOT_ICON = svgIcon('<circle cx="8" cy="7" r="5.2" fill="none" stroke="#ff5a4a" stroke-width="1.8"/><path d="M8 0v4M8 10v4M1 7h4M11 7h4" stroke="#ff5a4a" stroke-width="1.6"/>', 16);
+const KILL_ICONS = {
+  nade: svgIcon('<circle cx="11" cy="9.5" r="5.5" fill="#e8e8e8"/><rect x="9" y="1.5" width="5" height="3" fill="#e8e8e8"/><path d="M14 3h5v2h-5z" fill="#e8e8e8"/>'),
+  boom: svgIcon('<path d="M13 1l2 5 5-2-2 5 5 2-5 2 2 5-5-2-2 5-2-5-5 2 2-5-5-2 5-2-2-5 5 2z" fill="#ffb22e"/>'),
+  veh: svgIcon('<path d="M3 10l3-5h12l4 5v3H3z" fill="#e8e8e8"/><circle cx="8" cy="13" r="2.4" fill="#e8e8e8"/><circle cx="18" cy="13" r="2.4" fill="#e8e8e8"/>'),
+  mg: '<b class="kf-ic kf-txt">MG</b>',
+};
+function killIcon(how) {
+  if (KILL_ICONS[how]) return KILL_ICONS[how];
+  const w = C.WEAPONS[how];
+  if (!w) return KILL_ICONS.boom;
+  // Bild als Hintergrund mit Zoom: die Symbole haben viel leeren Rand, sonst wirkt die Waffe wie ein Strich
+  return `<i class="kf-ic kf-wep" title="${esc(w.name)}" style="background-image:url(${import.meta.env.BASE_URL}img/${w.image}.${w.melee ? 'svg' : 'png'})"></i>`;
+}
+
 net.on('ekill', (k) => {
   const e = game.enemies.get(k.e);
   if (e) {
@@ -423,8 +441,10 @@ net.on('ekill', (k) => {
     hud.notify(msg, 1.2);
   }
   const who = game.room?.players.find((p) => p.id === k.by);
-  hud.feed(`<span style="color:${who ? hex(who.color) : '#fff'}">${esc(k.byName)}</span> ` +
-    `${k.boss ? `besiegt den <b style="color:#ff50c8">${esc(k.name)}</b>` : `erledigt einen Soldaten${k.head ? ' (Kopfschuss)' : ''}`}`);
+  // Killfeed wie in Taktik-Shootern: Schuetze  [Waffe] [Kopfschuss]  Opfer
+  hud.feed(`<span style="color:${who ? hex(who.color) : '#fff'}">${esc(k.byName)}</span>` +
+    `${killIcon(k.how)}${k.head ? HEADSHOT_ICON : ''}` +
+    `${k.boss ? `<b style="color:#ff50c8">${esc(k.name)}</b>` : '<span class="kf-victim">Soldat</span>'}`);
   if (k.boss) audio.setMusic('music_battle', 2);
 });
 
@@ -464,6 +484,7 @@ net.on('hurt', ({ amt, x, z }) => {
   const rel = -(ang - Math.atan2(-Math.sin(player.yaw), -Math.cos(player.yaw)));
   // Ertrinken o. Ae.: Quelle ist man selbst -> nur roter Rand, kein Richtungspfeil (zeigte sonst irgendwohin)
   hud.damage(Math.hypot(x - player.pos.x, z - player.pos.z) > 0.8 ? rel : null);
+  if (Math.hypot(x - player.pos.x, z - player.pos.z) > 0.8) player.tagT = 0.4;      // Treffer bremst kurz aus
   audio.play('hurt', Math.min(0.9, 0.4 + amt / 30));
 });
 
@@ -482,7 +503,14 @@ net.on('pshot', ({ id, w, o, e }) => {
     rocket(from, new THREE.Vector3(...e[0]), () => {});
   }
 });
-net.on('nade', ({ o, v }) => grenades.spawn(new THREE.Vector3(...o), new THREE.Vector3(...v), false));
+net.on('nade', ({ o, v, enemy, at }) => {
+  grenades.spawn(new THREE.Vector3(...o), new THREE.Vector3(...v), false);
+  // Gegner-Granate landet in der Naehe: deutlich warnen (sonst merkt man sie erst beim Knall)
+  if (enemy && Array.isArray(at) && game.state === 'PLAYING' && Math.hypot(at[0] - player.pos.x, at[1] - player.pos.z) < 11) {
+    hud.notify('⚠ GRANATE! WEG HIER!', 1.8);
+    audio.play('empty', 0.7, 0);
+  }
+});
 net.on('boom', ({ x, y, z, kind }) => {
   const p = new THREE.Vector3(x, y, z);
   if (kind === 'nade') { grenades.boom(p, y < C.WATER_LEVEL + 0.1 && heightAt(x, z) < C.WATER_LEVEL); return; }
@@ -991,7 +1019,8 @@ function updateEnemies(dt) {
     e.model.root.position.set(e.x, e.y, e.z);
     e.model.root.rotation.y = e.yaw;
     const mvA = sp > 0.3 ? Math.atan2(e.x - px, e.z - pz) - e.yaw : 0;
-    e.model.animate(dt, e.moving ? Math.max(sp, 1.5) : sp, e.aim, e.vaulting ? 'crouch' : 'stand', false, mvA);
+    e.model.setLowered?.(e.reloading);                                    // beim Nachladen Waffe gesenkt
+    e.model.animate(dt, e.moving ? Math.max(sp, 1.5) : sp, e.aim, e.vaulting || e.crouch ? 'crouch' : 'stand', false, mvA);
     // Schritte naher Gegner hoeren
     if (e.moving) {
       e.stepT -= dt;

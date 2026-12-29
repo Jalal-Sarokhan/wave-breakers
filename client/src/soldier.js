@@ -375,7 +375,7 @@ export function makeRealSoldier(opts = {}) {
       // ("low ready"); stehen bleiben oder schiessen -> Waffe hoch.
       if (!dead && !sit && !swim && !climb && !holding) {
         state.raiseT = Math.max(0, state.raiseT - dt);
-        const wantUp = run > 0.5 ? 0 : state.raiseT > 0 || state.speed < 0.6 ? 1 : 0;
+        const wantUp = run > 0.5 || state.lowered ? 0 : state.raiseT > 0 || state.speed < 0.6 ? 1 : 0;
         state.up += (wantUp - state.up) * Math.min(1, dt * (wantUp > state.up ? 8 : 2.5));
         const up = state.up, low = (1 - up) * (1 - run);
         char.updateMatrixWorld(true);
@@ -508,6 +508,8 @@ export function makeRealSoldier(opts = {}) {
       }
     },
     shootFlash(color = 0xffdc64) { flash.material.color.setHex(color); state.muzzle = 0.08; state.raiseT = 3; },
+    /** Waffe gesenkt halten (z. B. waehrend des Nachladens) */
+    setLowered(v) { state.lowered = !!v; },
     /** Waffe in den Anschlag nehmen (z. B. beim Zielen), fuer t Sekunden */
     raise(t = 0.5) { state.raiseT = Math.max(state.raiseT, t); },
     hitFlash() { state.flash = 0.15; state.flinch = 1; },

@@ -127,6 +127,18 @@ export class LocalPlayer {
     }
   }
 
+  /**
+   * Rueckstoss klingt ab - aber erst nach dem Loslassen schnell. Waehrend einer Salve bleibt er fast
+   * stehen (vorher war er zwischen zwei Schuessen schon wieder weg -> Dauerfeuer stieg nie an).
+   */
+  decayRecoil(dt) {
+    this.recoilHold = Math.max(0, (this.recoilHold || 0) - dt);
+    const k = this.recoilHold > 0 ? 0.015 : 2.2;
+    this.recoil = Math.max(0, this.recoil - dt * (k + this.recoil * (this.recoilHold > 0 ? 0.3 : 5)));
+    const y = this.recoilYaw || 0;
+    this.recoilYaw = Math.sign(y) * Math.max(0, Math.abs(y) - dt * (this.recoilHold > 0 ? 0.02 : 1.6 + Math.abs(y) * 5));
+  }
+
   forward() {
     return new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
   }
@@ -134,7 +146,7 @@ export class LocalPlayer {
   update(dt, canMove) {
     if (this.inVehicle) {
       // sitzt im Jeep: Position kommt vom Fahrzeug
-      this.recoil = Math.max(0, this.recoil - dt * (2.2 + this.recoil * 5));
+      this.decayRecoil(dt);
       this.stamina = Math.min(C.STAMINA_MAX, this.stamina + C.STAMINA_REGEN * dt);
       this.vel.set(0, 0); this.moving = false; this.speedNow = 0; this.sprinting = false;
       this.stance = 'crouch'; this.eye = this.gunnerEye || C.PLAYER_EYE.crouch; this.onGround = true; this.velY = 0;
@@ -211,6 +223,9 @@ export class LocalPlayer {
       this.stamina = Math.min(C.STAMINA_MAX, this.stamina + C.STAMINA_REGEN * dt);
     }
     let speed = C.PLAYER_SPEED * C.STANCE_SPEED[this.stance] * (this.sprinting ? C.PLAYER_SPRINT_FACTOR : 1) * (this.weaponSpeed || 1);
+    // getroffen: kurz ausgebremst (man kann nicht einfach durch Feuer hindurchsprinten)
+    this.tagT = Math.max(0, (this.tagT || 0) - dt);
+    if (this.tagT > 0) speed *= 0.55 + 0.45 * (1 - this.tagT / 0.4);
     if (this.swimming) speed = this.sprinting ? 3.4 : 2.3;       // Kraulen ist langsamer
     if (this.aiming) speed *= 0.6;
     // Rueckwaerts und seitwaerts ist man langsamer als vorwaerts
@@ -269,7 +284,7 @@ export class LocalPlayer {
         if (ph !== this.lastStepPhase) { this.lastStepPhase = ph; if (!this.underwater) audio.play('land', 0.12, 0.08); }
       }
       this.sprinting = this.sprinting && this.moving;
-      this.recoil = Math.max(0, this.recoil - dt * (2.2 + this.recoil * 5));
+      this.decayRecoil(dt);
       this.eye += (C.PLAYER_EYE.stand - this.eye) * Math.min(1, dt * 10);
       this.dip = Math.sin(this.time * 1.7) * 0.04;
       return;
@@ -307,7 +322,7 @@ export class LocalPlayer {
     const sd = Math.min(1, dt * 7);
     this.swayX -= this.swayX * sd; this.swayY -= this.swayY * sd;
 
-    this.recoil = Math.max(0, this.recoil - dt * (2.2 + this.recoil * 5));
+    this.decayRecoil(dt);
     this.eye += (C.PLAYER_EYE[this.stance] - this.eye) * Math.min(1, dt * 10);
   }
 
@@ -327,7 +342,7 @@ export class LocalPlayer {
     const bp = Math.sin(this.time * 1.25) * 0.0022 * breath, by = Math.sin(this.time * 0.8 + 1) * 0.0018 * breath;
     const roll = this.roll + Math.sin(this.bob * 0.5) * 0.004 * k;
     cam.rotation.order = 'YXZ';
-    cam.rotation.set(this.pitch + this.recoil + bp, this.yaw + by, mode === 'downed' ? 0.25 : roll);
+    cam.rotation.set(this.pitch + this.recoil + bp, this.yaw + (this.recoilYaw || 0) + by, mode === 'downed' ? 0.25 : roll);
     if (this.view === 'third' && mode === 'normal') {
       const back = new THREE.Vector3(0.7, 0.35, 3.2).applyEuler(cam.rotation);
       const L = back.length();

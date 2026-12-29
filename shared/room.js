@@ -3,7 +3,7 @@
 // Leben und Punkte -> alle sehen dasselbe.
 // send(to, except, ev, data): to = Spieler-ID oder null (= alle), except = auszulassende ID.
 import * as C from './config.js';
-import { heightAt, groundAt, rayObstacles, lineOfSight, resolveCircle, zoneOf, navStep, rayWindows, windowById } from './world.js';
+import { heightAt, groundAt, rayObstacles, lineOfSight, resolveCircle, zoneOf, navStep, rayWindows, windowById, nearby } from './world.js';
 
 const rnd = (a, b) => a + Math.random() * (b - a);
 const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
@@ -74,6 +74,7 @@ export class Room {
     this.teamScore = 0;
     this.time = 0;
     this.lastCount = null;
+    this.nadeCd = 0;
     // zerstoerte Baeume/Kisten/Faesser wieder aufstellen
     this.broken = new Set();
     this.glass = new Set();
@@ -128,7 +129,7 @@ export class Room {
     if (o.brk === 'barrel') {
       const B = C.BARREL_BLAST, y = heightAt(o.x, o.z) + 0.6;
       this.emit('boom', { x: r2(o.x), y: r2(y), z: r2(o.z) });
-      for (const e of this.enemies.values()) {
+      if (by) for (const e of this.enemies.values()) {
         if (e.dying) continue;
         const dd = Math.hypot(e.x - o.x, e.y + e.scale - y, e.z - o.z);
         if (dd < B.radius + 0.5 * e.scale) this.damageEnemy(e, B.damage * Math.max(0.35, 1 - dd / B.radius), by, false);
@@ -290,8 +291,8 @@ export class Room {
         if (e.dying || Math.abs(e.y - v.y) > 2) continue;
         const [lx, lz] = this.vehicleLocal(v, e.x, e.z);
         if (Math.abs(lx) < V.halfW + 0.45 * e.scale && Math.abs(lz) < V.halfL + 0.5 * e.scale) {
-          if (!e.boss) this.damageEnemy(e, 999, driver, false);                  // ueberfahren
-          else { this.damageEnemy(e, 4 * dt * Math.abs(v.speed), driver, false); v.speed *= 0.5; }
+          if (!e.boss) this.damageEnemy(e, 999, driver, false, 'veh');                  // ueberfahren
+          else { this.damageEnemy(e, 4 * dt * Math.abs(v.speed), driver, false, 'veh'); v.speed *= 0.5; }
         }
       }
     }
@@ -426,10 +427,10 @@ export class Room {
     }
     // Messer nur aus der Naehe (Spielerposition ist hoechstens ein paar Zehntel veraltet)
     if (spec.melee && Math.hypot(e.x - p.x, e.z - p.z) > spec.range + 1.5) return;
-    const head = !!h.head;
-    const dmg = Math.min(Number(h.dmg) || 0, spec.damage) * (head ? C.HEADSHOT_MULTIPLIER : 1);
+    const head = !!h.head, leg = !head && !!h.leg;
+    const dmg = Math.min(Number(h.dmg) || 0, spec.damage) * (head ? C.HEADSHOT_MULTIPLIER : leg ? C.LEG_MULTIPLIER : 1);
     p.hits++;
-    this.damageEnemy(e, dmg, p, head);
+    this.damageEnemy(e, dmg, p, head, h.w === 'mg' ? 'mg' : h.w | 0);
   }
 
   onNade(id, d) {
@@ -459,7 +460,7 @@ export class Room {
       if (d > spec.splash + 0.5 * e.scale) continue;
       const dmg = spec.damage * Math.max(0.35, 1 - d / spec.splash);
       any = true;
-      this.damageEnemy(e, dmg, p, false);
+      this.damageEnemy(e, dmg, p, false, nade ? 'nade' : C.WEAPONS.findIndex((w) => w.splash > 0));
     }
     if (any) p.hits++;
     this.blastObjects(b.x, b.y, b.z, spec.splash * 0.8, p);       // Rakete zerlegt Kisten, Faesser, Baeume
@@ -558,12 +559,17 @@ export class Room {
       // Haeuser stuermen: MP + Schrotflinte immer, Scharfschuetzen nie, sonst meistens (Boss passt nicht durch Tueren)
       storm: !e.boss && (e.w === 1 || e.w === 2 || (e.w !== 3 && Math.random() < 0.65)),
       zone: 'out', lastZone: 'out', wp: null, committed: null, navTimer: Math.random() * 0.3, vx: 0, vz: 0,
+      ammo: e.spec.mag ?? 99, reloadT: 0, cover: null, crouch: false, dodge: null, dodgeCd: rnd(1, 3),
+      nades: e.boss ? 0 : 1, flank: 0,
     });
+    // Manche kommen nicht geradeaus, sondern schraeg von der Seite (Flanke); im Haus fuehrt die Navigation
+    if (!e.boss && e.w !== 3 && Math.random() < 0.45) e.flank = pick([-1, 1]) * rnd(0.5, 0.9);
     this.enemies.set(e.id, e);
     return e;
   }
 
-  damageEnemy(e, dmg, p, head) {
+  /** how = womit (Waffen-Index, 'mg', 'nade', 'boom', 'veh') -> Symbol im Killfeed */
+  damageEnemy(e, dmg, p, head, how = 'boom') {
     e.hp -= dmg;
     if (e.hp > 0) return;
     e.dying = true;
@@ -579,7 +585,7 @@ export class Room {
     this.teamScore += pts;
     if (!p.downed && !p.dead) p.hp = Math.min(C.PLAYER_MAX_HEALTH, p.hp + C.PLAYER_MAX_HEALTH * C.HEAL_PER_KILL_FRACTION);
     this.emit('ekill', { e: e.id, by: p.id, byName: p.name, head, pts, combo: p.combo, boss: e.boss, name: e.name,
-      score: this.teamScore });
+      score: this.teamScore, how });
     this.dropLoot(e);
     if (this.enemies.size === 0 && this.spawnQueue === 0) {
       const last = this.wave >= C.WIN_WAVE;
@@ -673,6 +679,7 @@ export class Room {
       }
     }
 
+    this.nadeCd = Math.max(0, (this.nadeCd || 0) - dt);
     this.updateSky(dt);
     this.updateVehicles(dt);
     for (const e of this.enemies.values()) this.updateEnemy(e, dt);
@@ -758,6 +765,69 @@ export class Room {
       if (d < bd) { bd = d; best = p; }
     }
     return best;
+  }
+
+  /**
+   * Deckung zum Nachladen: hinter einem Felsen / dicken Baum / einer Kiste oder Wand in der Naehe, auf der
+   * dem Spieler abgewandten Seite und ohne Sicht auf ihn. Gibt {x, z} oder null.
+   */
+  findCover(e, p) {
+    let best = null, bd = 12;
+    const eyeY = p.y + C.PLAYER_EYE[p.stance] - 0.1;
+    for (const i of nearby(this.layout, e.x, e.z, 10)) {
+      const o = this.layout.obstacles[i];
+      if (o.dead) continue;
+      const dx = o.x - p.x, dz = o.z - p.z, L = Math.hypot(dx, dz);
+      if (L < 3) continue;
+      const ux = dx / L, uz = dz / L;
+      let r;
+      if (o.t === 'sph') { if (o.r < 0.8) continue; r = o.r; }
+      else if (o.t === 'cyl') { if (o.r < 0.33) continue; r = o.r; }
+      else {
+        const g = heightAt(o.x, o.z);
+        if (o.h < 1.0 || o.y0 > g + 0.4 || o.y0 + o.h < g + 1.1) continue;            // zu niedrig / schwebt (Fenster, Decke)
+        const cs = Math.cos(o.rot || 0), sn = Math.sin(o.rot || 0);
+        r = Math.abs(ux * cs + uz * sn) * o.hw + Math.abs(-ux * sn + uz * cs) * o.hd;
+      }
+      const cx = o.x + ux * (r + 0.75), cz = o.z + uz * (r + 0.75);
+      const d = Math.hypot(cx - e.x, cz - e.z);
+      if (d >= bd) continue;
+      const h = heightAt(cx, cz);
+      if (h <= 0.3 || zoneOf(this.layout, cx, h, cz) !== 'out') continue;
+      const [rx, rz] = resolveCircle(this.layout, cx, cz, 0.4, h + 0.1);
+      if (Math.hypot(rx - cx, rz - cz) > 0.3) continue;
+      if (lineOfSight(this.layout, rx, h + 1.0, rz, p.x, eyeY, p.z)) continue;            // geduckt dahinter: unsichtbar?
+      bd = d; best = { x: rx, z: rz };
+    }
+    return best;
+  }
+
+  /** Granate auf den versteckten Spieler: Flugbahn zum Ziel (mit etwas Streuung), Explosion nach der Zuendzeit */
+  enemyNade(e, p) {
+    const N = C.ENEMY_NADE;
+    const a = Math.random() * Math.PI * 2, miss = rnd(0.5, 2.2);
+    const tx = p.x + Math.cos(a) * miss, tz = p.z + Math.sin(a) * miss;
+    const ty = heightAt(tx, tz) + 0.1;
+    const ox = e.x, oy = e.y + 1.7 * e.scale, oz = e.z;
+    const T = Math.min(1.6, Math.max(0.8, Math.hypot(tx - ox, tz - oz) / 13));
+    const v = [(tx - ox) / T, (ty - oy + 0.5 * 9.81 * T * T) / T, (tz - oz) / T];
+    this.emit('nade', { o: [r2(ox), r2(oy), r2(oz)], v: v.map(r2), enemy: 1, at: [r2(tx), r2(tz)] });
+    this.nadeCd = N.roomCooldown;
+    const fuse = C.GRENADE.fuse;
+    setTimeout(() => {
+      if (this.state !== 'PLAYING') return;
+      const y = heightAt(tx, tz) + 0.15;
+      this.emit('boom', { x: r2(tx), y: r2(y), z: r2(tz), kind: 'nade' });
+      const R = C.GRENADE.radius * 0.8;
+      for (const q of this.players.values()) {
+        const dd = Math.hypot(q.x - tx, q.y + 1 - y, q.z - tz);
+        if (dd < R && !q.vehicle && lineOfSight(this.layout, tx, y + 0.3, tz, q.x, q.y + 1, q.z)) {
+          this.damagePlayer(q, N.playerDamage * (1 - dd / R), { x: tx, z: tz });
+        }
+      }
+      this.blastObjects(tx, y, tz, C.GRENADE.radius * 0.6, null);
+      this.blastGlass(tx, y, tz, C.GRENADE.radius);
+    }, fuse * 1000);
   }
 
   steered(e, dx, dz) {
@@ -848,8 +918,28 @@ export class Room {
     // Ohne Sicht nicht ewig am Wunschabstand warten (Scharfschuetzen standen sonst minutenlang
     // hinter einem Haus/Huegel und die Welle endete nie): nach 3 s naeher heran, bis er wieder sieht
     e.blind = e.los ? 0 : (e.blind || 0) + dt;
+    // Nachladen (Magazin leer) - dazu laeuft er, wenn moeglich, in Deckung
+    if (e.reloadT > 0) { e.reloadT -= dt; if (e.reloadT <= 0) { e.ammo = e.spec.mag ?? 99; e.cover = null; } }
+    // Zielt der Spieler genau auf ihn, springt er manchmal zur Seite
+    e.dodgeCd -= dt;
+    if (!e.dodge && e.dodgeCd <= 0 && e.los && !inside && !e.boss && !e.cover && dist > 4 && dist < 45) {
+      const lx = -Math.sin(p.yaw), lz = -Math.cos(p.yaw);
+      const onMe = (lx * -fx + lz * -fz) > 0.995;                     // Blick des Spielers zeigt (fast) auf ihn
+      if (onMe && Math.random() < 0.55) { e.dodge = { s: pick([-1, 1]), until: this.time + rnd(0.45, 0.8) }; e.dodgeCd = rnd(2.5, 5); }
+      else e.dodgeCd = 0.3;
+    }
+    if (e.dodge && this.time > e.dodge.until) e.dodge = null;
     const stop = inside ? (e.storm ? 1.6 : Math.min(e.spec.stop, 4)) : e.blind > 3 ? Math.min(e.spec.stop, 3) : e.spec.stop;
-    if (e.wp && (e.storm || !e.los || e.exit)) {
+    let atCover = false;
+    if (e.cover) {
+      // in Deckung laufen (Blick bleibt beim Spieler), dort geduckt nachladen
+      const cx = e.cover.x - e.x, cz = e.cover.z - e.z, cd = Math.hypot(cx, cz);
+      if (cd > 0.45) { const [sx, sz] = steer(cx / cd, cz / cd, 'cover'); mx = sx * e.speed * 1.15; mz = sz * e.speed * 1.15; }
+      else atCover = true;
+    } else if (e.dodge) {
+      const [sx, sz] = steer(fz * e.dodge.s, -fx * e.dodge.s, 'dodge' + e.dodge.s);
+      mx = sx * e.speed * 1.35; mz = sz * e.speed * 1.35;
+    } else if (e.wp && (e.storm || !e.los || e.exit)) {
       // zum naechsten Wegpunkt (Tuer / Treppe / Ecke ums Haus)
       const wx = e.wp.x - e.x, wz = e.wp.z - e.z, wd = Math.hypot(wx, wz) || 1;
       let [sx, sz] = [wx / wd, wz / wd];
@@ -858,7 +948,10 @@ export class Room {
       mx = sx * sp; mz = sz * sp;
       if (!e.los) e.yaw = Math.atan2(sx, sz);          // ohne Sicht: in Laufrichtung schauen
     } else if (dist > stop) {
-      const [sx, sz] = inside ? [fx, fz] : steer(fx, fz, 'chase');
+      // Flanke: von weitem schraeg anlaufen, je naeher desto direkter
+      let [ax, az] = [fx, fz];
+      if (e.flank && !inside && dist > 14) [ax, az] = rotY(fx, fz, e.flank * 57.3 * Math.min(1, (dist - 14) / 20));
+      const [sx, sz] = inside ? [fx, fz] : steer(ax, az, 'chase');
       mx = sx * e.speed; mz = sz * e.speed;
     } else if (inside) {
       // im selben Raum: stehen bleiben und feuern
@@ -870,6 +963,8 @@ export class Room {
         mx = sx * e.speed * 0.45; mz = sz * e.speed * 0.45;
       }
     }
+    // Geduckt: in der Deckung und beim Schiessen auf Distanz (Gewehr/Scharfschuetze) -> kleineres Ziel
+    e.crouch = !e.boss && !inside && (atCover || (!!e.spec.crouch && e.los && dist > 14 && Math.hypot(mx, mz) < 0.5));
     // Festgeklemmt (z. B. zwischen Kistenstapel und Schuppenwand, alle Ausweichrichtungen zu)?
     // Er will laufen, kommt aber kaum vom Fleck -> ein paar Schritte in eine zufaellige Richtung
     if (e.unstick && this.time < e.unstick.until) { mx = e.unstick.x * e.speed; mz = e.unstick.z * e.speed; }
@@ -909,7 +1004,7 @@ export class Room {
     e.y = groundAt(this.layout, e.x, e.z, e.y);
     e.moving = Math.hypot(e.vx, e.vz) > 0.4;
 
-    const chestY = e.y + 1.2 * e.scale;
+    const chestY = e.y + (e.crouch ? 0.85 : 1.2) * e.scale;
     const [ax, ay, az] = this.aimPoint(p);
     e.aim = Math.atan2(ay - chestY, Math.max(0.5, dist));
 
@@ -924,11 +1019,26 @@ export class Room {
       if (e.los && !had) e.shootTimer = Math.max(e.shootTimer, this.difficulty.react * rnd(0.8, 1.25));
     }
     const vis = this.enemyVisibility();
-    if (dist <= Math.min(e.spec.range, vis) && e.los) {
+    if (dist <= Math.min(e.spec.range, vis) && e.los && e.reloadT <= 0) {
       e.shootTimer -= dt;
       if (e.shootTimer <= 0) {
         this.enemyShoot(e, p, dist);
         e.shootTimer = e.spec.interval * rnd(0.85, 1.2);
+        if (--e.ammo <= 0) {
+          e.reloadT = e.spec.reload ?? 2;
+          if (!e.boss && !inside) e.cover = this.findCover(e, p);
+        }
+      }
+    }
+    // Spieler versteckt sich laenger (keine Sicht, nicht im Haus): Granate werfen
+    const N = C.ENEMY_NADE;
+    if (e.nades > 0 && this.nadeCd <= 0 && !inside && !e.los && e.blind > N.minBlind && dist > N.minDist && dist < N.maxDist) {
+      e.nadeCheck = (e.nadeCheck || 0) - dt;
+      if (e.nadeCheck <= 0) {
+        e.nadeCheck = 1;
+        if (Math.random() < N.chance && zoneOf(this.layout, p.x, p.y, p.z) === 'out') {
+          e.nades--; this.enemyNade(e, p); e.shootTimer = Math.max(e.shootTimer, 1);
+        }
       }
     }
     if (dist <= C.ENEMY_ATTACK_RANGE * e.scale && Math.abs(p.y - e.y) < 1.5) {
@@ -986,7 +1096,7 @@ export class Room {
     const enemies = [];
     for (const e of this.enemies.values()) {
       enemies.push([e.id, r2(e.x), r2(e.y), r2(e.z), r2(e.yaw), Math.ceil(e.hp * 10) / 10, e.vaulting ? 2 : e.moving ? 1 : 0,
-        e.w, e.maxHp, e.scale, r2(e.aim)]);
+        e.w, e.maxHp, e.scale, r2(e.aim), (e.crouch ? 1 : 0) | (e.reloadT > 0 ? 2 : 0)]);
     }
     const pickups = [...this.pickups.values()].map((k) => [k.id, k.kind, r2(k.x), r2(k.y), r2(k.z), r2(k.age), k.w ?? -1, k.spot !== undefined ? 1 : 0]);
     const vehicles = [...this.vehicles.values()].map((v) => [v.id, r2(v.x), r2(v.y), r2(v.z), r2(v.yaw), r2(v.pitch), r2(v.roll),

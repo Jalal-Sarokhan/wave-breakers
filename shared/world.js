@@ -805,7 +805,7 @@ function buildGrid(obstacles) {
   });
   return map;
 }
-function nearby(layout, x, z, rad) {
+export function nearby(layout, x, z, rad) {
   const out = new Set();
   const x0 = Math.floor((x - rad + OFF) / CELL), x1 = Math.floor((x + rad + OFF) / CELL);
   const z0 = Math.floor((z - rad + OFF) / CELL), z1 = Math.floor((z + rad + OFF) / CELL);
