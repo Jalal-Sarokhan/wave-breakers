@@ -94,6 +94,7 @@ export class Weapons {
     if (!w) return null;
     if (!this.owned[i]) {
       if (C.isPrimary(i) && this.primaryCount() >= C.MAX_PRIMARY) return 'full';
+      if (C.isSecondary(i) && this.owned.some((o, k) => o && C.isSecondary(k))) return 'full';
       this.owned[i] = true;
       this.mags[i] = Number.isFinite(mag) ? Math.min(w.mag, mag) : w.mag;
       this.reserves[i] = w.reserve === null ? null : Number.isFinite(res) ? Math.min((w.reserve || 0) * 2, res) : w.reserve;
@@ -105,6 +106,19 @@ export class Weapons {
       this.reserves[i] = Math.min((w.reserve || 0) * 2, this.reserves[i] + add);
     }
     return 'ammo';
+  }
+
+  /** Platz waehlen: 1 Messer, 2 Pistole, 3 Hauptwaffen (nochmal 3 = die andere) */
+  selectSlot(n) {
+    if (this.mounted) return;
+    if (n === 1) return this.switchTo(C.KNIFE);
+    if (n === 2) { const s = this.owned.findIndex((o, k) => o && C.isSecondary(k)); if (s >= 0) this.switchTo(s); return; }
+    if (n === 3) {
+      const prim = this.owned.map((o, k) => (o && C.isPrimary(k) ? k : -1)).filter((k) => k >= 0);
+      if (!prim.length) return;
+      const at = prim.indexOf(this.index);
+      this.switchTo(prim[at < 0 ? 0 : (at + 1) % prim.length]);
+    }
   }
 
   primaryCount() { return this.owned.filter((o, i) => o && C.isPrimary(i)).length; }
@@ -123,7 +137,8 @@ export class Weapons {
     this.reloading = 0;
     // naechste Waffe: lieber eine Hauptwaffe, dann Pistole, sonst Messer
     const next = this.owned.findIndex((o, k) => o && C.isPrimary(k));
-    const to = next >= 0 ? next : this.owned[C.START_WEAPON] ? C.START_WEAPON : C.KNIFE;
+    const sec = this.owned.findIndex((o, k) => o && C.isSecondary(k));
+    const to = next >= 0 ? next : sec >= 0 ? sec : C.KNIFE;
     this.index = -1;
     this.switchTo(to);
     return out;

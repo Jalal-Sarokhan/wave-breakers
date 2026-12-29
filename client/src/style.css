@@ -175,6 +175,7 @@ label.sens input { grid-column: 1 / -1; width: 100%; accent-color: var(--accent)
 .slot.on { opacity: 1; border-color: var(--accent); }
 .slot.empty { filter: grayscale(1); }
 .slot b { position: absolute; left: 3px; top: 0; font-size: 12px; }
+.slot .sl { position: absolute; right: 3px; bottom: 1px; font-size: 9px; font-weight: 700; letter-spacing: .5px; }
 
 #chat { position: absolute; left: 180px; bottom: 120px; width: 340px; pointer-events: none; }
 #chat-log { display: flex; flex-direction: column; gap: 2px; font-size: 15px; }
@@ -265,3 +266,12 @@ body.touch .desk-only { display: none; }
 #t-seat { left: 50%; bottom: calc(24% + 58px); transform: translateX(-50%); background: rgba(255,179,71,0.35); border-color: #ffb347; }
 
 #clock { color: var(--muted); font-size: 14px; margin-top: 2px; }
+/* Missions-Briefing */
+#briefing { z-index: 40; background: rgba(5, 8, 12, 0.55); }
+#briefing .brief { width: min(560px, 100%); max-height: 92vh; overflow: auto; text-align: left; }
+#briefing .brief h2 { margin: 2px 0 10px; color: var(--accent); letter-spacing: 2px; }
+#briefing .brief p { line-height: 1.45; }
+#briefing .brief ol { margin: 8px 0 12px 20px; padding: 0; }
+#briefing .brief li { margin: 4px 0; font-weight: 600; }
+#briefing .brief button { width: 100%; margin-top: 6px; }
+#enemies-label { max-width: 70vw; }

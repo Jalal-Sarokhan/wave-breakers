@@ -77,7 +77,7 @@ export const ENEMY_HEIGHT = 1.85;     // Trefferzylinder (Modell 1.82 m inkl. He
 // Index 0 = Pistole: damit startet jeder. Alle anderen Waffen muss man finden
 // (in Haeusern, Bunkern, Schuppen) oder gefallenen Gegnern abnehmen.
 export const START_WEAPON = 0;
-// Inventar wie in Taktik-Shootern: Pistole + hoechstens 2 Hauptwaffen, Messer immer dabei (nicht wegwerfbar)
+// Inventar wie in Taktik-Shootern: Platz 1 Messer (immer, nicht wegwerfbar), 2 eine Pistole, 3 hoechstens 2 Hauptwaffen
 export const MAX_PRIMARY = 2;
 // Rauchgranate: Gegner sehen nicht durch den Rauch (auch nicht hinein / heraus)
 // feste Fundorte (Haeuser, Gelaende): ein aufgehobenes Teil liegt zur neuen Welle mit dieser Chance wieder da
@@ -86,7 +86,7 @@ export const SMOKE = { start: 1, max: 1, perWave: 1, fuse: 1.6, radius: 5.5, hei
 export const WEAPON_DROP_CHANCE = 0.3;   // Gegner laesst seine Waffe fallen
 export const WEAPONS = [
   // speed = Lauftempo mit dieser Waffe in der Hand (schwere Waffen bremsen, mit dem Messer ist man am schnellsten)
-  { name: 'PISTOLE', falloff: 0.86, speed: 1.0, image: 'weapon_pistole', sound: 'shot_smg', color: 0x2a2a2e,
+  { name: 'PISTOLE', secondary: true, falloff: 0.86, speed: 1.0, image: 'weapon_pistole', sound: 'shot_smg', color: 0x2a2a2e,
     mag: 12, fireRate: 0.2, reload: 1.1, range: 70, damage: 1, pellets: 1, spread: 1.2,
     splash: 0, auto: false, reserve: null, crate: 0, recoil: 1.4 },
   { name: 'GEWEHR', falloff: 0.96, speed: 0.95, image: 'weapon_gewehr', sound: 'shot_rifle', color: 0x2d2d34,
@@ -108,11 +108,19 @@ export const WEAPONS = [
   { name: 'MESSER', speed: 1.08, image: 'weapon_messer', sound: 'switch', color: 0x2a2a2e, melee: true,
     mag: 1, fireRate: 0.42, reload: 0, range: 2.3, damage: 1.6, pellets: 1, spread: 0,
     splash: 0, auto: false, reserve: null, crate: 0, recoil: 0 },
+  // weitere Pistolen (Platz 2, man traegt immer nur eine): stark + langsam bzw. schnell + schwach
+  { name: 'REVOLVER', secondary: true, falloff: 0.9, speed: 1.0, image: 'weapon_pistole', sound: 'shot_rifle', color: 0x3a3a40,
+    mag: 6, fireRate: 0.5, reload: 2.1, range: 80, damage: 2.3, pellets: 1, spread: 0.8,
+    splash: 0, auto: false, reserve: 36, crate: 12, recoil: 3.2 },
+  { name: 'AUTOMATIK', secondary: true, falloff: 0.84, speed: 1.0, image: 'weapon_pistole', sound: 'shot_smg', color: 0x1e1e22,
+    mag: 18, fireRate: 0.085, reload: 1.3, range: 60, damage: 0.75, pellets: 1, spread: 2.2,
+    splash: 0, auto: true, reserve: 90, crate: 36, recoil: 0.9 },
 ];
 export const KNIFE = WEAPONS.findIndex((w) => w.melee);
 /** Schaden nimmt mit der Entfernung ab (je 10 m ueber 15 m mal falloff, nie unter 45 %) */
 export const falloff = (spec, d) => (spec.melee || !spec.falloff ? 1 : Math.max(0.45, spec.falloff ** (Math.max(0, d - 15) / 10)));
-export const isPrimary = (i) => i !== START_WEAPON && !!WEAPONS[i] && !WEAPONS[i].melee;
+export const isPrimary = (i) => !!WEAPONS[i] && !WEAPONS[i].melee && !WEAPONS[i].secondary;
+export const isSecondary = (i) => !!WEAPONS[i]?.secondary;
 
 // ---------- Gegner-Waffen (Uniformfarbe = Waffentyp) ----------
 export const ENEMY_WEAPONS = [
@@ -174,6 +182,53 @@ export const BOSS_FINAL = {
   name: 'FINAL BOSS', hp: 48, score: 300, scale: 2.0,
   weapon: { ...BOSS.weapon, damage: 14, interval: 1.15, pellets: 4, accuracy: 0.55 },
 };
+
+// ---------- Missionen (10 Stufen) ----------
+// target: Gebaeudetyp des Ziels (weit weg vom Landepunkt). steps: nacheinander zu erledigen
+//   reach = hinkommen (beim Turm: hinaufsteigen), secure = Gegenstand sichern (E halten) und tragen,
+//   extract = mit dem Gegenstand (bzw. alle) zur Abholzone, eliminate = Zielperson ausschalten,
+//   destroy = Sprengladung legen (E halten), dann Abstand halten
+// item: gold | atom | intel   object: radio | warhead | depot
+// garrison = Soldaten auf der Insel, towers = Scharfschuetzen auf Wachtuermen, jeeps/bikes = Fahrzeug-Besatzungen
+export const MISSIONS = [
+  { title: 'AUFKLÄRUNG', target: 'tower', garrison: 10, towers: 1, jeeps: 0, bikes: 1,
+    text: 'Der Feind hat die Insel besetzt. Wir brauchen Augen auf das Gelände: Erreicht den Wachturm am anderen Ende der Insel, steigt hinauf und meldet die Lage. Danach zurück zur Abholzone am Strand. Wer nicht gesehen wird, kommt heil zurück.',
+    steps: [{ t: 'reach', label: 'Steigt auf den Wachturm' }, { t: 'extract', label: 'Zurück zur Abholzone' }] },
+  { title: 'GEHEIMDOKUMENTE', target: 'house', garrison: 12, towers: 2, jeeps: 1, bikes: 0, item: 'intel',
+    text: 'In einem Haus im Dorf liegen Pläne des Feindes. Holt die Dokumente, bevor sie verbrannt werden, und bringt sie zur Abholzone. Fällt der Träger, liegen die Papiere am Boden – nehmt sie wieder auf.',
+    steps: [{ t: 'secure', label: 'Sichert die Dokumente' }, { t: 'extract', label: 'Bringt die Dokumente zur Abholzone' }] },
+  { title: 'GOLDRESERVE', target: 'house2', garrison: 14, towers: 2, jeeps: 1, bikes: 1, item: 'gold',
+    text: 'Der Kommandant der Insel hortet Gold in einem großen Haus, um Waffen zu kaufen. Wir nehmen es ihm weg. Das Haus ist bewacht, auf den Türmen liegen Scharfschützen. Leise rein, mit dem Gold raus.',
+    steps: [{ t: 'secure', label: 'Sichert das Gold' }, { t: 'extract', label: 'Bringt das Gold zur Abholzone' }] },
+  { title: 'FUNKSTATION', target: 'bunker', garrison: 15, towers: 2, jeeps: 1, bikes: 1, object: 'radio',
+    text: 'Ein Bunker auf der Insel ist die Funkzentrale des Feindes. Legt eine Sprengladung an die Funkanlage und bringt euch in Sicherheit. Ohne Funk kann er keine Verstärkung rufen – bis dahin aber schon.',
+    steps: [{ t: 'destroy', label: 'Sprengt die Funkanlage' }, { t: 'extract', label: 'Zurück zur Abholzone' }] },
+  { title: 'DER KOMMANDANT', target: 'house2', garrison: 16, towers: 3, jeeps: 1, bikes: 1, boss: 'KOMMANDANT',
+    text: 'Wir haben den Kommandanten der Insel gefunden: Er verschanzt sich in einem großen Haus, umgeben von seinen besten Leuten. Schaltet ihn aus und verschwindet, bevor seine Truppen euch einkreisen.',
+    steps: [{ t: 'eliminate', label: 'Schaltet den Kommandanten aus' }, { t: 'extract', label: 'Zurück zur Abholzone' }] },
+  { title: 'ATOMMATERIAL', target: 'bunker', garrison: 18, towers: 3, jeeps: 2, bikes: 1, item: 'atom',
+    text: 'Geheimdienst-Meldung: In einem Bunker lagert ein Koffer mit radioaktivem Material. Er darf auf keinen Fall in falsche Hände fallen. Sichert den Koffer und bringt ihn zur Abholzone.',
+    steps: [{ t: 'secure', label: 'Sichert den Atomkoffer' }, { t: 'extract', label: 'Bringt den Koffer zur Abholzone' }] },
+  { title: 'WAFFENLAGER', target: 'shed', garrison: 20, towers: 3, jeeps: 2, bikes: 2, object: 'depot',
+    text: 'In einer Hütte stapeln sich Waffen und Munition für einen Angriff auf das Festland. Jagt das Lager in die Luft. Rechnet mit Fahrzeugen: Der Feind bewacht seine Vorräte mit Jeeps und Motorrädern.',
+    steps: [{ t: 'destroy', label: 'Sprengt das Waffenlager' }, { t: 'extract', label: 'Zurück zur Abholzone' }] },
+  { title: 'GOLDTRANSPORT', target: 'house2', garrison: 24, towers: 4, jeeps: 2, bikes: 2, item: 'gold',
+    text: 'Der Feind hat neues Gold auf die Insel gebracht und will es heute Nacht wegschaffen. Kommt ihm zuvor. Diesmal ist die Insel voller Patrouillen – überlegt euch euren Weg gut.',
+    steps: [{ t: 'secure', label: 'Sichert das Gold' }, { t: 'extract', label: 'Bringt das Gold zur Abholzone' }] },
+  { title: 'SPRENGKOPF', target: 'bunker', garrison: 26, towers: 4, jeeps: 2, bikes: 2, object: 'warhead',
+    text: 'Im stärksten Bunker der Insel wird ein Atomsprengkopf zusammengebaut. Macht ihn unbrauchbar: Sprengladung anbringen, weg da, und dann nichts wie zur Abholzone.',
+    steps: [{ t: 'destroy', label: 'Sprengt den Sprengkopf' }, { t: 'extract', label: 'Zurück zur Abholzone' }] },
+  { title: 'DER GENERAL', target: 'house2', garrison: 28, towers: 5, jeeps: 2, bikes: 2, boss: 'GENERAL', item: 'atom',
+    text: 'Letzte Mission. Der General selbst ist auf der Insel – mit den Codes für das Atommaterial. Schaltet ihn aus, nehmt seinen Koffer und bringt ihn zur Abholzone. Danach ist die Insel frei.',
+    steps: [{ t: 'eliminate', label: 'Schaltet den General aus' }, { t: 'secure', label: 'Nehmt den Atomkoffer' }, { t: 'extract', label: 'Bringt den Koffer zur Abholzone' }] },
+];
+export const ITEM_NAMES = { gold: 'GOLD', atom: 'ATOMKOFFER', intel: 'DOKUMENTE' };
+// Alarm: wie lange er nach der letzten Sichtung anhaelt (s), alle wie viele s Verstaerkung kommt, wie viele
+export const ALARM = { duration: 60, reinforceEvery: 35, reinforce: 2, maxExtra: 10 };
+export const MISSION_TIMES = { secure: 3, repick: 1.2, plant: 4, fuse: 8, blast: 9, respawn: 30, extractR: 8, reachR: 6 };
+// Bord-MG in Gegnerhand (Jeep-Schuetze)
+export const ENEMY_MG = { name: 'BORD-MG', damage: 4, range: 70, interval: 0.24, accuracy: 0.3, stop: 0, mag: 30, reload: 3,
+  gun: 0x19191e, gunLen: 0.9, tracer: 0xffd27a, body: 0x6a6a50 };
 
 // ---------- Wellen ----------
 export const WIN_WAVE = 10;

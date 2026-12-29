@@ -582,6 +582,7 @@ function buildWeaponSpots(nav) {
       spots.push({ x: st.nb.x, y: st.nb.y, z: st.nb.z, w: idx('SCHARFSCHÜTZE') });
       spots.push({ ...inside, w: idx(ground[k++ % 3]) });
     } else if (k++ % 2 === 0) spots.push({ ...inside, w: idx(ground[k % 3]) });
+    else if (k % 3 === 0) spots.push({ ...inside, w: idx(k % 2 ? 'REVOLVER' : 'AUTOMATIK') });
   }
   return spots;
 }

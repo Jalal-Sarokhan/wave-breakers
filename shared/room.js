@@ -3,6 +3,7 @@
 // Leben und Punkte -> alle sehen dasselbe.
 // send(to, except, ev, data): to = Spieler-ID oder null (= alle), except = auszulassende ID.
 import * as C from './config.js';
+import { installMission } from './mission.js';
 import { heightAt, groundAt, rayObstacles, lineOfSight, resolveCircle, zoneOf, navStep, rayWindows, windowById, windowList, nearby, detour } from './world.js';
 
 const rnd = (a, b) => a + Math.random() * (b - a);
@@ -23,6 +24,7 @@ export class Room {
     this.host = null;
     this.state = 'LOBBY';               // LOBBY | PLAYING | GAMEOVER | WIN
     this.difficultyName = C.DEFAULT_DIFFICULTY;
+    this.level = 1;                     // naechste Mission (1-10)
     this.nextEnemyId = 1;
     this.nextPickupId = 1;
     this.colorsUsed = new Set();
@@ -73,6 +75,7 @@ export class Room {
     this.enemies = new Map();
     this.pickups = new Map();
     this.smokes = [];
+    this.mission = null;
     this.spawnQueue = 0;
     this.spawnTimer = 0;
     this.breakTimer = 0;
@@ -214,6 +217,7 @@ export class Room {
     const v = this.vehicles.get(d?.v | 0);
     if (!p || !v || v.dead || p.downed || p.dead || p.vehicle) return;
     if (Math.hypot(p.x - v.x, p.z - v.z) > C.vehicleType(v.type).enterRadius + 0.5) return;
+    if (v.crew?.some((id) => id != null && this.enemies.get(id)?.ride)) return;     // Gegner sitzen drin
     const seat = d.seat !== undefined && d.seat >= 0 && d.seat < v.seats.length && v.seats[d.seat] === null ? d.seat | 0 : v.seats.indexOf(null);
     if (seat < 0) return;
     v.seats[seat] = id;
@@ -256,6 +260,12 @@ export class Room {
     v.dead = true; v.speed = 0;
     const B = C.VEHICLE_BLAST, y = v.y + 0.8;
     this.emit('vboom', { v: v.id, x: r2(v.x), y: r2(v.y + 1), z: r2(v.z) });
+    for (const id of v.crew || []) {
+      const e = id != null && this.enemies.get(id);
+      if (!e) continue;
+      if (by) this.damageEnemy(e, 999, by, false, 'boom'); else this.enemies.delete(id);
+    }
+    v.crew = null;
     // Insassen: entweder sofort tot oder fast alles Blut weg
     const inside = new Set();
     for (const pid of v.seats) {
@@ -302,7 +312,7 @@ export class Room {
     for (const v of this.vehicles.values()) {
       if (v.dead) continue;
       const V = C.vehicleType(v.type);
-      if (!v.seats[0]) v.speed *= Math.max(0, 1 - dt * 2);          // ohne Fahrer rollt er aus
+      if (!v.seats[0] && !v.crew) v.speed *= Math.max(0, 1 - dt * 2);          // ohne Fahrer rollt er aus
       if (v.type === 'boat' || Math.abs(v.speed) < V.runOverSpeed) continue;
       const driver = this.players.get(v.seats[0]);
       if (!driver) continue;
@@ -370,7 +380,7 @@ export class Room {
   roomInfo() {
     return {
       code: this.code, host: this.host, state: this.state, difficulty: this.difficultyName,
-      wave: this.wave,
+      wave: this.wave, level: this.level, mission: C.MISSIONS[this.level - 1]?.title, missions: C.MISSIONS.length,
       players: [...this.players.values()].map((p) => ({ id: p.id, name: p.name, color: p.color })),
     };
   }
@@ -402,9 +412,9 @@ export class Room {
         shots: 0, hits: 0, revives: 0, downs: 0, paused: false });
       this.spawnPlayer(p, false);
     }
-    this.emit('started', { difficulty: this.difficultyName });
+    this.emit('started', { difficulty: this.difficultyName, level: this.level });
     this.broadcastRoom();
-    this.startNextWave();
+    this.startMission();
   }
 
   onState(id, s) {
@@ -627,9 +637,10 @@ export class Room {
     return best;
   }
 
-  spawnEnemy(boss) {
+  /** at: {x, z, y?, w?} fester Ort (Besatzung der Insel) und Waffe; sonst am Rand der Insel */
+  spawnEnemy(boss, at = null) {
     const diff = this.difficulty;
-    const [x, z] = this.edgePosition();
+    const [x, z] = at ? [at.x, at.z] : this.edgePosition();
     const n = Math.max(1, this.players.size);
     let e;
     if (boss) {
@@ -637,14 +648,13 @@ export class Room {
       const hp = Math.round(b.hp * diff.hp * (1 + C.EXTRA_BOSS_HP_PER_PLAYER * (n - 1)));
       e = { boss: true, name: b.name, spec: b.weapon, w: -1, maxHp: hp, scoreValue: b.score, scale: b.scale };
     } else {
-      const w = (this.waveSpawned + this.waveOffset) % C.ENEMY_WEAPONS.length;
-      this.waveSpawned++;
+      const w = at?.w ?? Math.floor(Math.random() * C.ENEMY_WEAPONS.length);
       e = { boss: false, name: '', spec: C.ENEMY_WEAPONS[w], w, maxHp: Math.round(C.ENEMY_HITS * diff.hp),
         scoreValue: C.ENEMY_SCORE, scale: 1 };
     }
-    const speed = (C.ENEMY_SPEED + (this.wave - 1) * 0.3) * diff.speed * (boss ? C.BOSS.speedFactor : 1);
+    const speed = (C.ENEMY_SPEED + Math.min(4, this.wave - 1) * 0.15) * diff.speed * (boss ? C.BOSS.speedFactor : 1);
     Object.assign(e, {
-      id: this.nextEnemyId++, x, z, y: heightAt(x, z), yaw: 0, hp: e.maxHp, speed,
+      id: this.nextEnemyId++, x, z, y: at?.y ?? heightAt(x, z), yaw: 0, hp: e.maxHp, speed,
       shootTimer: rnd(0.8, e.spec.interval + 0.8), attackTimer: 0, strafeDir: pick([-1, 1]),
       strafeTimer: rnd(1, 3), los: false, losTimer: rnd(0, 0.2), steerTimer: 0, steerKey: null,
       steerAngle: 0, target: null, targetTimer: 0, moving: false, aim: 0, stepAcc: 0,
@@ -689,7 +699,7 @@ export class Room {
     this.emit('ekill', { e: e.id, by: p.id, byName: p.name, head, pts, combo: p.combo, boss: e.boss, name: e.name,
       score: this.teamScore, how });
     this.dropLoot(e);
-    if (this.enemies.size === 0 && this.spawnQueue === 0) {
+    if (!this.mission && this.enemies.size === 0 && this.spawnQueue === 0) {
       const last = this.wave >= C.WIN_WAVE;
       this.breakTimer = last ? 2.5 : C.WAVE_BREAK;
       this.emit('waveclear', { wave: this.wave, last, break: this.breakTimer });
@@ -701,10 +711,10 @@ export class Room {
    * aufgehobenes Teil nur mit etwas Glueck zur neuen Welle wieder da (sonst zu viel).
    * spot: -1 = fester Fundort (verschwindet nicht nach Zeit).
    */
-  restockLoot() {
+  restockLoot(full = false) {
     const present = new Set([...this.pickups.values()].filter((p) => p.loot !== undefined).map((p) => p.loot));
     (this.layout.lootSpots || []).forEach((sp, i) => {
-      if (present.has(i) || (this.wave > 1 && Math.random() > C.LOOT_RESPAWN_CHANCE)) return;
+      if (present.has(i) || (!full && this.wave > 1 && Math.random() > C.LOOT_RESPAWN_CHANCE)) return;
       const pk = { id: this.nextPickupId++, kind: sp.kind, x: sp.x, z: sp.z, y: sp.y, age: 0, spot: -1, loot: i };
       this.pickups.set(pk.id, pk);
       this.emit('pickup', pk);
@@ -787,8 +797,13 @@ export class Room {
       bestCombo: p.bestCombo, acc: p.shots ? Math.round((100 * p.hits) / p.shots) : 0, revives: p.revives,
       downs: p.downs,
     }));
-    this.emit('finish', { result, wave: Math.min(this.wave, C.WIN_WAVE), score: this.teamScore,
+    const def = this.mission?.def;
+    const level = this.level;
+    if (result === 'WIN') this.level = level >= C.MISSIONS.length ? 1 : level + 1;   // danach wieder von vorn
+    this.emit('finish', { result, wave: level, level, title: def?.title, campaign: result === 'WIN' && level >= C.MISSIONS.length,
+      next: C.MISSIONS[this.level - 1]?.title, nextLevel: this.level, score: this.teamScore,
       time: Math.round(this.time), difficulty: this.difficultyName, stats });
+    this.mission = null;
     this.enemies.clear();
     this.pickups.clear();
     this.state = 'LOBBY';
@@ -805,8 +820,8 @@ export class Room {
     if (this.players.size === 1 && this.players.values().next().value.paused) return;
     this.time += dt;
 
-    // Gegner nachschieben (nicht zu viele gleichzeitig)
-    if (this.spawnQueue > 0) {
+    // Gegner nachschieben (nur im alten Wellen-Modus)
+    if (!this.mission && this.spawnQueue > 0) {
       this.spawnTimer -= dt;
       if (this.spawnTimer <= 0 && this.enemies.size < C.MAX_ALIVE_ENEMIES) {
         const burst = Math.min(this.spawnQueue, this.enemies.size === 0 ? 6 : 2);
@@ -820,9 +835,12 @@ export class Room {
     if (this.smokes?.length) this.smokes = this.smokes.filter((s) => this.time - s.t0 < C.SMOKE.duration);
     this.updateSky(dt);
     this.updateVehicles(dt);
-    for (const e of this.enemies.values()) this.updateEnemy(e, dt);
+    this.updateEnemyVehicles(dt);
+    for (const e of [...this.enemies.values()]) this.updateEnemy(e, dt);
     this.updatePlayers(dt);
     this.updatePickups(dt);
+    this.updateMission(dt);
+    if (this.state !== 'PLAYING') return;
 
     if (this.breakTimer > 0) {
       this.breakTimer -= dt;
@@ -883,7 +901,8 @@ export class Room {
         if (pk.kind === 'weapon') {
           if (pk.noPick && pk.noPick.id === p.id && this.time < pk.noPick.until) continue;   // gerade selbst weggeworfen
           const inv = p.inv || [C.START_WEAPON];
-          if (C.isPrimary(pk.w) && !inv.includes(pk.w) && inv.filter(C.isPrimary).length >= C.MAX_PRIMARY) {
+          if (!inv.includes(pk.w) && ((C.isPrimary(pk.w) && inv.filter(C.isPrimary).length >= C.MAX_PRIMARY) ||
+            (C.isSecondary(pk.w) && inv.some(C.isSecondary)))) {
             if (!p.fullHint || this.time > p.fullHint) { p.fullHint = this.time + 2; this.emitTo(p.id, 'invfull', { w: pk.w }); }
             continue;
           }
@@ -917,6 +936,7 @@ export class Room {
     for (let k = 0; k < 16; k++) {
       const a = Math.random() * Math.PI * 2, d = rnd(25, 60);
       let x = e.x + Math.cos(a) * d - e.x * 0.15, z = e.z + Math.sin(a) * d - e.z * 0.15;
+      if (e.area) { const b = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * e.area.r; x = e.area.x + Math.cos(b) * r; z = e.area.z + Math.sin(b) * r; }
       const r = Math.hypot(x, z);
       if (r > R) { x *= R / r; z *= R / r; }
       const h = heightAt(x, z);
@@ -1107,7 +1127,11 @@ export class Room {
     return 0;
   }
 
+  /** Freie Sicht + kein Rauch dazwischen */
+  lineOfSightE(ax, ay, az, bx, by, bz) { return lineOfSight(this.layout, ax, ay, az, bx, by, bz) && !this.smokeBlocks(ax, ay, az, bx, by, bz); }
+
   updateEnemy(e, dt) {
+    if (e.ride) return this.updateRider(e, dt);
     if (e.vault) {
       // klettert durchs Fenster: hoch auf die Bruestung, durch, runter
       const V = e.vault;
@@ -1150,7 +1174,8 @@ export class Room {
     if (!e.known) { if (this.time - e.born > I.radio) e.known = this.guessPos(p, I.radioErr); }
     else if (this.time - e.known.t > I.radio) e.known = this.guessPos(p, I.radioErr);
     const patrol = !e.known;
-    if (patrol && (!e.patrolPt || Math.hypot(e.patrolPt.x - e.x, e.patrolPt.z - e.z) < 2 || this.time > e.patrolPt.until)) e.patrolPt = this.patrolPoint(e);
+    if (patrol && e.guard) e.patrolPt = { x: e.guard.x, y: e.y, z: e.guard.z, vague: true, guard: true };      // Wache: bleibt auf ihrem Platz
+    else if (patrol && (!e.patrolPt || Math.hypot(e.patrolPt.x - e.x, e.patrolPt.z - e.z) < 2 || this.time > e.patrolPt.until)) e.patrolPt = this.patrolPoint(e);
     const K = e.known || e.patrolPt, kAge = patrol ? Infinity : this.time - K.t;
     const kdx = K.x - e.x, kdz = K.z - e.z, kd = Math.hypot(kdx, kdz) || 1;
     const kx = kdx / kd, kz = kdz / kd;
@@ -1233,7 +1258,8 @@ export class Room {
       const outOfRange = e.post && (pd > Math.min(e.spec.range, this.enemyVisibility()) - 1 || pd < ps.min * 0.45);
       // Sicht verloren (Spieler hat sich versteckt / bewegt) -> neuen Blickwinkel suchen
       const lost = e.atPost && e.blind > (e.w === 3 ? 3.5 : 2);
-      if ((!e.post || e.postT <= 0 || outOfRange || lost) && this.time >= e.postSearch) {
+      if (e.tower) e.post = e.tower;                               // Turm-Schuetze bleibt oben
+      else if ((!e.post || e.postT <= 0 || outOfRange || lost) && this.time >= e.postSearch) {
         e.postSearch = this.time + rnd(0.8, 1.4);
         // erst in der Naehe suchen, sonst im weiten Bogen -> nur wenn gar nichts geht, rueckt er naeher
         // Keine frischen Infos -> vorsichtig naeher an die vermutete Stelle (suchen), aber nie direkt hin
@@ -1254,6 +1280,10 @@ export class Room {
     } else if (e.dodge) {
       const [sx, sz] = steer(fz * e.dodge.s, -fx * e.dodge.s, 'dodge' + e.dodge.s);
       mx = sx * e.speed * 1.35; mz = sz * e.speed * 1.35;
+    } else if (patrol && !e.exit && e.guard && Math.hypot(e.guard.x - e.x, e.guard.z - e.z) < 0.7) {
+      // Wache auf ihrem Platz: steht, schaut sich langsam um (Sichtfeld!)
+      e.yaw = e.guard.yaw + Math.sin(this.time * 0.35 + e.id * 1.7) * 1.1;
+      e.crouch = !!e.tower;
     } else if (patrol && !e.exit) {
       // Streife: in ruhigem Gehtempo zum naechsten Punkt (um Haeuser herum)
       e.postWpT -= dt;
@@ -1518,7 +1548,7 @@ export class Room {
     const enemies = [];
     for (const e of this.enemies.values()) {
       enemies.push([e.id, r2(e.x), r2(e.y), r2(e.z), r2(e.yaw), Math.ceil(e.hp * 10) / 10, e.vaulting ? 2 : e.moving ? 1 : 0,
-        e.w, e.maxHp, e.scale, r2(e.aim), (e.crouch ? 1 : 0) | (e.reloadT > 0 ? 2 : 0) | (e.sights ? 4 : 0)]);
+        e.w, e.maxHp, e.scale, r2(e.aim), (e.crouch ? 1 : 0) | (e.reloadT > 0 ? 2 : 0) | (e.sights ? 4 : 0) | (e.los ? 8 : 0)]);
     }
     const pickups = [...this.pickups.values()].map((k) => [k.id, k.kind, r2(k.x), r2(k.y), r2(k.z), r2(k.age), k.w ?? -1, k.spot !== undefined ? 1 : 0]);
     const vehicles = [...this.vehicles.values()].map((v) => [v.id, r2(v.x), r2(v.y), r2(v.z), r2(v.yaw), r2(v.pitch), r2(v.roll),
@@ -1527,7 +1557,7 @@ export class Room {
       env: [r2(this.hour), C.WEATHERS.indexOf(this.weather), C.WEATHERS.indexOf(this.prevWeather), r2(this.weatherBlend)],
       vehicles,
       t: Date.now(), wave: this.wave, left: this.enemies.size + this.spawnQueue, score: this.teamScore,
-      players, enemies, pickups, boss: this.bossInfo(),
+      players, enemies, pickups, boss: this.bossInfo(), m: this.missionSnap(),
     });
   }
 
@@ -1536,3 +1566,5 @@ export class Room {
     return null;
   }
 }
+
+installMission(Room);

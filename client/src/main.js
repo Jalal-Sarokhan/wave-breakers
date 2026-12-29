@@ -130,6 +130,7 @@ const touch = new TouchControls({
     player.onMouse(dx * k, dy * k);
   },
   fire(down) {
+    if (game.nadeMode) { game.firing = false; if (inputActive() || !down) nadeFire(down); return; }
     game.firing = down;
     if (down && inputActive() && canAct()) weapons.tryShoot();
   },
@@ -141,7 +142,7 @@ const touch = new TouchControls({
   grenadeDown(kind) { startNade(kind); },
   grenadeUp() { releaseNade(); },
   drop() { dropWeapon(); },
-  weapon() { weapons.cycle(1); },
+  weapon() { game.nadeMode = null; weapons.cycle(1); },
   vehicle() { toggleVehicle(); },
   seat() { switchSeat(); },
   torch() { toggleTorch(); },
@@ -291,6 +292,7 @@ function renderLobby(r) {
     `<button data-d="${d}" class="${d === r.difficulty ? 'sel' : ''}" ${isHost ? '' : 'disabled'}>${d}</button>`).join('');
   $('diff-buttons').querySelectorAll('button').forEach((b) => (b.onclick = () => net.emit('difficulty', b.dataset.d)));
   $('btn-start').classList.toggle('hidden', !isHost);
+  $('btn-start').textContent = r.level ? `MISSION ${r.level} STARTEN – ${r.mission}` : 'SPIEL STARTEN';
   $('lobby-wait').classList.toggle('hidden', isHost);
 }
 
@@ -303,12 +305,13 @@ function showResults(f) {
     `<tr><td style="color:${hex(s.color)}">${esc(s.name)}</td><td>${s.score}</td><td>${s.kills}</td><td>${s.headshots}</td>` +
     `<td>${s.acc}%</td><td>${s.revives}</td></tr>`).join('');
   const r = $('results');
-  r.innerHTML = `<h2 class="${win ? 'win' : 'lose'}">${win ? 'INSEL GEHALTEN!' : 'GAME OVER'}</h2>` +
-    `<p class="muted tiny">Welle ${f.wave} · ${f.difficulty} · ${Math.floor(f.time / 60)}:${String(f.time % 60).padStart(2, '0')} min · ` +
+  r.innerHTML = `<h2 class="${win ? 'win' : 'lose'}">${win ? (f.campaign ? 'INSEL BEFREIT!' : 'MISSION ERFÜLLT') : 'MISSION GESCHEITERT'}</h2>` +
+    `<p class="muted tiny">Mission ${f.level}: ${esc(f.title || '')} · ${f.difficulty} · ${Math.floor(f.time / 60)}:${String(f.time % 60).padStart(2, '0')} min · ` +
     `Team-Score <b style="color:var(--accent)">${f.score}</b>${f.score >= best && f.score > 0 ? ' · NEUER REKORD!' : ''}</p>` +
     `<table><tr><th>Spieler</th><th>Punkte</th><th>Kills</th><th>Kopf</th><th>Treffer</th><th>Rettungen</th></tr>${rows}</table>` +
     (!win && game.lastDown ? `<p class="muted tiny">Zuletzt erwischt von: <b>${esc(game.lastDown)}</b></p>` : '') +
-    (win ? `<p class="credit">developed by Hüseyin</p>` : '');
+    `<p class="muted tiny">${win ? (f.campaign ? 'Alle 10 Missionen geschafft! Die Kampagne beginnt von vorn.' : `Nächste Mission: <b>${esc(f.next || '')}</b>`) : 'Versucht es noch einmal – vielleicht leiser?'}</p>` +
+    (win && f.campaign ? `<p class="credit">developed by Hüseyin</p>` : '');
   r.classList.remove('hidden');
 }
 
@@ -353,6 +356,138 @@ net.on('respawn', ({ x, y, z }) => {
   weapons.buildGun();
   if (game.state === 'PLAYING' && game.me.dead) hud.banner('ZURÜCK IM KAMPF!', '#7ed957', 1.8);
 });
+// ================================================================ Missionen
+const missionUI = game.missionUI = { info: null, m: null, goal: null, marker: null, beam: null, zone: null, item: null, itemKind: null, obj: null, objKind: null };
+const briefing = document.createElement('div');
+briefing.id = 'briefing';
+briefing.className = 'overlay hidden';
+document.body.appendChild(briefing);
+function showBriefing(info) {
+  briefing.innerHTML = `<div class="panel brief"><p class="muted tiny">MISSION ${info.level} / ${info.total}</p><h2>${esc(info.title)}</h2>` +
+    `<p>${esc(info.text)}</p><ol>${info.steps.map((s) => `<li>${esc(s)}</li>`).join('')}</ol>` +
+    `<p class="muted tiny">Tipp: Geduckt und liegend seid ihr leise und schwer zu sehen. Wer entdeckt wird, löst Alarm aus – dann kommt Verstärkung.</p>` +
+    `<button class="primary" id="brief-go">LOS GEHT'S</button></div>`;
+  briefing.classList.remove('hidden');
+  const close = () => { briefing.classList.add('hidden'); clearTimeout(briefing.timer); if (!touchMode && game.state === 'PLAYING') lockPointer(); };
+  briefing.querySelector('#brief-go').onclick = close;
+  briefing.timer = setTimeout(() => briefing.classList.add('hidden'), 25000);
+}
+const goldMat = new THREE.MeshStandardMaterial({ color: 0xffc935, metalness: 0.9, roughness: 0.25, emissive: 0x3a2a00 });
+function makeMissionThing(kind) {
+  const g = new THREE.Group();
+  const box = (c, sx, sy, sz, x = 0, y = 0, z = 0, mat = null) => {
+    const m = new THREE.Mesh(pickupGeo.box, mat || new THREE.MeshStandardMaterial({ color: c, roughness: 0.6 }));
+    m.scale.set(sx, sy, sz); m.position.set(x, y, z); m.castShadow = true; g.add(m); return m;
+  };
+  if (kind === 'gold') { for (let i = 0; i < 6; i++) box(0, 0.26, 0.08, 0.12, (i % 3 - 1) * 0.14, 0.04 + Math.floor(i / 3) * 0.085, (i % 2) * 0.02, goldMat); }
+  else if (kind === 'atom') {
+    box(0xd8b020, 0.55, 0.36, 0.26, 0, 0.18); box(0x111111, 0.56, 0.06, 0.27, 0, 0.2);
+    const t = new THREE.Mesh(new THREE.CircleGeometry(0.09, 3), new THREE.MeshBasicMaterial({ color: 0x111111 })); t.position.set(0, 0.25, 0.135); g.add(t);
+  } else if (kind === 'intel') { box(0x4a2e1a, 0.46, 0.32, 0.1, 0, 0.16); box(0x222222, 0.12, 0.04, 0.03, 0, 0.35); }
+  else if (kind === 'radio') {
+    box(0x5a6066, 0.8, 0.6, 0.45, 0, 0.3); box(0x1a1a1a, 0.5, 0.2, 0.02, 0, 0.42, 0.23);
+    const ant = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 1.6), new THREE.MeshStandardMaterial({ color: 0x222222 })); ant.position.set(0.3, 1.4, 0); g.add(ant);
+  } else if (kind === 'warhead') {
+    const b = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 1.4, 16).rotateZ(Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0x3a4a32, metalness: 0.5 })); b.position.y = 0.4; g.add(b);
+    const c = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.5, 16).rotateZ(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0x2a2a2a })); c.position.set(0.95, 0.4, 0); g.add(c);
+    box(0x5a5a5a, 0.3, 0.12, 0.7, -0.3, 0.06); box(0x5a5a5a, 0.3, 0.12, 0.7, 0.3, 0.06);
+  } else if (kind === 'depot') { box(0x4d5a3a, 0.9, 0.6, 0.6, 0, 0.3); box(0x4d5a3a, 0.9, 0.6, 0.6, 0.05, 0.9, 0.02); box(0x6a5a3a, 0.7, 0.45, 1.1, 0.9, 0.22); box(0xb02020, 0.3, 0.3, 0.02, 0, 0.9, 0.32); }
+  return g;
+}
+function clearMissionScene() {
+  for (const k of ['marker', 'beam', 'zone', 'item', 'obj']) if (missionUI[k]) { scene.remove(missionUI[k]); missionUI[k] = null; }
+  missionUI.itemKind = missionUI.objKind = null; missionUI.m = null; missionUI.goal = null;
+}
+function updateMissionScene(m) {
+  missionUI.m = m;
+  if (!m) return;
+  const [step, kind, x, y, z, , carrier, , item, obj, , ex, ez] = m;
+  if (!missionUI.beam) {
+    missionUI.beam = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 70, 8, 1, true),
+      new THREE.MeshBasicMaterial({ color: 0xffd23c, transparent: true, opacity: 0.28, depthWrite: false, blending: THREE.AdditiveBlending }));
+    missionUI.marker = makeNameTag('◆ ZIEL', 0xffd23c, true);
+    missionUI.marker.scale.set(1.6, 0.4, 1);
+    const zone = new THREE.Group();
+    zone.add(new THREE.Mesh(new THREE.RingGeometry(C.MISSION_TIMES.extractR - 0.4, C.MISSION_TIMES.extractR, 48).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: 0x5aff7a, transparent: true, opacity: 0.45, depthWrite: false, side: THREE.DoubleSide })));
+    const zb = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.25, 70, 8, 1, true),
+      new THREE.MeshBasicMaterial({ color: 0x5aff7a, transparent: true, opacity: 0.25, depthWrite: false, blending: THREE.AdditiveBlending }));
+    zb.position.y = 35; zone.add(zb);
+    missionUI.zone = zone;
+    scene.add(missionUI.beam, missionUI.marker, zone);
+  }
+  missionUI.beam.position.set(x, y + 35, z);
+  missionUI.marker.position.set(x, y + 3.2, z);
+  const extracting = kind === 'extract' && !item;
+  missionUI.beam.material.color.setHex(extracting ? 0x5aff7a : 0xffd23c);
+  missionUI.beam.visible = missionUI.marker.visible = kind !== 'done' && !(extracting && carrier === game.myId && false);
+  missionUI.zone.position.set(ex, heightAt(ex, ez) + 0.08, ez);
+  missionUI.goal = kind === 'done' ? null : { x, z, extract: extracting };
+  // Gegenstand / Ziel-Objekt am Boden
+  const place = (key, kk, data) => {
+    if (!data) { if (missionUI[key]) { scene.remove(missionUI[key]); missionUI[key] = null; missionUI[kk] = null; } return; }
+    if (!missionUI[key] || missionUI[kk] !== data[0]) {
+      if (missionUI[key]) scene.remove(missionUI[key]);
+      missionUI[key] = makeMissionThing(data[0]); missionUI[kk] = data[0]; scene.add(missionUI[key]);
+    }
+    missionUI[key].position.set(data[1], data[2], data[3]);
+  };
+  place('item', 'itemKind', item);
+  place('obj', 'objKind', obj);
+}
+const ITEM_LABEL = { gold: 'das Gold', atom: 'den Atomkoffer', intel: 'die Dokumente' };
+/** Steht man am Gegenstand / an der Ladestelle? -> E halten */
+function missionUse() {
+  const m = missionUI.m;
+  if (!m || !game.me || game.me.downed || game.me.dead) return null;
+  const [, kind, , , , prog, carrier, , item, obj, charge] = m;
+  const at = (d) => d && Math.hypot(d[1] - player.pos.x, d[3] - player.pos.z) < 1.8 && Math.abs(d[2] - player.pos.y) < 1.7;
+  if ((kind === 'secure' || (kind === 'extract' && !carrier)) && at(item)) return { text: `${ITEM_LABEL[item[0]] || 'den Gegenstand'} ${kind === 'secure' ? 'sichern' : 'aufnehmen'}`, prog };
+  if (kind === 'destroy' && !charge && at(obj)) return { text: 'Sprengladung anbringen', prog };
+  return null;
+}
+function updateMissionHud() {
+  const info = missionUI.info, m = missionUI.m;
+  if (!info || !m) { $('wave-label').textContent = 'MISSION'; $('enemies-label').textContent = ''; return; }
+  const [step, kind, x, , z, , carrier, alarm, item, , charge] = m;
+  $('wave-label').textContent = `MISSION ${info.level}/${info.total} · ${info.title}`;
+  const d = Math.round(Math.hypot(x - player.pos.x, z - player.pos.z));
+  let label = info.steps[step] || 'Mission erfüllt';
+  if (kind === 'extract' && info.item && !carrier && item) label = `${ITEM_LABEL[item[0]] ? ITEM_LABEL[item[0]][0].toUpperCase() + ITEM_LABEL[item[0]].slice(1) : 'Gegenstand'} liegt am Boden – aufnehmen!`;
+  let txt = `▸ ${label}${kind === 'done' ? '' : ` · ${d} m`}`;
+  if (charge > 0) txt = `💥 Sprengung in ${Math.ceil(charge)} s – weg da!`;
+  if (carrier === game.myId) txt += ` · DU TRÄGST ${C.ITEM_NAMES[info.item] || ''}`;
+  else if (carrier) txt += ` · ${esc(game.room?.players.find((p) => p.id === carrier)?.name || 'Mitspieler')} trägt es`;
+  if (alarm) txt = `<span style="color:#ff4b3e">ALARM</span> · ${txt}`;
+  const el = $('enemies-label');
+  if (el.innerHTML !== txt) el.innerHTML = txt;
+}
+net.on('mission', (info) => {
+  missionUI.info = info;
+  clearMissionScene();
+  game.nadeMode = null;
+  showBriefing(info);
+  hud.banner(`MISSION ${info.level}: ${info.title}`, '#ffd23c', 2.6);
+  audio.play('wave_start', 0.7, 0);
+  audio.setMusic('music_battle');
+});
+net.on('mstep', ({ done, next }) => {
+  hud.banner(next ? `✓ ${done}` : 'MISSION ERFÜLLT!', '#7ed957', 2.2);
+  if (next) setTimeout(() => hud.notify(`Nächstes Ziel: ${next}`, 3), 1200);
+  audio.play('wave_clear', 0.7, 0);
+});
+net.on('mevent', (ev) => {
+  if (ev.kind === 'dropped') hud.banner(`${ev.name} VERLOREN – wieder aufnehmen!`, '#ffb347', 2.2);
+  else if (ev.kind === 'picked') hud.notify(`${esc(ev.by)} hat ${ev.name} wieder`, 2);
+  else if (ev.kind === 'planted') { hud.banner(`LADUNG GELEGT – ${ev.t} s – WEG DA!`, '#ff4b3e', 2.4); audio.play('countdown', 0.8, 0); }
+  else if (ev.kind === 'blast') { const p = new THREE.Vector3(ev.x, ev.y + 0.6, ev.z); explosion(p, false); explosion(p.clone().add(new THREE.Vector3(1, 1, 0)), false); audio.playAt('explosion', ev.x, ev.y, ev.z, { volume: 1, maxDist: 220 }); }
+});
+net.on('alarm', ({ on }) => {
+  if (on) { hud.banner('ALARM! IHR WURDET ENTDECKT', '#ff4b3e', 2.4); audio.play('boss', 0.6, 0); audio.setMusic('music_boss', 1); }
+  else { hud.banner('Alarm vorbei – sie haben euch verloren', '#8fd3ff', 2.2); audio.setMusic('music_battle', 2); }
+});
+net.on('reinforce', ({ n }) => hud.feed(`<b style="color:#ff4b3e">Feindliche Verstärkung</b> im Anmarsch (${n})`));
+
 net.on('wave', ({ wave, boss, final }) => {
   game.wave = wave;
   if (wave > 1) grenades.refill();
@@ -380,6 +515,7 @@ net.on('countdown', ({ left }) => {
 net.on('finish', (f) => {
   audio.setMusic(null, 0.8);
   audio.play(f.result === 'WIN' ? 'win' : 'gameover', 0.8, 0);
+  clearMissionScene(); missionUI.info = null; briefing.classList.add('hidden');
   exitPlaying();
   game.state = 'LOBBY';
   showResults(f);
@@ -391,6 +527,7 @@ net.on('snap', (s) => {
   if (game.state !== 'PLAYING') return;
   weather.setState(s.env);
   game.wave = s.wave;
+  if (s.m !== undefined) updateMissionScene(s.m);
   game.left = s.left;
   game.teamScore = s.score;
   game.boss = s.boss;
@@ -428,6 +565,7 @@ net.on('snap', (s) => {
     e.hp = hp; e.moving = moving === 1; e.vaulting = moving === 2; e.aim = aim;
     e.crouch = !!(flags & 1); e.reloading = !!(flags & 2);          // geduckt / laedt nach (in Deckung)
     e.sights = !!(flags & 4);                                         // Scharfschuetze legt auf einen an
+    e.engaged = !!(flags & 8);                                        // hat einen von uns im Visier (Radar)
     e.hpBar.set(hp / maxHp);
   }
   for (const [id, e] of game.enemies) if (!seenE.has(id)) { scene.remove(e.model.root); if (e.glint) scene.remove(e.glint); game.enemies.delete(id); }
@@ -696,6 +834,18 @@ function releaseNade(kind) {
   if (!canThrow()) { grenades.cancelAim(); return; }
   const k = grenades.aiming;
   if (grenades.release()) hud.notify(k === 'smoke' ? `RAUCH! (${grenades.smoke} übrig)` : `GRANATE! (${grenades.count} übrig)`, 1);
+}
+
+/** Platz 4/5: Granate in die Hand nehmen (Feuer halten = zielen, loslassen = werfen) */
+function selectNade(kind) {
+  if (!canThrow()) return;
+  if (grenades.left(kind) <= 0) { hud.notify(kind === 'smoke' ? 'Keine Rauchgranate' : 'Keine Granaten', 1.2); return; }
+  game.nadeMode = game.nadeMode === kind ? null : kind;
+  audio.play('switch', 0.4);
+}
+function nadeFire(down) {
+  if (down) startNade(game.nadeMode);
+  else { releaseNade(game.nadeMode); if (grenades.left(game.nadeMode) <= 0) game.nadeMode = null; }
 }
 
 /** Aktuelle Waffe wegwerfen (wie in Taktik-Shootern). Das Messer bleibt immer. */
@@ -1001,11 +1151,11 @@ document.addEventListener('mousemove', (e) => {
 });
 document.addEventListener('mousedown', (e) => {
   if (!locked() || game.state !== 'PLAYING') return;
-  if (e.button === 0) { game.firing = true; if (canAct()) weapons.tryShoot(); }
+  if (e.button === 0) { if (game.nadeMode) { nadeFire(true); return; } game.firing = true; if (canAct()) weapons.tryShoot(); }
   if (e.button === 2) game.aiming = true;
 });
 document.addEventListener('mouseup', (e) => {
-  if (e.button === 0) game.firing = false;
+  if (e.button === 0) { game.firing = false; if (game.nadeMode) nadeFire(false); }
   if (e.button === 2) game.aiming = false;
 });
 document.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -1045,9 +1195,10 @@ document.addEventListener('keydown', (e) => {
   if (e.repeat) return;
   const act = canAct();
   switch (e.code) {
-    case 'Digit1': case 'Digit2': case 'Digit3': case 'Digit4': case 'Digit5': case 'Digit6': case 'Digit7':
-      weapons.switchTo(Number(e.code.slice(5)) - 1); break;
-    case 'KeyQ': weapons.cycle(1); break;
+    case 'Digit1': case 'Digit2': case 'Digit3': game.nadeMode = null; grenades.cancelAim(); weapons.selectSlot(Number(e.code.slice(5))); break;
+    case 'Digit4': selectNade('frag'); break;
+    case 'Digit5': selectNade('smoke'); break;
+    case 'KeyQ': game.nadeMode = null; weapons.cycle(1); break;
     case 'KeyR': if (act) weapons.reload(); break;
     case 'KeyC': case 'ControlLeft': if (act) player.toggleStance('crouch'); break;
     case 'KeyX': case 'KeyZ': if (act) player.toggleStance('prone'); break;
@@ -1221,6 +1372,7 @@ function updateEnemies(dt) {
     const sp = Math.hypot(e.x - px, e.z - pz) / Math.max(dt, 1e-3);
     e.model.root.position.set(e.x, e.y, e.z);
     e.model.root.rotation.y = e.yaw;
+    e.model.root.visible = Math.hypot(e.x - camera.position.x, e.z - camera.position.z) < (touchMode ? 140 : 190);
     const mvA = sp > 0.3 ? Math.atan2(e.x - px, e.z - pz) - e.yaw : 0;
     e.model.setLowered?.(e.reloading);                                    // beim Nachladen Waffe gesenkt
     if (e.sights || e.glint) {
@@ -1446,9 +1598,13 @@ function frame() {
       if (r.downed && Math.hypot(r.pos.x - player.pos.x, r.pos.z - player.pos.z) <= C.REVIVE_RADIUS) { near = r; break; }
     }
   }
-  const using = !!near && (player.keys.has('KeyE') || touch.use);
-  if (touchMode) { touch.showUse(!!near); touch.setWeaponName(weapons.spec.name); }
-  if (near) {
+  const mUse = alive && !near ? missionUse() : null;
+  const using = (!!near || !!mUse) && (player.keys.has('KeyE') || touch.use);
+  if (touchMode) { touch.showUse(!!near || !!mUse); touch.setWeaponName(weapons.spec.name); if (touch.useBtn) touch.useBtn.textContent = mUse ? 'E HALTEN' : 'E HELFEN'; }
+  if (mUse) {
+    hud.prompt(using ? `${mUse.text[0].toUpperCase() + mUse.text.slice(1)} …<div class="bar"><div style="width:${Math.round(mUse.prog * 100)}%"></div></div>`
+      : `<b>E</b> halten: ${mUse.text}`);
+  } else if (near) {
     const name = game.room?.players.find((p) => p.id === near.id)?.name || 'Mitspieler';
     hud.prompt(using ? `Belebe ${esc(name)} wieder …<div class="bar"><div style="width:${Math.round(near.revive * 100)}%"></div></div>`
       : `<b>E</b> halten: ${esc(name)} wiederbeleben`);
@@ -1500,7 +1656,7 @@ function frame() {
     hud.setStance(player.stance, player.sprinting,
       inVeh ? (game.myVeh.seat === 0 ? 'FAHRER' : game.myVeh.seat === C.MG_SEAT[inVeh.type] ? 'BORD-MG' : 'MITFAHRER')
         : player.diving ? 'TAUCHEN' : player.swimming ? 'SCHWIMMEN' : player.ladder ? 'KLETTERN' : null);
-    hud.setWave(game.wave, game.left);
+    updateMissionHud();
     { const ic = { clear: '☀', cloudy: '☁', rain: '🌧', fog: '🌫' }[env.weather] || ''; const nm = C.WEATHER_NAMES[env.weather] || '';
       document.getElementById('clock').textContent = `${clockText(env.hour)} · ${env.night > 0.5 ? '☾ Nacht' : ic + ' ' + nm}${env.night > 0.5 && env.rain > 0.5 ? ' · 🌧 Regen' : ''}${env.night > 0.6 && !weather.torchOn && !touchMode ? ' · L = Taschenlampe' : ''}`; }
     if (touchMode) { touch.showTorch(env.night > 0.4 || weather.torchOn, weather.torchOn); touch.showNvg(nvg.owned, nvg.on); }
@@ -1511,7 +1667,8 @@ function frame() {
     hud.downed(me.downed, me.revive > 0 ? 'Du wirst wiederbelebt …'
       : `${game.lastDown ? `Erwischt von: ${game.lastDown} · ` : ''}Ein Mitspieler kann dich mit E wiederbeleben (${Math.ceil(me.downedT)} s)`, me.revive);
     game.enemyNades = (game.enemyNades || []).filter((n) => (n.t -= dt) > 0);
-    hud.drawRadar(player.pos, player.yaw, game.playersInfo.filter((p) => p.id !== game.myId), [...game.enemies.values()], [...game.pickups.values()], game.enemyNades);
+    const seenE = [...game.enemies.values()].filter((e) => e.engaged || Math.hypot(e.x - player.pos.x, e.z - player.pos.z) < 20);
+    hud.drawRadar(player.pos, player.yaw, game.playersInfo.filter((p) => p.id !== game.myId), seenE, [...game.pickups.values()], game.enemyNades, missionUI.goal);
   }
 
   renderer.render(scene, camera);

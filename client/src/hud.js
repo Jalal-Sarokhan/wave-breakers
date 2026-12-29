@@ -10,8 +10,9 @@ export class HUD {
     this.el = $('hud');
     this.timers = {};
     const slots = $('slots');
-    slots.innerHTML = C.WEAPONS.map((w, i) =>
-      `<div class="slot" id="slot${i}" style="background-image:url(${import.meta.env.BASE_URL}img/${w.image}.${w.melee ? 'svg' : 'png'})"><b>${i + 1}</b></div>`).join('');
+    // 5 Plaetze: 1 Messer, 2 Pistole, 3 Hauptwaffen, 4 Granate, 5 Rauch
+    slots.innerHTML = [1, 2, 3, 4, 5].map((n) => `<div class="slot" id="slotn${n}"><b>${n}</b><span class="sl"></span></div>`).join('');
+    this.slotImg = {};
     this.radar = $('radar').getContext('2d');
   }
 
@@ -60,12 +61,24 @@ export class HUD {
     $('ammo-mag').textContent = w.spec.melee ? '—' : w.reloading > 0 ? '…' : w.mags[i];
     $('ammo-res').textContent = w.spec.melee ? '' : w.reserves[i] === null ? '/ ∞' : `/ ${w.reserves[i]}`;
     $('reload-hint').classList.toggle('hidden', !(w.mags[i] === 0 && w.reserves[i] !== 0 && w.reloading <= 0));
-    C.WEAPONS.forEach((_, k) => {
-      const s = $(`slot${k}`);
-      s.classList.toggle('on', k === i);
-      s.classList.toggle('locked', !w.owned[k]);
-      s.classList.toggle('empty', w.owned[k] && w.totalLeft(k) <= 0);
-    });
+    const g = w.game.grenades, mode = w.game.nadeMode;
+    const sec = w.owned.findIndex((o, k) => o && C.isSecondary(k));
+    const prim = w.owned.map((o, k) => (o && C.isPrimary(k) ? k : -1)).filter((k) => k >= 0);
+    const pShow = prim.includes(i) ? i : prim[0] ?? -1;
+    const img = (k) => (k >= 0 ? `url(${import.meta.env.BASE_URL}img/${C.WEAPONS[k].image}.${C.WEAPONS[k].melee ? 'svg' : 'png'})` : 'none');
+    const set = (n, { k = -1, on, locked, empty, label = '' }) => {
+      const s = $(`slotn${n}`);
+      const bg = img(k);
+      if (this.slotImg[n] !== bg) { s.style.backgroundImage = bg; this.slotImg[n] = bg; }
+      s.classList.toggle('on', !!on); s.classList.toggle('locked', !!locked); s.classList.toggle('empty', !!empty);
+      const sl = s.querySelector('.sl'); if (sl.textContent !== label) sl.textContent = label;
+    };
+    set(1, { k: C.KNIFE, on: !mode && i === C.KNIFE });
+    set(2, { k: sec, on: !mode && i === sec, locked: sec < 0, empty: sec >= 0 && w.totalLeft(sec) <= 0 });
+    set(3, { k: pShow, on: !mode && prim.includes(i), locked: !prim.length, empty: pShow >= 0 && w.totalLeft(pShow) <= 0, label: prim.length > 1 ? '×2' : '' });
+    set(4, { on: mode === 'frag', locked: !g || g.count <= 0, label: g ? `GRAN ${g.count}` : '' });
+    set(5, { on: mode === 'smoke', locked: !g || g.smoke <= 0, label: g ? `RAUCH ${g.smoke}` : '' });
+    if (mode) { $('weapon-name').textContent = mode === 'smoke' ? 'RAUCHGRANATE' : 'GRANATE'; $('ammo-mag').textContent = ''; $('ammo-res').textContent = 'Feuer halten = zielen'; }
     $('crosshair').style.opacity = w.scoped ? 0 : 1 - w.aim * 0.7;
     // Luecke = Streuung in Pixeln (sanft nachgefuehrt): breit beim Laufen/Springen/Dauerfeuer, eng geduckt
     const cam = w.game.camera;
@@ -189,7 +202,7 @@ export class HUD {
     s.innerHTML = `<table><tr><th>Spieler</th><th>Punkte</th><th>Kills</th><th>Leben</th></tr>${rows}</table>`;
   }
 
-  drawRadar(me, yaw, players, enemies, pickups, nades = []) {
+  drawRadar(me, yaw, players, enemies, pickups, nades = [], goal = null) {
     const g = this.radar, W = 180, R = 90, range = 45;
     g.clearRect(0, 0, W, W);
     g.save();
@@ -240,6 +253,14 @@ export class HUD {
       g.strokeStyle = `rgba(255,150,40,${blink.toFixed(2)})`; g.lineWidth = 2;
       g.beginPath(); g.arc(x, y, rr, 0, Math.PI * 2); g.fill(); g.stroke();
       g.fillStyle = '#ffb22e'; g.beginPath(); g.arc(x, y, 2.5, 0, Math.PI * 2); g.fill();
+    }
+    // Missionsziel: gelbe Raute (ausserhalb der Reichweite am Rand, damit man die Richtung sieht)
+    if (goal) {
+      let [x, y] = toR(goal.x, goal.z);
+      const d = Math.hypot(x, y), edge = R - 9;
+      if (d > edge) { x *= edge / d; y *= edge / d; }
+      g.fillStyle = goal.extract ? '#5aff7a' : '#ffd23c'; g.strokeStyle = '#000'; g.lineWidth = 1.5;
+      g.beginPath(); g.moveTo(x, y - 7); g.lineTo(x + 6, y); g.lineTo(x, y + 7); g.lineTo(x - 6, y); g.closePath(); g.fill(); g.stroke();
     }
     g.fillStyle = '#fff';
     g.beginPath(); g.moveTo(0, -7); g.lineTo(5, 5); g.lineTo(-5, 5); g.closePath(); g.fill();

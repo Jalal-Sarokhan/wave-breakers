@@ -61,7 +61,7 @@ function box(g, w, h, d, mat, x, y, zFwd) {
 const v = (x, y, zFwd) => new THREE.Vector3(x, y, -zFwd);
 
 // ---------------------------------------------------------------- Modelle
-function pistol() {   // Dienstpistole (Poly Haven, CC0): liegt entlang +X, Muendung bei +X
+function pistol(variant) {   // Dienstpistole (Poly Haven, CC0): liegt entlang +X, Muendung bei +X
   const g = new THREE.Group();
   const p = assets.pistol.clone(true);
   const bb = new THREE.Box3();
@@ -70,7 +70,17 @@ function pistol() {   // Dienstpistole (Poly Haven, CC0): liegt entlang +X, Muen
   p.rotation.y = Math.PI / 2;
   p.position.set(0, -0.058, bb.min.x);
   g.add(p);
-  const L = bb.max.x - bb.min.x;
+  let L = bb.max.x - bb.min.x;
+  // Varianten aus demselben Modell: Revolver groesser + hell (Stahl), Automatik dunkel mit langem Magazin
+  if (variant) {
+    const tint = variant === 'REVOLVER' ? new THREE.Color(0.95, 0.95, 1.0) : new THREE.Color(0.35, 0.35, 0.38);
+    p.traverse((o) => { if (o.isMesh) { o.material = o.material.clone(); o.material.color.multiply(tint); if (variant === 'REVOLVER') o.material.metalness = 0.9; } });
+    if (variant === 'REVOLVER') { g.scale.setScalar(1.15); L *= 1.15; }
+    else {
+      const mag = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.09, 0.03), new THREE.MeshStandardMaterial({ color: 0x18181a, roughness: 0.6 }));
+      mag.position.set(0, -0.15, 0.04); g.add(mag);
+    }
+  }
   // beidhaendiger Griff: rechte Hand am Griffstueck, linke Hand stuetzt von unten-links
   return { group: g, length: L, gripR: v(0.0, -0.085, 0.045), gripL: v(-0.012, -0.095, 0.07), muzzle: v(0, 0, L + 0.01),
     sightY: 0.012, view: { x: -0.03, y: 0.02, z: -0.42 } };
@@ -186,6 +196,7 @@ export function makeGun(name) {
   let gun;
   switch (name) {
     case 'PISTOLE': gun = pistol(); break;
+    case 'REVOLVER': case 'AUTOMATIK': gun = pistol(name); break;
     case 'SMG': gun = smg(); break;
     case 'SCHROTFLINTE': gun = shotgun(); break;
     case 'RAKETE': case 'BOSS-KANONE': gun = rpg(); break;
