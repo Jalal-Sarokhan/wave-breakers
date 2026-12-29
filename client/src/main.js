@@ -137,6 +137,13 @@ $('highscore-label').textContent = `Team-Highscore: ${store.get('wb_highscore', 
 
 function showScreen(id) {
   for (const s of ['menu', 'lobby', 'click-to-play', 'loading']) $(s).classList.toggle('hidden', s !== id);
+  if (game.state === 'PLAYING') {
+    // Allein im Raum haelt das Pause-Menue das Spiel wirklich an; mit Mitspielern laeuft es weiter
+    const paused = id === 'click-to-play';
+    if (paused !== game.pauseSent) { game.pauseSent = paused; net.emit('pause', paused); }
+    $('pause-note').textContent = game.playersInfo.length <= 1
+      ? 'Spiel angehalten – du bist allein im Raum.' : 'Das Spiel läuft weiter, deine Mitspieler kämpfen!';
+  }
 }
 
 function playerName() {

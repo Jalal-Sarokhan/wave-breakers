@@ -54,6 +54,7 @@ export class Room {
       case 'tyre': return this.onTyre(id, data || {});
       case 'vhit': return this.onVehicleHit(id, data || {});
       case 'nade': return this.onNade(id, data || {});
+      case 'pause': { const p = this.players.get(id); if (p) p.paused = !!data; return undefined; }
       default: return undefined;
     }
   }
@@ -378,7 +379,7 @@ export class Room {
     this.emit('brokenAll', { list: [], glass: [] });
     for (const p of this.players.values()) {
       Object.assign(p, { kills: 0, headshots: 0, score: 0, combo: 0, lastKill: -99, bestCombo: 0,
-        shots: 0, hits: 0, revives: 0, downs: 0 });
+        shots: 0, hits: 0, revives: 0, downs: 0, paused: false });
       this.spawnPlayer(p, false);
     }
     this.emit('started', { difficulty: this.difficultyName });
@@ -655,6 +656,8 @@ export class Room {
     const dt = Math.min(0.1, (now - this.lastTick) / 1000);
     this.lastTick = now;
     if (this.state !== 'PLAYING') return;
+    // Einzelspieler im Pause-Menue: alles anhalten (Gegner, Wellen, Uhrzeit)
+    if (this.players.size === 1 && this.players.values().next().value.paused) return;
     this.time += dt;
 
     // Gegner nachschieben (nicht zu viele gleichzeitig)

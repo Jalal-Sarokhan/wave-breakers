@@ -607,6 +607,21 @@ function openYaw(layout, x, z, yaw0, r) {
   return best;
 }
 
+/** Wie weit kommt ein Boot geradeaus, bevor der Bug auf Grund laeuft? (bis 20 m) */
+function seaRun(x, z, yaw) {
+  const fx = Math.sin(yaw), fz = Math.cos(yaw);
+  for (let d = 0; d < 20; d += 0.5) if (heightAt(x + fx * (d + 2.6), z + fz * (d + 2.6)) > C.WATER_LEVEL - 0.7) return d;
+  return 20;
+}
+function seaYaw(x, z, yaw0) {
+  let best = yaw0, bd = seaRun(x, z, yaw0);
+  for (let k = 1; k < 16 && bd < 15; k++) {
+    const yaw = yaw0 + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * (Math.PI / 8), d = seaRun(x, z, yaw);   // abwechselnd links/rechts
+    if (d > bd) { bd = d; best = yaw; }
+  }
+  return best;
+}
+
 function buildVehicleSpots(layout) {
   const rng = mulberry32(77);
   const centers = [...VILLAGES, ...OUTPOSTS, [0, 16]];
@@ -643,11 +658,12 @@ function buildVehicleSpots(layout) {
       break;
     }
   }
-  // Boote: im Meer vor vier Straenden, Bug parallel zum Ufer
+  // Boote: im Meer vor vier Straenden, mit etwas Wasser unter dem Rumpf.
+  // Bug moeglichst parallel zum Ufer, aber nie Richtung Strand (die Kueste ist kein Kreis)
   for (const a0 of [0.35, 1.95, 3.55, 5.15]) {
     for (let r = C.ISLAND_RADIUS + 1; r < C.ISLAND_RADIUS + 25; r += 0.5) {
       const x = Math.cos(a0) * r, z = Math.sin(a0) * r;
-      if (heightAt(x, z) < C.WATER_LEVEL - 0.9) { spots.push({ x, z, yaw: a0 + Math.PI / 2, type: 'boat' }); break; }
+      if (heightAt(x, z) < C.WATER_LEVEL - 1.6) { spots.push({ x, z, yaw: seaYaw(x, z, a0 + Math.PI / 2), type: 'boat' }); break; }
     }
   }
   return spots;
