@@ -145,6 +145,7 @@ const touch = new TouchControls({
   vehicle() { toggleVehicle(); },
   seat() { switchSeat(); },
   torch() { toggleTorch(); },
+  nvg() { toggleNvg(); },
   menu() {
     game.touchPaused = true;
     game.firing = false;
@@ -341,12 +342,14 @@ net.on('started', () => {
   game.lastDown = '';
   $('results').classList.add('hidden');
   grenades.clear(); grenades.reset();
+  resetNvg();
   startPlaying();
 });
 net.on('respawn', ({ x, y, z }) => {
   player.reset(x, y, z);
   weapons.reset();
   grenades.reset();
+  resetNvg();
   weapons.buildGun();
   if (game.state === 'PLAYING' && game.me.dead) hud.banner('ZURÜCK IM KAMPF!', '#7ed957', 1.8);
 });
@@ -588,6 +591,9 @@ net.on('pickupgone', ({ id, by, kind, w, mag, res: ammoRes }) => {
       hud.notify(res === 'new' ? `${name} AUFGENOMMEN` : `+ MUNITION (${name})`, 1.6);
       audio.play(res === 'new' ? 'switch' : 'pickup_ammo', 0.8);
     } else if (kind === 'ammo') { weapons.addCrate(); hud.notify('+ MUNITION'); audio.play('pickup_ammo', 0.7); }
+    else if (kind === 'nade') { grenades.count = Math.min(C.GRENADE.max, grenades.count + 1); hud.notify('+ GRANATE'); audio.play('pickup_ammo', 0.7); }
+    else if (kind === 'smoke') { grenades.smoke = Math.min(C.SMOKE.max, grenades.smoke + 1); hud.notify('+ RAUCHGRANATE'); audio.play('pickup_ammo', 0.7); }
+    else if (kind === 'nvg') { nvg.owned = true; hud.notify(`NACHTSICHTGERÄT – ${touchMode ? 'Knopf NV' : 'Taste J'} ein/aus`, 2.5); audio.play('switch', 0.8); }
     else { hud.notify('+ LEBEN'); hud.heal(); audio.play('pickup_health', 0.7); }
   } else if (pk) audio.playAt(kind === 'ammo' ? 'pickup_ammo' : 'pickup_health', pk.x, pk.y, pk.z, { volume: 0.4, maxDist: 25 });
 });
@@ -850,11 +856,38 @@ function addPickup(pk) {
   } else if (pk.kind === 'ammo') {
     box(0x5f6937, 0.8, 0.45, 0.5); box(0xebc83c, 0.82, 0.12, 0.52, 0, 0.08);
     for (const dx of [-0.2, 0, 0.2]) box(0xdcaa3c, 0.08, 0.25, 0.08, dx, 0.3);
+  } else if (pk.kind === 'nade' || pk.kind === 'smoke') {
+    // zwei Granaten nebeneinander (Splitter: olivgruen rund, Rauch: graue Dose)
+    const mat = new THREE.MeshLambertMaterial({ color: pk.kind === 'nade' ? 0x3d4a2c : 0x8a8f94 });
+    const top = new THREE.MeshLambertMaterial({ color: 0x9a9da0 });
+    for (const dx of [-0.13, 0.13]) {
+      const b = new THREE.Mesh(pk.kind === 'nade' ? new THREE.SphereGeometry(0.13, 12, 10) : new THREE.CylinderGeometry(0.1, 0.1, 0.34, 12), mat);
+      if (pk.kind === 'nade') b.scale.y = 1.25;
+      b.position.x = dx; b.castShadow = true; inner.add(b);
+      const t = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.055, 0.08, 8), top);
+      t.position.set(dx, pk.kind === 'nade' ? 0.18 : 0.21, 0); inner.add(t);
+    }
+    const tag = makeNameTag(pk.kind === 'nade' ? 'GRANATE' : 'RAUCH', pk.kind === 'nade' ? 0xb4d27a : 0xd8dde2, false);
+    tag.scale.set(1.0, 0.25, 1); tag.position.y = 1.05; g.add(tag);
+  } else if (pk.kind === 'nvg') {
+    // Nachtsichtgeraet: Halteplatte + zwei Roehren mit gruenem Glas
+    const dark = new THREE.MeshLambertMaterial({ color: 0x23262a });
+    const glass = new THREE.MeshBasicMaterial({ color: 0x3cff6e });
+    const plate = new THREE.Mesh(pickupGeo.box, dark); plate.scale.set(0.42, 0.14, 0.12); inner.add(plate);
+    for (const dx of [-0.11, 0.11]) {
+      const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.08, 0.26, 14).rotateX(Math.PI / 2), dark);
+      tube.position.set(dx, -0.02, 0.15); tube.castShadow = true; inner.add(tube);
+      const lens = new THREE.Mesh(new THREE.CircleGeometry(0.06, 14), glass);
+      lens.position.set(dx, -0.02, 0.285); inner.add(lens);
+    }
+    const tag = makeNameTag('NACHTSICHT', 0x7dff9a, false);
+    tag.scale.set(1.2, 0.3, 1); tag.position.y = 1.05; g.add(tag);
   } else {
     box(0xf0f0f0, 0.7, 0.45, 0.45); box(0xdc1e1e, 0.46, 0.13, 0.47); box(0xdc1e1e, 0.13, 0.46, 0.47);
   }
+  const RING = { weapon: 0x5ab4ff, ammo: 0xffdc50, nade: 0xb4d27a, smoke: 0xd8dde2, nvg: 0x3cff6e };
   const ring = new THREE.Mesh(pickupGeo.ring, new THREE.MeshBasicMaterial({
-    color: pk.kind === 'weapon' ? 0x5ab4ff : pk.kind === 'ammo' ? 0xffdc50 : 0x5aff78, transparent: true, opacity: 0.5, depthWrite: false }));
+    color: RING[pk.kind] ?? 0x5aff78, transparent: true, opacity: 0.5, depthWrite: false }));
   ring.position.y = 0.06;
   g.add(ring);
   g.position.set(pk.x, pk.y ?? heightAt(pk.x, pk.z), pk.z);
@@ -1014,6 +1047,7 @@ document.addEventListener('keydown', (e) => {
     case 'KeyG': startNade('frag'); break;
     case 'KeyH': startNade('smoke'); break;
     case 'KeyK': dropWeapon(); break;
+    case 'KeyJ': toggleNvg(); break;
     case 'KeyL': toggleTorch(); break;
     case 'KeyV':
       player.view = player.view === 'first' ? 'third' : 'first';
@@ -1030,6 +1064,29 @@ document.addEventListener('keyup', (e) => {
   if (e.code === 'KeyH') releaseNade('smoke');
 });
 window.addEventListener('blur', () => { player.keys.clear(); game.firing = false; grenades.cancelAim(); });
+
+// ---------------------------------------------------------------- Nachtsichtgeraet
+// Fundstueck (Bunker / grosses Haus). An: Bild viel heller (Belichtung) und gruen, mit Rand-Abdunklung.
+const nvg = { owned: false, on: false };
+game.nvg = nvg; game.setNvg = (on) => setNvg(on);
+const nvOverlay = document.createElement('div');
+nvOverlay.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:3;display:none;' +
+  'background:radial-gradient(ellipse at 50% 50%, rgba(0,0,0,0) 52%, rgba(0,12,0,0.55) 78%, rgba(0,0,0,0.92) 100%),' +
+  'repeating-linear-gradient(0deg, rgba(0,0,0,0.07) 0px, rgba(0,0,0,0.07) 1px, rgba(0,0,0,0) 2px, rgba(0,0,0,0) 3px)';
+document.body.appendChild(nvOverlay);
+function toggleNvg() {
+  if (!nvg.owned) { hud.notify('Kein Nachtsichtgerät – such in Bunkern', 1.5); return; }
+  setNvg(!nvg.on);
+  hud.notify(nvg.on ? 'NACHTSICHT AN' : 'NACHTSICHT AUS', 1);
+  audio.play('switch', 0.5);
+}
+function setNvg(on) {
+  nvg.on = on;
+  nvOverlay.style.display = on ? 'block' : 'none';
+  renderer.domElement.style.filter = on ? 'grayscale(1) sepia(1) hue-rotate(62deg) saturate(2.6) contrast(1.15)' : '';
+}
+function resetNvg() { nvg.owned = false; setNvg(false); }
+const baseExposure = renderer.toneMappingExposure;
 
 function toggleTorch() {
   hud.notify(weather.toggleTorch() ? 'TASCHENLAMPE AN' : 'TASCHENLAMPE AUS', 1);
@@ -1354,6 +1411,8 @@ function frame() {
   updateEnemies(dt);
   updatePickups(dt, t);
   const env = weather.update(dt, t);
+  // Nachtsicht hellt nachts stark auf (tagsueber nur leicht -> blendet nicht voellig)
+  renderer.toneMappingExposure = baseExposure * (nvg.on ? 1.3 + 5.5 * env.night : 1);
   // Kamera unter Wasser: dichter blauer Nebel, dumpfer Ton
   const camUnder = camera.position.y < C.WATER_LEVEL - 0.05 && heightAt(camera.position.x, camera.position.z) < C.WATER_LEVEL;
   if (camUnder) { scene.fog.color.setRGB(0.04, 0.17, 0.2).multiplyScalar(1 - env.night * 0.7); scene.fog.density = 0.11; }
@@ -1408,7 +1467,7 @@ function frame() {
     net.emit('state', {
       p: [+player.pos.x.toFixed(2), +player.pos.y.toFixed(2), +player.pos.z.toFixed(2)],
       yaw: +(climbing ? player.ladderYaw : player.yaw).toFixed(3), pitch: +player.pitch.toFixed(3), st: climbing ? 'climb' : swim ? (player.underwater ? 'dive' : 'swim') : player.stance,
-      sp: player.sprinting, w: weapons.index, inv: weapons.inventory(), u: using, uw: player.underwater && !inVeh,
+      sp: player.sprinting, w: weapons.index, inv: weapons.inventory(), gr: [grenades.count, grenades.smoke], nv: nvg.owned, u: using, uw: player.underwater && !inVeh,
       v: driver ? [drive.x, drive.y, drive.z, drive.yaw, drive.pitch, drive.roll, drive.speed].map((n) => +n.toFixed(3)) : undefined,
     });
   }
@@ -1430,7 +1489,7 @@ function frame() {
     hud.setWave(game.wave, game.left);
     { const ic = { clear: '☀', cloudy: '☁', rain: '🌧', fog: '🌫' }[env.weather] || ''; const nm = C.WEATHER_NAMES[env.weather] || '';
       document.getElementById('clock').textContent = `${clockText(env.hour)} · ${env.night > 0.5 ? '☾ Nacht' : ic + ' ' + nm}${env.night > 0.5 && env.rain > 0.5 ? ' · 🌧 Regen' : ''}${env.night > 0.6 && !weather.torchOn && !touchMode ? ' · L = Taschenlampe' : ''}`; }
-    if (touchMode) touch.showTorch(env.night > 0.4 || weather.torchOn, weather.torchOn);
+    if (touchMode) { touch.showTorch(env.night > 0.4 || weather.torchOn, weather.torchOn); touch.showNvg(nvg.owned, nvg.on); }
     hud.setScores(game.teamScore, me.score, me.combo);
     hud.setBoss(game.boss);
     hud.team(game.playersInfo, game.myId);

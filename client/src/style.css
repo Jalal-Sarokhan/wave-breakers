@@ -218,6 +218,7 @@ label.sens input { grid-column: 1 / -1; width: 100%; accent-color: var(--accent)
 /* links neben dem Wellen-Titel (vorher lag der Knopf auf der Uhrzeit-Zeile) */
 #t-menu { left: calc(50% - 135px); top: 8px; width: 40px; height: 40px; margin-left: -20px; font-size: 14px; }
 #t-torch { left: 116px; top: 10px; width: 46px; height: 46px; font-size: 10px; }
+#t-nvg { left: 168px; top: 10px; width: 46px; height: 46px; font-size: 11px; background: rgba(60,255,110,0.25); border-color: #3cff6e; }
 
 body.touch #slots, body.touch #chat, body.touch #reload-hint, body.touch #stance { display: none; }
 body.touch #bottom-right { bottom: auto; top: 64px; right: 12px; }

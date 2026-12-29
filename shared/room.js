@@ -412,6 +412,8 @@ export class Room {
     if (!Array.isArray(s.p) || s.p.length !== 3 || !s.p.every(Number.isFinite)) return;
     if (p.downed || p.dead) { p.yaw = +s.yaw || 0; p.pitch = +s.pitch || 0; return; }
     p.x = s.p[0]; p.y = s.p[1]; p.z = s.p[2];
+    if (Array.isArray(s.gr) && s.gr.length === 2) p.gr = s.gr.map((n) => Math.max(0, Math.min(9, n | 0)));
+    p.nvg = !!s.nv;
     if (Array.isArray(s.inv)) p.inv = s.inv.filter((i) => Number.isInteger(i) && C.WEAPONS[i]).slice(0, C.WEAPONS.length);
     p.yaw = +s.yaw || 0; p.pitch = +s.pitch || 0;
     p.stance = ['stand', 'crouch', 'prone', 'swim', 'dive', 'climb'].includes(s.st) ? s.st : 'stand';
@@ -555,6 +557,7 @@ export class Room {
     const boss = C.BOSS_WAVES.includes(this.wave);
     if (boss) { this.spawnEnemy(true); this.waveTotal++; }
     this.restockWeapons();
+    this.restockLoot();
     // zerstoerte Jeeps stehen zur neuen Welle wieder am Parkplatz
     for (const [id, v] of this.vehicles) {
       if (v.dead) this.vehicles.set(id, this.newVehicle(id, v.spot));
@@ -615,8 +618,8 @@ export class Room {
       shootTimer: rnd(0.8, e.spec.interval + 0.8), attackTimer: 0, strafeDir: pick([-1, 1]),
       strafeTimer: rnd(1, 3), los: false, losTimer: rnd(0, 0.2), steerTimer: 0, steerKey: null,
       steerAngle: 0, target: null, targetTimer: 0, moving: false, aim: 0, stepAcc: 0,
-      // Haeuser stuermen: MP + Schrotflinte immer, Scharfschuetzen nie, sonst meistens (Boss passt nicht durch Tueren)
-      storm: !e.boss && (e.w === 1 || e.w === 2 || (e.w !== 3 && Math.random() < 0.65)),
+      // Haeuser stuermen nur MP + Schrotflinte (Boss passt nicht durch Tueren); die anderen halten Stellung
+      storm: !e.boss && (e.w === 1 || e.w === 2),
       zone: 'out', lastZone: 'out', wp: null, committed: null, navTimer: Math.random() * 0.3, vx: 0, vz: 0,
       ammo: e.spec.mag ?? 99, reloadT: 0, cover: null, crouch: false, dodge: null, dodgeCd: rnd(1, 3),
       nades: e.boss ? 0 : 1, flank: 0, post: null, postT: 0, postSearch: 0, atPost: false, postWp: null, postWpT: 0,
@@ -653,9 +656,24 @@ export class Room {
     }
   }
 
+  /**
+   * Ausruestung an festen Fundorten (Haeuser, Gelaende): zu Spielbeginn alle, danach liegt ein
+   * aufgehobenes Teil nur mit etwas Glueck zur neuen Welle wieder da (sonst zu viel).
+   * spot: -1 = fester Fundort (verschwindet nicht nach Zeit).
+   */
+  restockLoot() {
+    const present = new Set([...this.pickups.values()].filter((p) => p.loot !== undefined).map((p) => p.loot));
+    (this.layout.lootSpots || []).forEach((sp, i) => {
+      if (present.has(i) || (this.wave > 1 && Math.random() > C.LOOT_RESPAWN_CHANCE)) return;
+      const pk = { id: this.nextPickupId++, kind: sp.kind, x: sp.x, z: sp.z, y: sp.y, age: 0, spot: -1, loot: i };
+      this.pickups.set(pk.id, pk);
+      this.emit('pickup', pk);
+    });
+  }
+
   /** Aufgehobene Kartenwaffen liegen zur neuen Welle wieder am Fundort. */
   restockWeapons() {
-    const present = new Set([...this.pickups.values()].filter((p) => p.spot !== undefined).map((p) => p.spot));
+    const present = new Set([...this.pickups.values()].filter((p) => p.spot !== undefined && p.loot === undefined).map((p) => p.spot));
     this.layout.weaponSpots.forEach((sp, i) => {
       if (present.has(i)) return;
       const pk = { id: this.nextPickupId++, kind: 'weapon', w: sp.w, x: sp.x, z: sp.z, y: sp.y, age: 0, spot: i };
@@ -824,12 +842,17 @@ export class Room {
             continue;
           }
         }
+        if (pk.kind === 'nade' && (p.gr?.[0] ?? 0) >= C.GRENADE.max) continue;
+        if (pk.kind === 'smoke' && (p.gr?.[1] ?? 0) >= C.SMOKE.max) continue;
+        if (pk.kind === 'nvg' && p.nvg) continue;
         if (pk.kind === 'health') {
           if (p.hp >= C.PLAYER_MAX_HEALTH) continue;
           p.hp = Math.min(C.PLAYER_MAX_HEALTH, p.hp + C.HEALTH_PACK_AMOUNT);
         }
         this.pickups.delete(pk.id);
         if (pk.kind === 'weapon') p.inv = [...new Set([...(p.inv || [C.START_WEAPON]), pk.w])];
+        if (pk.kind === 'nade' || pk.kind === 'smoke') { p.gr = [...(p.gr || [0, 0])]; p.gr[pk.kind === 'nade' ? 0 : 1]++; }
+        if (pk.kind === 'nvg') p.nvg = true;
         this.emit('pickupgone', { id: pk.id, by: p.id, kind: pk.kind, w: pk.w, mag: pk.mag, res: pk.res });
         break;
       }
@@ -885,13 +908,16 @@ export class Room {
         if (od < 2.2) { cover = 1; break; }
       }
       s += cover * ps.cover;
+      // echte Deckung: geduckt unsichtbar, stehend freie Schusslinie -> verstecken und zum Schiessen hochkommen
+      const hidden = !lineOfSight(this.layout, rx, h + 0.8, rz, p.x, eyeY, p.z);
+      if (hidden) s += ps.cover * 1.5 + 1.5;
       // nicht alle auf einem Haufen
       for (const o of this.enemies.values()) {
         if (o === e) continue;
         const t = o.post || o, dd = Math.hypot(t.x - rx, t.z - rz);
         if (dd < 7) s -= (7 - dd) * 0.7;
       }
-      if (s > bs) { bs = s; best = { x: rx, z: rz }; }
+      if (s > bs) { bs = s; best = { x: rx, z: rz, hidden }; }
     }
     return best;
   }
@@ -1047,12 +1073,13 @@ export class Room {
     };
     // Ohne Sicht nicht ewig am Wunschabstand warten (Scharfschuetzen standen sonst minutenlang
     // hinter einem Haus/Huegel und die Welle endete nie): nach 3 s naeher heran, bis er wieder sieht
-    e.blind = e.los ? 0 : (e.blind || 0) + dt;
+    e.blind = e.los || e.hiding ? 0 : (e.blind || 0) + dt;   // versteckt sich absichtlich -> zaehlt nicht als 'sieht nichts'
+    e.hiding = false;
     // Nachladen (Magazin leer) - dazu laeuft er, wenn moeglich, in Deckung
     if (e.reloadT > 0) { e.reloadT -= dt; if (e.reloadT <= 0) { e.ammo = e.spec.mag ?? 99; e.cover = null; } }
     // Zielt der Spieler genau auf ihn, springt er manchmal zur Seite
     e.dodgeCd -= dt;
-    if (!e.dodge && e.dodgeCd <= 0 && e.los && !inside && !e.boss && !e.cover && dist > 4 && dist < 45) {
+    if (!e.dodge && e.dodgeCd <= 0 && e.los && !inside && !e.boss && !e.cover && !(e.atPost && e.post?.hidden) && dist > 4 && dist < 45) {
       const lx = -Math.sin(p.yaw), lz = -Math.cos(p.yaw);
       const onMe = (lx * -fx + lz * -fz) > 0.995;                     // Blick des Spielers zeigt (fast) auf ihn
       if (onMe && Math.random() < 0.55) { e.dodge = { s: pick([-1, 1]), until: this.time + rnd(0.45, 0.8) }; e.dodgeCd = rnd(2.5, 5); }
@@ -1071,7 +1098,8 @@ export class Room {
       const lost = e.atPost && e.blind > (e.w === 3 ? 3.5 : 2);
       if ((!e.post || e.postT <= 0 || outOfRange || lost) && this.time >= e.postSearch) {
         e.postSearch = this.time + rnd(0.8, 1.4);
-        const np = this.findPost(e, p, ps);
+        // erst in der Naehe suchen, sonst im weiten Bogen -> nur wenn gar nichts geht, rueckt er naeher
+        const np = this.findPost(e, p, ps) || this.findPost(e, p, { ...ps, spread: Math.PI, min: ps.min * 0.75, max: ps.max * 1.25 });
         if (np) { e.post = np; e.postT = rnd(ps.hold[0], ps.hold[1]); e.atPost = false; e.postWpT = 0; }
         else if (!e.post || outOfRange || lost) e.post = null;   // nichts gefunden -> naeher heran (alter Anlauf)
         else e.postT = 2;
@@ -1102,8 +1130,19 @@ export class Room {
         if (!e.los) e.yaw = Math.atan2(sx, sz);
       } else {
         e.atPost = true;
-        // kurze Seitschritte in der Stellung (nicht beim Scharfschuetzen: der liegt still)
-        if (e.w !== 3) {
+        if (e.post.hidden) {
+          // in Deckung: geduckt warten, kurz hochkommen und schiessen, wieder abtauchen
+          if (e.reloadT > 0) e.hiding = true;                                 // nachladen hinter der Deckung
+          else {
+            e.peekT = (e.peekT ?? rnd(0.5, 2)) - dt;
+            if (e.peeking) {
+              if (e.justShot || e.peekT <= 0) { e.peeking = false; e.peekT = rnd(1.4, 3.4) * (e.w === 3 ? 1.4 : 1); }
+            } else if (e.peekT <= 0) { e.peeking = true; e.peekT = 2.4 + this.difficulty.react; }
+            e.hiding = !e.peeking;
+          }
+          e.justShot = false;
+        } else if (e.w !== 3) {
+          // kurze Seitschritte in der offenen Stellung (nicht beim Scharfschuetzen: der liegt still)
           e.strafeTimer -= dt;
           if (e.strafeTimer <= 0) { e.strafeDir = pick([-1, 0, 0, 1]); e.strafeTimer = rnd(0.8, 2); }
           if (e.strafeDir) { const [sx, sz] = steer(fz * e.strafeDir, -fx * e.strafeDir, 'pstrafe' + e.strafeDir); mx = sx * e.speed * 0.3; mz = sz * e.speed * 0.3; }
@@ -1134,7 +1173,8 @@ export class Room {
       }
     }
     // Geduckt: in der Deckung und beim Schiessen auf Distanz (Gewehr/Scharfschuetze) -> kleineres Ziel
-    e.crouch = !e.boss && !inside && (atCover || (e.atPost && e.w === 3) || (!!e.spec.crouch && e.los && dist > 14 && Math.hypot(mx, mz) < 0.5));
+    const peekPost = e.atPost && e.post?.hidden;            // dort steht er zum Schiessen auf und duckt sich zum Verstecken
+    e.crouch = !e.boss && !inside && (atCover || e.hiding || (!peekPost && ((e.atPost && e.w === 3) || (!!e.spec.crouch && e.los && dist > 14 && Math.hypot(mx, mz) < 0.5))));
     // Festgeklemmt (z. B. zwischen Kistenstapel und Schuppenwand, alle Ausweichrichtungen zu)?
     // Er will laufen, kommt aber kaum vom Fleck -> ein paar Schritte in eine zufaellige Richtung
     if (e.unstick && this.time < e.unstick.until) { mx = e.unstick.x * e.speed; mz = e.unstick.z * e.speed; }
@@ -1195,10 +1235,11 @@ export class Room {
       e.shootTimer -= dt;
       if (e.shootTimer <= 0) {
         this.enemyShoot(e, p, dist);
+        e.justShot = true;
         e.shootTimer = e.spec.interval * rnd(0.85, 1.2);
         if (--e.ammo <= 0) {
           e.reloadT = e.spec.reload ?? 2;
-          if (!e.boss && !inside) e.cover = this.findCover(e, p);
+          if (!e.boss && !inside && !(e.atPost && e.post?.hidden)) e.cover = this.findCover(e, p);   // in der Stellung laedt er hinter seiner Deckung
         }
       }
     }

@@ -80,6 +80,8 @@ export const START_WEAPON = 0;
 // Inventar wie in Taktik-Shootern: Pistole + hoechstens 2 Hauptwaffen, Messer immer dabei (nicht wegwerfbar)
 export const MAX_PRIMARY = 2;
 // Rauchgranate: Gegner sehen nicht durch den Rauch (auch nicht hinein / heraus)
+// feste Fundorte (Haeuser, Gelaende): ein aufgehobenes Teil liegt zur neuen Welle mit dieser Chance wieder da
+export const LOOT_RESPAWN_CHANCE = 0.4;
 export const SMOKE = { start: 1, max: 1, perWave: 1, fuse: 1.6, radius: 5.5, height: 4.5, duration: 16, grow: 2.5 };
 export const WEAPON_DROP_CHANCE = 0.3;   // Gegner laesst seine Waffe fallen
 export const WEAPONS = [
@@ -133,8 +135,8 @@ export const ENEMY_POSTS = {
   'SCHARFSCHÜTZE': { min: 32, max: 56, hold: [16, 28], high: 1.0, spread: 1.3, cover: 3.5 },
   GEWEHR: { min: 15, max: 25, hold: [7, 13], high: 0.45, spread: 1.4, cover: 2.5 },
   RAKETE: { min: 16, max: 28, hold: [7, 12], high: 0.45, spread: 1.2, cover: 2.0 },
-  SMG: { min: 7, max: 14, hold: [3, 6], high: 0, spread: 1.6, cover: 1.0 },
-  SCHROTFLINTE: { min: 4, max: 9, hold: [2.5, 5], high: 0, spread: 1.7, cover: 0.6 },
+  SMG: { min: 10, max: 17, hold: [5, 9], high: 0.2, spread: 1.6, cover: 2.0 },
+  SCHROTFLINTE: { min: 6, max: 11, hold: [4, 7], high: 0, spread: 1.7, cover: 1.6 },
 };
 
 // ---------- Boss ----------

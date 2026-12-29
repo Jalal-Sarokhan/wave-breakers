@@ -40,7 +40,8 @@ export class TouchControls {
       <button class="tb wide hidden" id="t-use">E HELFEN</button>
       <button class="tb wide hidden" id="t-veh">JEEP</button>
       <button class="tb wide hidden" id="t-seat">ZUM MG</button>
-      <button class="tb hidden" id="t-torch" aria-label="Taschenlampe">LICHT</button>`;
+      <button class="tb hidden" id="t-torch" aria-label="Taschenlampe">LICHT</button>
+      <button class="tb hidden" id="t-nvg" aria-label="Nachtsicht">NV</button>`;
     document.body.appendChild(root);
     this.root = root;
     this.stickEl = root.querySelector('#t-stick');
@@ -79,6 +80,8 @@ export class TouchControls {
     tap('#t-veh', () => this.h.vehicle?.());
     tap('#t-seat', () => this.h.seat?.());
     tap('#t-torch', () => this.h.torch?.());
+    tap('#t-nvg', () => this.h.nvg?.());
+    this.nvgBtn = root.querySelector('#t-nvg');
     this.torchBtn = root.querySelector('#t-torch');
     this.vehBtn = root.querySelector('#t-veh');
     this.seatBtn = root.querySelector('#t-seat');
@@ -112,6 +115,7 @@ export class TouchControls {
   showSeat(label) { this.seatBtn.classList.toggle('hidden', !label); if (label && this.seatBtn.textContent !== label) this.seatBtn.textContent = label; }
   showVehicle(label) { this.vehBtn.classList.toggle('hidden', !label); if (label && this.vehBtn.textContent !== label) this.vehBtn.textContent = label; }
   /** Taschenlampe: Knopf nur nachts (oder solange sie an ist) */
+  showNvg(v, on) { this.nvgBtn.classList.toggle('hidden', !v); this.nvgBtn.classList.toggle('on', !!on); }
   showTorch(v, on) { this.torchBtn.classList.toggle('hidden', !v); this.torchBtn.classList.toggle('on', !!on); }
   showUse(v) { this.useBtn.classList.toggle('hidden', !v); if (!v) this.use = false; }
 

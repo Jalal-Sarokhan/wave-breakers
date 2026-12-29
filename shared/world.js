@@ -222,6 +222,7 @@ export function buildLayout(seed = C.WORLD_SEED) {
   const weaponSpots = buildWeaponSpots(nav);
   const layout = { obstacles, trees, rocks, bushes, crates, barrels, logs, buildings: BUILDINGS, grid, nav, weaponSpots };
   layout.vehicleSpots = buildVehicleSpots(layout);
+  layout.lootSpots = buildLootSpots(layout);
   return layout;
 }
 
@@ -581,6 +582,49 @@ function buildWeaponSpots(nav) {
       spots.push({ x: st.nb.x, y: st.nb.y, z: st.nb.z, w: idx('SCHARFSCHÜTZE') });
       spots.push({ ...inside, w: idx(ground[k++ % 3]) });
     } else if (k++ % 2 === 0) spots.push({ ...inside, w: idx(ground[k % 3]) });
+  }
+  return spots;
+}
+
+/**
+ * Fundorte fuer Ausruestung (nicht zu viele): in etwa 30 % der Gebaeude ein Teil (Erste Hilfe,
+ * Munition, Granate, Rauchgranate), Nachtsichtgeraete in den Bunkern + einem grossen Haus,
+ * dazu ein paar Stellen draussen neben Kisten. Gibt [{x, y, z, kind}].
+ */
+function buildLootSpots(layout) {
+  const rng = mulberry32(C.WORLD_SEED * 7 + 13);
+  const spots = [];
+  const pickKind = (table) => { let r = rng() * table.reduce((s, t) => s + t[1], 0); for (const [k, w] of table) if ((r -= w) <= 0) return k; return table[0][0]; };
+  const inside = [['health', 35], ['ammo', 30], ['nade', 20], ['smoke', 15]];
+  let nvgHouse = false;
+  for (const n of layout.nav) {
+    const door = n.portals.find((p) => p.door);
+    if (!door) continue;
+    const t = n.b.type;
+    const nvg = t === 'bunker' || (t === 'house2' && !nvgHouse && rng() < 0.5 && (nvgHouse = true));
+    if (!nvg && rng() > 0.3) continue;
+    // ein Stueck hinter der Tuer Richtung Raummitte (neben der Waffe, die direkt an der Tuer liegt)
+    const dx = n.b.x - door.nb.x, dz = n.b.z - door.nb.z, L = Math.hypot(dx, dz) || 1;
+    const step = Math.min(1.8, L * 0.6);
+    let x = door.nb.x + (dx / L) * step + (dz / L) * 0.9, z = door.nb.z + (dz / L) * step - (dx / L) * 0.9;
+    [x, z] = resolveCircle(layout, x, z, 0.35, door.nb.y + 0.1);
+    spots.push({ x, y: door.nb.y, z, kind: nvg ? 'nvg' : pickKind(inside) });
+  }
+  // draussen: neben einzelnen Kisten (Deckung + Fundort)
+  const outside = [['health', 35], ['ammo', 35], ['nade', 20], ['smoke', 10]];
+  const crates = [...layout.crates].sort(() => rng() - 0.5);
+  let n = 0;
+  for (const c of crates) {
+    if (n >= 8) break;
+    if (spots.some((s) => Math.hypot(s.x - c.x, s.z - c.z) < 25)) continue;      // schoen verteilt
+    const a = rng() * Math.PI * 2;
+    let x = c.x + Math.cos(a) * 1.3, z = c.z + Math.sin(a) * 1.3;
+    const h = heightAt(x, z);
+    if (h < 0.4) continue;
+    [x, z] = resolveCircle(layout, x, z, 0.35, h + 0.1);
+    if (zoneOf(layout, x, h, z) !== 'out') continue;
+    spots.push({ x, y: groundAt(layout, x, z, h + 0.5), z, kind: pickKind(outside) });
+    n++;
   }
   return spots;
 }
