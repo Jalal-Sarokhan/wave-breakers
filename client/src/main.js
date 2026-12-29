@@ -1215,7 +1215,9 @@ function frame() {
     hud.setStamina(player.stamina);
     $('nades').textContent = `GRANATEN ${grenades.count}`;
     hud.setAir?.(player.air, player.swimming && !inVeh);
-    hud.setStance(player.stance, player.sprinting);
+    hud.setStance(player.stance, player.sprinting,
+      inVeh ? (game.myVeh.seat === 0 ? 'FAHRER' : game.myVeh.seat === C.MG_SEAT[inVeh.type] ? 'BORD-MG' : 'MITFAHRER')
+        : player.diving ? 'TAUCHEN' : player.swimming ? 'SCHWIMMEN' : player.ladder ? 'KLETTERN' : null);
     hud.setWave(game.wave, game.left);
     { const ic = { clear: '☀', cloudy: '☁', rain: '🌧', fog: '🌫' }[env.weather] || ''; const nm = C.WEATHER_NAMES[env.weather] || '';
       document.getElementById('clock').textContent = `${clockText(env.hour)} · ${env.night > 0.5 ? '☾ Nacht' : ic + ' ' + nm}${env.night > 0.5 && env.rain > 0.5 ? ' · 🌧 Regen' : ''}${env.night > 0.6 && !weather.torchOn ? ' · L = Taschenlampe' : ''}`; }

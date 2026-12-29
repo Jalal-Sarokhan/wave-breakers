@@ -586,6 +586,27 @@ function buildWeaponSpots(nav) {
 }
 
 /** Parkplaetze fuer Jeeps: am Rand der Doerfer und bei den Militaerposten, auf freiem Gelaende. */
+/** Wie weit kann ein Fahrzeug vom Parkplatz aus geradeaus fahren? (bis 20 m) */
+function freeRun(layout, x, z, yaw, r) {
+  const fx = Math.sin(yaw), fz = Math.cos(yaw);
+  for (let d = 0; d < 20; d += 0.5) {
+    const px = x + fx * (d + 1.2), pz = z + fz * (d + 1.2), h = heightAt(px, pz);
+    if (h < C.WATER_LEVEL) return d;
+    const [rx, rz] = resolveCircle(layout, px, pz, r, h + 0.45);
+    if (Math.hypot(rx - px, rz - pz) > 0.04) return d;
+  }
+  return 20;
+}
+/** Parkrichtung: die zufaellige, ausser dort steht gleich eine Wand -> in die freieste Richtung drehen. */
+function openYaw(layout, x, z, yaw0, r) {
+  let best = yaw0, bd = freeRun(layout, x, z, yaw0, r);
+  for (let k = 1; k < 16 && bd < 15; k++) {
+    const yaw = yaw0 + (k * Math.PI) / 8, d = freeRun(layout, x, z, yaw, r);
+    if (d > bd) { bd = d; best = yaw; }
+  }
+  return best;
+}
+
 function buildVehicleSpots(layout) {
   const rng = mulberry32(77);
   const centers = [...VILLAGES, ...OUTPOSTS, [0, 16]];
@@ -600,7 +621,7 @@ function buildVehicleSpots(layout) {
       if (Math.hypot(rx - x, rz - z) > 0.01) continue;
       const slope = Math.abs(heightAt(x + 2, z) - heightAt(x - 2, z)) + Math.abs(heightAt(x, z + 2) - heightAt(x, z - 2));
       if (slope > 1.0 || spots.some((s) => Math.hypot(s.x - x, s.z - z) < 12)) continue;
-      spots.push({ x, z, yaw: rng() * Math.PI * 2, type: 'jeep' });
+      spots.push({ x, z, yaw: openYaw(layout, x, z, rng() * Math.PI * 2, 1.0), type: 'jeep' });
       break;
     }
   }
@@ -617,7 +638,7 @@ function buildVehicleSpots(layout) {
       if (Math.hypot(rx - x, rz - z) > 0.01) continue;
       const slope = Math.abs(heightAt(x + 1, z) - heightAt(x - 1, z)) + Math.abs(heightAt(x, z + 1) - heightAt(x, z - 1));
       if (slope > 0.6 || spots.some((s) => Math.hypot(s.x - x, s.z - z) < 7)) continue;
-      spots.push({ x, z, yaw: rngB() * Math.PI * 2, type: 'bike' });
+      spots.push({ x, z, yaw: openYaw(layout, x, z, rngB() * Math.PI * 2, 0.45), type: 'bike' });
       bikes++;
       break;
     }

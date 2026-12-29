@@ -20,6 +20,11 @@ export class HUD {
   setHealth(hp) {
     $('hp-fill').style.width = `${Math.max(0, hp)}%`;
     $('hp-num').textContent = Math.max(0, Math.ceil(hp));
+    // unter 30 Leben: pulsierender roter Rand (am Boden zeigt das eigene Overlay den Zustand)
+    const low = hp > 0 && hp < 30;
+    const el = $('lowhp');
+    el.classList.toggle('on', low);
+    if (low) el.style.setProperty('--lowhp', (0.35 + 0.65 * (1 - hp / 30)).toFixed(2));
   }
   setAir(a, show) {
     const row = $('air-row'); if (!row) return;
@@ -28,8 +33,9 @@ export class HUD {
     row.classList.toggle('low', a < 6);
   }
   setStamina(s) { $('st-fill').style.width = `${(100 * s) / C.STAMINA_MAX}%`; }
-  setStance(st, sprint) {
-    $('stance').textContent = sprint ? 'SPRINTEN' : { stand: 'STEHEN', crouch: 'GEDUCKT', prone: 'LIEGEND' }[st];
+  /** Haltung; mode (Fahrzeug, Schwimmen, Leiter) hat Vorrang vor stehen/geduckt/liegend. */
+  setStance(st, sprint, mode = null) {
+    $('stance').textContent = mode || (sprint ? 'SPRINTEN' : { stand: 'STEHEN', crouch: 'GEDUCKT', prone: 'LIEGEND' }[st]);
   }
 
   setWeapon(w) {
