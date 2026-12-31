@@ -5,25 +5,85 @@
 import * as THREE from 'three';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { assets } from './assets.js';
-import { measure, solveIK, orientHand } from './soldier.js';
+import { measure, solveIK, orientHand, aimBone } from './soldier.js';
 
 const EYE = 1.66;
 
 // Griffhaltung je Waffe: rF/rD = Richtung des rechten Handrueckens (vor/runter), rSide/rDrop = Lage
 // der Handflaeche zum Griffpunkt, lDrop = linke Hand unter dem Handschutz, Curl = Fingerkruemmung je Glied
 const HOLD = {
-  default: { rF: 0.55, rD: 0.8, rSide: 0.028, rDrop: 0.035, lDrop: 0.045, rCurl: 1.05, lCurl: 1.2, thumb: 0.35, trigger: true },
+  default: { rF: 0.55, rD: 0.8, rSide: 0.028, rDrop: 0.035, lDrop: 0.045, rCurl: 1.05, lCurl: 1.2, thumb: 0.35, lThumb: 0.9, trigger: true },
   // Pistole beidhaendig: linke Hand legt sich von links um die rechte Faust
   // Pistole einhaendig an der Huefte (wie in vielen Shootern): rechter Arm von unten rechts, linker Arm aus dem Bild
-  PISTOLE: { oneHand: true, rF: 0.45, rD: 0.85, rSide: 0.022, rDrop: 0.03, lSide: 0.045, rCurl: 1.1, lCurl: 1.0, thumb: 0.3, trigger: true, left: 'vgrip' },
-  GEWEHR: { rF: 0.75, rD: 0.6, rSide: 0.03, rDrop: 0.02, lDrop: 0.04, rCurl: 1.05, lCurl: 1.2, thumb: 0.35, trigger: true },
-  'SCHARFSCHÜTZE': { rF: 0.75, rD: 0.6, rSide: 0.03, rDrop: 0.02, lDrop: 0.04, rCurl: 1.05, lCurl: 1.2, thumb: 0.35, trigger: true },
-  SCHROTFLINTE: { reach: 0.04, rF: 0.7, rD: 0.7, rSide: 0.028, rDrop: 0.03, lDrop: 0.05, rCurl: 1.05, lCurl: 1.25, thumb: 0.35, trigger: true },
+  // Pistole beidhaendig wie in CS/PUBG (Weaver/Isosceles): Arme vorgestreckt, die linke Hand umschliesst
+  // die rechte Faust von links, beide Daumen liegen vorne parallel am Rahmen
+  PISTOLE: { twist: -0.08, reach: 0.1, drop: 0.14, elbowR: [0.9, -1.0, 0.0], elbowL: [-0.9, -1.0, 0.0], rF: 0.45, rD: 0.85, rSide: 0.022, rDrop: -0.005, lSide: 0.05, lDrop: -0.01, rCurl: 1.1, lCurl: 1.0, thumb: 0.3, lThumb: 0.2, trigger: true, left: 'cup' },
+  GEWEHR: { rF: 0.75, rD: 0.6, rSide: 0.03, rDrop: 0.02, lDrop: 0.04, rCurl: 1.05, lCurl: 1.2, thumb: 0.35, lThumb: 0.9, trigger: true },
+  'SCHARFSCHÜTZE': { rF: 0.75, rD: 0.6, rSide: 0.03, rDrop: 0.02, lDrop: 0.04, rCurl: 1.05, lCurl: 1.2, thumb: 0.35, lThumb: 0.9, trigger: true },
+  SCHROTFLINTE: { reach: 0.04, rF: 0.7, rD: 0.7, rSide: 0.028, rDrop: 0.03, lDrop: 0.05, rCurl: 1.05, lCurl: 1.25, thumb: 0.35, lThumb: 0.9, lFwd: 0, trigger: true },
   // Messer in der Faust: Knoechel entlang des Griffs, Klinge nach vorne
   MESSER: { oneHand: true, rF: 0.95, rD: 0.3, rSide: 0.024, rDrop: 0.0, rCurl: 1.3, thumb: 1.2, trigger: false },
   RAKETE: { reach: 0.1, drop: 0.12, rF: 0.4, rD: 0.9, rSide: 0.026, rDrop: 0.04, lSide: 0.02, rCurl: 1.1, lCurl: 1.1, thumb: 0.3, trigger: true, left: 'vgrip' },
 };
 
+const _UP = new THREE.Vector3(0, 1, 0);
+
+/**
+ * Nur Arme und Haende behalten (wie ein echtes Viewmodel): Dreiecke, deren Ecken nicht ueberwiegend an
+ * Arm-/Handknochen haengen, fliegen raus. Kein Rumpf/Kopf/Rucksack mehr, der ins Bild ragen koennte.
+ */
+function armsOnly(mesh) {
+  const geo = mesh.geometry.clone();
+  const si = geo.attributes.skinIndex, sw = geo.attributes.skinWeight;
+  if (!si || !sw) return;
+  const arm = mesh.skeleton.bones.map((b) => /(Left|Right)(Arm|ForeArm|Hand)/.test(b.name));
+  const n = si.count, w = new Float32Array(n);
+  for (let v = 0; v < n; v++) for (let k = 0; k < 4; k++) if (arm[si.getComponent(v, k)]) w[v] += sw.getComponent(v, k);
+  const src = geo.index ? geo.index.array : [...Array(n).keys()];
+  const keep = [];
+  for (let t = 0; t + 2 < src.length; t += 3) {
+    const a = src[t], b = src[t + 1], c = src[t + 2];
+    if (w[a] > 0.5 && w[b] > 0.5 && w[c] > 0.5) keep.push(a, b, c);
+  }
+  geo.setIndex(keep);
+  slimArms(mesh, geo);
+  mesh.geometry = geo;
+}
+
+/**
+ * Aermel schlanker (die Jacke des Modells ist sehr bauschig und wirkt dicht vor der Kamera riesig):
+ * Vertices von Ober-/Unterarm werden im Bind-Pose zur Knochenachse hin gezogen.
+ */
+const SLIM = { Arm: 0.68, ForeArm: 0.8 };
+function slimArms(mesh, geo) {
+  const pos = geo.attributes.position, si = geo.attributes.skinIndex, sw = geo.attributes.skinWeight;
+  const bones = mesh.skeleton.bones, inv = mesh.skeleton.boneInverses;
+  const joint = (i) => new THREE.Vector3().setFromMatrixPosition(inv[i].clone().invert());
+  const idx = (name) => bones.findIndex((b) => b.name.replace(/^mixamorig:?/, '') === name);
+  const segs = [];
+  for (const side of ['Left', 'Right']) {
+    const a = idx(`${side}Arm`), f = idx(`${side}ForeArm`), h = idx(`${side}Hand`);
+    if (a >= 0 && f >= 0) segs[a] = { A: joint(a), B: joint(f), k: SLIM.Arm };
+    if (f >= 0 && h >= 0) segs[f] = { A: joint(f), B: joint(h), k: SLIM.ForeArm };
+  }
+  const bindInv = mesh.bindMatrixInverse, bind = mesh.bindMatrix;
+  const v = new THREE.Vector3(), d = new THREE.Vector3(), p = new THREE.Vector3();
+  for (let i = 0; i < pos.count; i++) {
+    let best = -1, bw = 0;
+    for (let k = 0; k < 4; k++) { const w = sw.getComponent(i, k); if (w > bw) { bw = w; best = si.getComponent(i, k); } }
+    const sg = segs[best];
+    if (!sg) continue;
+    v.fromBufferAttribute(pos, i).applyMatrix4(bind);
+    d.subVectors(sg.B, sg.A);
+    const t = THREE.MathUtils.clamp(v.clone().sub(sg.A).dot(d) / d.lengthSq(), 0, 1);
+    p.copy(sg.A).addScaledVector(d, t);
+    const k = THREE.MathUtils.lerp(1, sg.k, bw);
+    v.sub(p).multiplyScalar(k).add(p).applyMatrix4(bindInv);
+    pos.setXYZ(i, v.x, v.y, v.z);
+  }
+  pos.needsUpdate = true;
+  geo.computeVertexNormals();
+}
 const sstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
 /**
@@ -87,8 +147,13 @@ export class FirstPersonArms {
     this.rig = null;
     this.tmpA = new THREE.Vector3();
     this.tmpB = new THREE.Vector3();
-    this.twist = -0.65;       // Oberkoerper seitlich eingedreht (linke Schulter vorne) wie beim echten Anschlag
-    this.offset = new THREE.Vector3(0.0, -0.17, 0.02);
+    this.twist = -0.45;       // Oberkoerper seitlich eingedreht (linke Schulter vorne) wie beim echten Anschlag
+    // Schulter-Mitte relativ zur Kamera (vor, rechts, oben): knapp unter und hinter den Augen wie beim echten
+    // Anschlag. Die Figur dreht wie ein Viewmodel in CS/PUBG mit der ganzen Blickrichtung (auch hoch/runter),
+    // dadurch bleibt der Oberkoerper immer ausserhalb des Bildes und die Arme liegen in jeder Lage gleich.
+    this.shoulder = [-0.07, 0.0, -0.27];
+    this.armK = 1.25;         // Arme strecken: das Modell hat nur 0,47 m Arm, ein Mensch ~0,6 m
+    this.qTwist = new THREE.Quaternion();
   }
 
   build(color = 0x7a8058) {
@@ -111,6 +176,7 @@ export class FirstPersonArms {
       o.castShadow = false;
       o.frustumCulled = false;
       o.renderOrder = 9;
+      if (o.isSkinnedMesh) armsOnly(o);
     });
     const bone = (n) => char.getObjectByName(`mixamorig${n}`) || char.getObjectByName(`mixamorig:${n}`);
     this.B = {
@@ -118,6 +184,7 @@ export class FirstPersonArms {
       lArm: bone('LeftArm'), lFore: bone('LeftForeArm'), lHand: bone('LeftHand'),
       rMid: bone('RightHandMiddle1'), lMid: bone('LeftHandMiddle1'),
       rThumb: bone('RightHandThumb2'), lThumb: bone('LeftHandThumb2'),
+      lThumb1: bone('LeftHandThumb1'), lThumb2: bone('LeftHandThumb2'), lThumb3: bone('LeftHandThumb3'),
     };
     // Fingerglieder zum Krummen (um Griff bzw. Handschutz legen)
     this.fingers = { R: [], L: [] };
@@ -128,14 +195,30 @@ export class FirstPersonArms {
       for (let k = 2; k <= 3; k++) { const b = bone(`${side}HandThumb${k}`); if (b) this.fingers[side[0]].push({ thumb: true, b }); }
     }
     this.curlAxis = new THREE.Vector3(0, 0, 1);
-    // Kopf und Beine "wegklappen" -> man sieht nur Arme, Haende und (beim Runterschauen) die Brust
-    for (const n of ['Head', 'Neck', 'LeftUpLeg', 'RightUpLeg']) bone(n)?.scale.setScalar(0.0001);
     this.mixer = new THREE.AnimationMixer(char);
     const idle = assets.soldier.animations.find((a) => a.name === 'Idle');
     if (idle) this.mixer.clipAction(idle).play();
     this.rig = rig;
     this.baseY = char.position.y;
+    this.armRest = ['rFore', 'rHand', 'lFore', 'lHand'].map((k) => [this.B[k], this.B[k].position.clone()]);
     this.scene.add(rig);
+  }
+
+  /** Figur an die Kamera haengen: dreht mit der Blickrichtung, Schultern an festem Platz, Arme gestreckt */
+  placeBody(camera, df = 0, du = 0, twist = this.twist) {
+    this.rig.position.copy(camera.position);
+    this.qTwist.setFromAxisAngle(_UP, Math.PI + twist);
+    this.rig.quaternion.copy(camera.quaternion).multiply(this.qTwist);
+    this.char.position.set(0, this.baseY, 0);
+    for (const [b, rest] of this.armRest) b.position.copy(rest).multiplyScalar(this.armK);
+    this.rig.updateMatrixWorld(true);
+    camera.updateMatrixWorld(true);
+    const S = this.B.rArm.getWorldPosition(this.tmpA).add(this.B.lArm.getWorldPosition(this.tmpB)).multiplyScalar(0.5);
+    const [f, r, u] = this.shoulder;
+    const D = new THREE.Vector3(r, u + du, -(f + df)).applyQuaternion(camera.quaternion).add(camera.position);
+    const d = D.sub(S).applyQuaternion(this.rig.quaternion.clone().invert());
+    this.char.position.add(d);
+    this.rig.updateMatrixWorld(true);
   }
 
   update(dt, camera, yaw, weapons, visible, heal = null) {
@@ -145,16 +228,9 @@ export class FirstPersonArms {
     if (!this.rig.visible) return;
     if (heal) { this.healPose(dt, camera, yaw, heal); return; }
     this.mixer.update(dt);
-    this.rig.position.copy(camera.position);
-    this.rig.rotation.set(0, yaw + Math.PI + this.twist, 0);
-    const hold = HOLD[weapons.spec.name] || HOLD.default;
-    // Weit vorne liegende Griffe (Pistole mit gestreckten Armen, Pumpe, RPG): Schultern etwas vor,
-    // sonst reichen die Arme (0,47 m) nicht bis dorthin (Figur ist um 180 Grad gedreht -> +z = vorne)
-    this.char.position.x = this.offset.x; this.char.position.z = this.offset.z + (hold.reach || 0);
-    // drop: Oberkoerper tiefer setzen, damit die Brust nicht ins Bild ragt (RPG liegt hoch auf der Schulter)
-    this.char.position.y = this.baseY + this.offset.y - (hold.drop || 0);
-    this.rig.updateMatrixWorld(true);
-    camera.updateMatrixWorld(true);
+    const hold = HOLD[weapons.spec.name] || (weapons.spec.secondary ? HOLD.PISTOLE : HOLD.default);
+    // reach: Schultern etwas vor (weit vorne liegende Griffe), drop: tiefer (RPG liegt hoch auf der Schulter)
+    this.placeBody(camera, hold.reach || 0, -(hold.drop || 0), hold.twist ?? this.twist);
     const B = this.B;
     // Achsen der Waffe (folgen Schwingen/Rueckstoss des Halters)
     weapons.holder.updateMatrixWorld(true);
@@ -174,19 +250,28 @@ export class FirstPersonArms {
     // Linke Hand: je nach Waffe von unten unter dem Handschutz (Finger um die rechte Seite, Daumen
     // links nach vorne) oder an einem senkrechten Griff (RPG)
     let fL, nL, wristL;
-    if (hold.left === 'vgrip') {
+    if (hold.left === 'cup') {
+      // Stuetzhand: Handballen links an der Schusshand, Finger schraeg nach vorne-rechts-unten um deren Finger
+      fL = fwd.clone().multiplyScalar(0.7).addScaledVector(right, 0.55).addScaledVector(up, -0.3).normalize();
+      nL = right.clone().multiplyScalar(0.85).addScaledVector(up, 0.3).normalize();
+      wristL = gR.clone().addScaledVector(right, -hold.lSide).addScaledVector(up, -hold.lDrop).addScaledVector(fwd, -0.015).addScaledVector(fL, -0.06);
+    } else if (hold.left === 'vgrip') {
       fL = fwd.clone().multiplyScalar(hold.rF).addScaledVector(up, -hold.rD).normalize();
       nL = right.clone();
       wristL = gL.clone().addScaledVector(right, -hold.lSide).addScaledVector(up, -0.03).addScaledVector(fL, -0.055);
     } else {
       fL = right.clone().multiplyScalar(0.5).addScaledVector(fwd, 0.55).addScaledVector(up, 0.3).normalize();
       nL = up.clone();
-      wristL = gL.clone().addScaledVector(up, -hold.lDrop).addScaledVector(fL, -0.06);
+      // etwas weiter vorne am Handschutz greifen (nicht am Magazin), Daumen liegt links am Schaft
+      wristL = gL.clone().addScaledVector(fwd, hold.lFwd ?? 0.13).addScaledVector(up, -hold.lDrop).addScaledVector(fL, -0.06);
     }
     const tL = new THREE.Vector3().crossVectors(nL, fL);                  // linke Hand: Daumen = Handflaeche x Finger
     // Ellbogen-Richtung: rechts nach unten-aussen, links nach unten
-    const poleR = this.rig.localToWorld(new THREE.Vector3(-0.6, -0.9, 0.0));
-    const poleL = this.rig.localToWorld(new THREE.Vector3(0.1, -1.0, 0.3));
+    // Ellbogen (Kamera-Raum): rechts nach unten aussen, links nach unten und etwas nach innen
+    const cq = camera.quaternion;
+    // Pistole: Ellbogen weit nach aussen (Arme kommen schraeg von links/rechts unten wie in CS)
+    const poleR = new THREE.Vector3(...(hold.elbowR || [0.6, -0.9, -0.1])).applyQuaternion(cq).add(camera.position);
+    const poleL = new THREE.Vector3(...(hold.elbowL || [-0.2, -1.0, -0.35])).applyQuaternion(cq).add(camera.position);
     solveIK(B.rArm, B.rFore, B.rHand, wristR, poleR);
     // einhaendig: linken Arm zusammenklappen (Schulter liegt unter/hinter der Kamera -> unsichtbar)
     B.lArm.scale.setScalar(hold.oneHand ? 0.0001 : 1);
@@ -204,6 +289,12 @@ export class FirstPersonArms {
         q.setFromAxisAngle(this.curlAxis, a * sign);
         f.b.quaternion.multiply(q);
       }
+    }    // linker Daumen liegt vorne am Handschutz an (zeigt in Laufrichtung) statt nach oben abzustehen
+    if (!hold.oneHand && B.lThumb1 && B.lThumb2) {
+      const t1 = B.lThumb1.getWorldPosition(new THREE.Vector3());
+      const dir = hold.left === 'vgrip' ? up.clone().multiplyScalar(0.3).addScaledVector(fwd, 1) : fwd.clone().addScaledVector(up, 0.1).addScaledVector(right, 0.45);
+      aimBone(B.lThumb1, B.lThumb2.getWorldPosition(new THREE.Vector3()), t1.clone().addScaledVector(dir.normalize(), 0.05));
+      if (B.lThumb3) aimBone(B.lThumb2, B.lThumb3.getWorldPosition(new THREE.Vector3()), B.lThumb2.getWorldPosition(new THREE.Vector3()).addScaledVector(dir, 0.04));
     }
   }
 
@@ -215,22 +306,15 @@ export class FirstPersonArms {
    */
   healPose(dt, camera, yaw, heal) {
     this.mixer.update(dt);
-    this.rig.position.copy(camera.position);
-    this.rig.rotation.set(0, yaw + Math.PI + this.twist, 0);
-    // Schulter etwas hoeher und weiter vor (sonst reicht der Arm nicht bis ins Bild, Arm ist nur ~0,47 m lang)
-    this.char.position.set(this.offset.x, this.baseY + this.offset.y + 0.03, this.offset.z + 0.13);
-    this.rig.updateMatrixWorld(true);
-    camera.updateMatrixWorld(true);
+    this.placeBody(camera);
     if (!this.syr) { this.syr = makeSyringe(); this.scene.add(this.syr); }
     const B = this.B, V = () => new THREE.Vector3();
     const p = Math.min(1, heal.t / heal.dur);
-    // Blickrichtung mit begrenzter Neigung (Schultern drehen nur mit yaw -> Hand bleibt erreichbar)
-    const dir = camera.getWorldDirection(V());
-    const pit = THREE.MathUtils.clamp(Math.asin(THREE.MathUtils.clamp(dir.y, -1, 1)), -0.5, 0.35);
+    // Kamera-Achsen (die Figur dreht mit der Blickrichtung mit)
     const U = new THREE.Vector3(0, 1, 0);
-    const f = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw)).multiplyScalar(Math.cos(pit)).addScaledVector(U, Math.sin(pit));
-    const r = V().crossVectors(f, U).normalize();
-    const u = V().crossVectors(r, f).normalize();
+    const f = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+    const r = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion);
+    const u = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion);
     const k = sampleKeys(heal.target ? STAB_MATE : STAB_SELF, p);
     // kleines Zittern beim Druecken (Feder des Injektors)
     const hold = p > 0.44 && p < 0.76 ? Math.sin(p * 220) * 0.003 : 0;

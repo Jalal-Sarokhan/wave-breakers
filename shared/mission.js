@@ -68,7 +68,9 @@ export function installMission(Room) {
       def, step: 0, insert, extract, b: tb, nav, prog: 0, carrier: null, item: null, obj: null, charge: null,
       bossId: null, alarm: 0, alarmPos: null, alarmOn: false, reinT: 0, extra: 0, done: false,
       baseY: heightAt(tb.x, tb.z),
+      limit: C.missionLimit(this.level, this.difficultyName), timeLeft: 0, warned: 0,
     };
+    M.timeLeft = M.limit;
     if (def.item || def.object) {
       const spot = nav ? interiorPoint(L, nav, 0.4, 0.75) : { x: tb.x + 2, z: tb.z, y: heightAt(tb.x + 2, tb.z) };
       if (def.item) M.item = { kind: def.item, ...spot };
@@ -87,7 +89,7 @@ export function installMission(Room) {
     const M = this.mission, def = M.def;
     return { level: this.level, total: C.MISSIONS.length, title: def.title, text: def.text,
       steps: def.steps.map((s) => s.label), insert: [r2(M.insert.x), r2(M.insert.z)], target: [r2(M.b.x), r2(M.b.z)],
-      item: def.item || def.object || null, extract: [r2(M.extract.x), r2(M.extract.z)] };
+      item: def.item || def.object || null, extract: [r2(M.extract.x), r2(M.extract.z)], limit: M.limit };
   };
 
   P.placeAtInsert = function (p) {
@@ -363,6 +365,11 @@ export function installMission(Room) {
   P.updateMission = function (dt) {
     const M = this.mission;
     if (!M || M.done) return;
+    // Zeitlimit: Warnungen, bei 0 ist die Mission gescheitert
+    M.timeLeft -= dt;
+    const warn = C.MISSION_LIMIT.warn;
+    while (M.warned < warn.length && M.timeLeft <= warn[M.warned]) { this.emit('mtime', { left: warn[M.warned] }); M.warned++; }
+    if (M.timeLeft <= 0) { M.timeLeft = 0; M.timeout = true; this.finish('TIMEOUT'); return; }
     // Alarm halten / beenden / Verstaerkung
     for (const e of this.enemies.values()) if (e.los && e.target) { this.raiseAlarm(e.target); break; }
     if (M.alarmOn) {
@@ -479,6 +486,6 @@ export function installMission(Room) {
     return [M.step, kind, r2(x), r2(y), r2(z), r2(M.prog), M.carrier || '', M.alarmOn ? 1 : 0,
       M.item ? [M.item.kind, r2(M.item.x), r2(M.item.y), r2(M.item.z)] : null,
       M.obj ? [M.obj.kind, r2(M.obj.x), r2(M.obj.y), r2(M.obj.z)] : null,
-      M.charge ? r2(M.charge.t) : 0, r2(M.extract.x), r2(M.extract.z)];
+      M.charge ? r2(M.charge.t) : 0, r2(M.extract.x), r2(M.extract.z), Math.ceil(M.timeLeft)];
   };
 }

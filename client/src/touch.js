@@ -8,6 +8,7 @@ export const isTouchDevice = () =>
 const LAYOUT_KEY = 'wb_touch_layout';
 const LOOK_SPEED = 2.1;     // Pixel Fingerbewegung -> wie Mausbewegung
 const STICK_R = 56;
+const RADAR_PX = 96;        // Standardgroesse des Radars am Handy
 
 export class TouchControls {
   constructor(handlers) {
@@ -115,17 +116,33 @@ export class TouchControls {
   /** Gespeicherte Positionen (Mittelpunkt als Anteil der Bildschirmbreite/-hoehe) */
   loadLayout() { try { return JSON.parse(localStorage.getItem(LAYOUT_KEY) || '{}') || {}; } catch { return {}; } }
   saveLayout(l) { try { localStorage.setItem(LAYOUT_KEY, JSON.stringify(l)); } catch { /* privat / blockiert */ } }
-  placeAt(el, cx, cy) {
+  /** sc = Groesse (1 = Standard). Radar: echte Breite/Hoehe (scharfes Bild), Tasten: skaliert */
+  placeAt(el, cx, cy, sc = 1) {
+    const radar = el.id === 't-radar';
     Object.assign(el.style, { left: `${(cx * 100).toFixed(2)}vw`, top: `${(cy * 100).toFixed(2)}vh`, right: 'auto', bottom: 'auto',
-      transform: 'translate(-50%, -50%)', margin: '0' });
+      transform: radar || sc === 1 ? 'translate(-50%, -50%)' : `translate(-50%, -50%) scale(${sc})`, margin: '0' });
+    if (radar) { el.style.width = el.style.height = `${Math.round(RADAR_PX * sc)}px`; }
+    if (radar) this.syncRadar();
   }
+  movable() { return this.root.querySelectorAll('.tb, #t-radar'); }
   applyLayout() {
     const l = this.loadLayout();
-    for (const el of this.root.querySelectorAll('.tb')) {
+    for (const el of this.movable()) {
       const p = l[el.id];
-      if (p) this.placeAt(el, p[0], p[1]);
-      else for (const k of ['left', 'top', 'right', 'bottom', 'transform', 'margin']) el.style[k] = '';
+      if (p) this.placeAt(el, p[0], p[1], p[2] ?? 1);
+      else for (const k of ['left', 'top', 'right', 'bottom', 'transform', 'margin', 'width', 'height']) el.style[k] = '';
     }
+    this.syncRadar();
+  }
+  /** Das Radar-Bild (im HUD) liegt genau unter der Tipp-Flaeche; gross = Inselkarte in der Bildmitte */
+  syncRadar() {
+    const r = document.getElementById('radar'), z = this.radarZone;
+    if (!r || !z) return;
+    const keys = ['left', 'top', 'right', 'bottom', 'transform', 'width', 'height'];
+    if (this.radarBig) { for (const k of keys) { z.style[k] = ''; r.style[k] = ''; } return; }
+    const p = this.loadLayout()['t-radar'];
+    if (z.style.left && (p || this.editing)) for (const k of keys) r.style[k] = z.style[k];
+    else for (const k of keys) r.style[k] = '';
   }
 
   /** Anordnen-Modus: Tasten mit dem Finger verschieben, FERTIG speichert, ZURUECKSETZEN = Standard */
@@ -138,16 +155,24 @@ export class TouchControls {
     root.classList.add('editing');
     const bar = document.createElement('div');
     bar.id = 't-edit';
-    bar.innerHTML = '<span>Tasten mit dem Finger an ihren Platz ziehen</span><button id="t-edit-reset">ZURÜCKSETZEN</button><button id="t-edit-done" class="primary">FERTIG</button>';
+    bar.innerHTML = '<span>Tasten und Radar ziehen · antippen + Größe ändern</span>' +
+      '<button id="t-edit-minus" aria-label="kleiner">−</button><button id="t-edit-plus" aria-label="größer">+</button>' +
+      '<button id="t-edit-reset">ZURÜCKSETZEN</button><button id="t-edit-done" class="primary">FERTIG</button>';
+    if (this.radarBig) { this.h.map?.(); }                          // grosse Karte zu, sonst kann man das Radar nicht anfassen
     root.appendChild(bar);
     const layout = this.loadLayout();
     let drag = null;
     // waehrend des Anordnens loesen die Tasten nichts aus (Ereignis wird vorher abgefangen)
-    const block = (e) => { if (e.target.closest?.('.tb')) { e.stopPropagation(); if (e.cancelable) e.preventDefault(); } };
+    const SEL = '.tb, #t-radar';
+    let sel = null;
+    const select = (el) => { sel?.classList.remove('sel'); sel = el; sel?.classList.add('sel'); };
+    const cur = (el) => { const r = el.getBoundingClientRect(); return [(r.left + r.width / 2) / innerWidth, (r.top + r.height / 2) / innerHeight]; };
+    const block = (e) => { if (e.target.closest?.(SEL)) { e.stopPropagation(); if (e.cancelable) e.preventDefault(); } };
     const down = (e) => {
-      const el = e.target.closest?.('.tb');
+      const el = e.target.closest?.(SEL);
       if (!el) return;
       e.stopPropagation(); e.preventDefault();
+      select(el);
       const r = el.getBoundingClientRect();
       drag = { el, id: e.pointerId, dx: e.clientX - (r.left + r.width / 2), dy: e.clientY - (r.top + r.height / 2) };
       el.classList.add('drag');
@@ -158,9 +183,21 @@ export class TouchControls {
       e.preventDefault();
       const cx = Math.min(0.98, Math.max(0.02, (e.clientX - drag.dx) / innerWidth));
       const cy = Math.min(0.97, Math.max(0.03, (e.clientY - drag.dy) / innerHeight));
-      this.placeAt(drag.el, cx, cy);
-      layout[drag.el.id] = [+cx.toFixed(4), +cy.toFixed(4)];
+      const sc = layout[drag.el.id]?.[2] ?? 1;
+      this.placeAt(drag.el, cx, cy, sc);
+      layout[drag.el.id] = [+cx.toFixed(4), +cy.toFixed(4), sc];
     };
+    // Groesse des ausgewaehlten Elements (Radar 0,7x - 3x, Tasten 0,6x - 2x)
+    const resize = (d) => {
+      if (!sel) { bar.querySelector('span').textContent = 'Erst eine Taste oder das Radar antippen'; return; }
+      const radar = sel.id === 't-radar';
+      const [cx, cy] = layout[sel.id] || cur(sel);
+      const sc = Math.min(radar ? 3 : 2, Math.max(radar ? 0.7 : 0.6, +((layout[sel.id]?.[2] ?? 1) + d * (radar ? 0.2 : 0.15)).toFixed(2)));
+      layout[sel.id] = [+cx.toFixed(4), +cy.toFixed(4), sc];
+      this.placeAt(sel, cx, cy, sc);
+    };
+    bar.querySelector('#t-edit-minus').onclick = () => resize(-1);
+    bar.querySelector('#t-edit-plus').onclick = () => resize(1);
     const up = (e) => { if (drag && e.pointerId === drag.id) { drag.el.classList.remove('drag'); drag = null; } };
     root.addEventListener('touchstart', block, { capture: true, passive: false });
     root.addEventListener('pointerdown', down, { capture: true });
@@ -172,6 +209,7 @@ export class TouchControls {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
       bar.remove();
+      select(null);
       root.classList.remove('editing');
       this.editing = false;
       done?.();
@@ -201,7 +239,11 @@ export class TouchControls {
     if (el.textContent !== t) el.textContent = t;
     this.medBtn.classList.toggle('locked', n <= 0); this.medBtn.classList.toggle('on', !!on);
   }
-  setRadarBig(big) { this.radarZone.classList.toggle('big', big); }
+  setRadarBig(big) {
+    this.radarBig = big;
+    this.radarZone.classList.toggle('big', big);
+    if (big) this.syncRadar(); else this.applyLayout();
+  }
   showUse(v) { this.useBtn.classList.toggle('hidden', !v); if (!v) this.use = false; }
 
   stickStart(e) {

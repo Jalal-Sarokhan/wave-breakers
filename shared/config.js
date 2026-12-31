@@ -239,6 +239,10 @@ export const MISSIONS = [
 export const ITEM_NAMES = { gold: 'GOLD', atom: 'ATOMKOFFER', intel: 'DOKUMENTE' };
 // Alarm: wie lange er nach der letzten Sichtung anhaelt (s), alle wie viele s Verstaerkung kommt, wie viele
 export const ALARM = { duration: 60, reinforceEvery: 35, reinforce: 2, maxExtra: 10 };
+// Zeitlimit je Mission (Minuten): Mission 1 = 10,5 min ... Mission 10 = 15 min; leicht mehr, schwer weniger Zeit.
+// Laeuft die Zeit ab, ist die Mission gescheitert. Warnungen bei 2 min, 1 min, 30 s und 10 s.
+export const MISSION_LIMIT = { base: 10, perLevel: 0.5, diff: { LEICHT: 1.3, NORMAL: 1, SCHWER: 0.8 }, warn: [120, 60, 30, 10] };
+export const missionLimit = (level, diff) => Math.round((MISSION_LIMIT.base + MISSION_LIMIT.perLevel * level) * (MISSION_LIMIT.diff[diff] ?? 1) * 60);
 export const MISSION_TIMES = { secure: 3, repick: 1.2, plant: 4, fuse: 8, blast: 9, respawn: 30, extractR: 8, reachR: 6 };
 // Bord-MG in Gegnerhand (Jeep-Schuetze)
 export const ENEMY_MG = { name: 'BORD-MG', damage: 4, range: 70, interval: 0.24, accuracy: 0.3, stop: 0, mag: 30, reload: 3,

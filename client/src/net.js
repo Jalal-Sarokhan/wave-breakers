@@ -68,7 +68,7 @@ export class Net {
       worker.onmessage = ({ data: m }) => this.route(m);
       // Test-Schalter (?debug&mission=N): gleich mit Mission N anfangen
       const q = new URLSearchParams(location.search);
-      worker.postMessage({ t: 'init', code, level: q.has('debug') ? Number(q.get('mission')) || 1 : 1, god: q.has('debug') && q.has('god') });
+      worker.postMessage({ t: 'init', code, level: q.has('debug') ? Number(q.get('mission')) || 1 : 1, god: q.has('debug') && q.has('god'), debug: q.has('debug') });
       this.pendingAck = ack;
       worker.postMessage({ t: 'join', id, name });
     });

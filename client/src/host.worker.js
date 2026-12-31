@@ -12,6 +12,7 @@ self.onmessage = ({ data: m }) => {
       room = new Room(m.code, buildLayout(WORLD_SEED), (to, except, ev, data) => self.postMessage({ to, except, ev, data }));
       if (m.level >= 1 && m.level <= 10) room.level = m.level | 0;
       room.god = !!m.god;              // nur Tests: Spieler nehmen keinen Schaden
+      room.debug = !!m.debug;
       break;
     case 'join':
       room.addPlayer(m.id, m.name);
@@ -19,6 +20,12 @@ self.onmessage = ({ data: m }) => {
       break;
     case 'leave':
       room.removePlayer(m.id);
+      break;
+    case 'dbg':                        // nur Tests (?debug): Spielerwerte setzen, z. B. { hp: 40 } oder { downed: true, downedT: 60 }
+      if (room.debug) {
+        const p = [...room.players.values()].find((q) => q.name === m.name); if (p && m.set) Object.assign(p, m.set);
+        if (m.mission && room.mission) Object.assign(room.mission, m.mission);      // z. B. { timeLeft: 15 }
+      }
       break;
     case 'msg':
       room.handle(m.id, m.ev, m.data);

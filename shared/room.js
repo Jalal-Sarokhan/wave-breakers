@@ -820,7 +820,7 @@ export class Room {
     const def = this.mission?.def;
     const level = this.level;
     if (result === 'WIN') this.level = level >= C.MISSIONS.length ? 1 : level + 1;   // danach wieder von vorn
-    this.emit('finish', { result, wave: level, level, title: def?.title, stealth: !!this.mission?.stealth, bonus: this.mission?.bonus || 0,
+    this.emit('finish', { result, reason: this.mission?.timeout ? 'time' : null, wave: level, level, title: def?.title, stealth: !!this.mission?.stealth, bonus: this.mission?.bonus || 0,
       alarms: this.mission?.everAlarm ? 1 : 0, mtime: Math.round(this.time), campaign: result === 'WIN' && level >= C.MISSIONS.length,
       next: C.MISSIONS[this.level - 1]?.title, nextLevel: this.level, score: this.teamScore,
       time: Math.round(this.time), difficulty: this.difficultyName, stats });

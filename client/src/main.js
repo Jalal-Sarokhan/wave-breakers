@@ -159,7 +159,7 @@ const touch = new TouchControls({
   },
 });
 player.stick = touch.stick;
-if (new URLSearchParams(location.search).has('debug')) { window.wb = game; game.THREE = THREE; game.heightAt = heightAt; }
+if (new URLSearchParams(location.search).has('debug')) { window.wb = game; game.net = net; game.startMed = () => startMed(); game.touchCtl = () => touch; game.THREE = THREE; game.heightAt = heightAt; }
 
 // Groesse an das Fenster anpassen. Auf Handys (v. a. iOS Safari) kommt das
 // resize-Event beim Drehen ins Querformat oft mit veralteten Massen an ->
@@ -325,13 +325,13 @@ function showResults(f) {
     `<tr><td style="color:${hex(s.color)}">${esc(s.name)}</td><td>${s.score}</td><td>${s.kills}</td><td>${s.headshots}</td>` +
     `<td>${s.acc}%</td><td>${s.revives}</td></tr>`).join('');
   const r = $('results');
-  r.innerHTML = `<h2 class="${win ? 'win' : 'lose'}">${win ? (f.campaign ? 'INSEL BEFREIT!' : 'MISSION ERFÜLLT') : 'MISSION GESCHEITERT'}</h2>` +
+  r.innerHTML = `<h2 class="${win ? 'win' : 'lose'}">${win ? (f.campaign ? 'INSEL BEFREIT!' : 'MISSION ERFÜLLT') : f.reason === 'time' ? 'ZEIT ABGELAUFEN' : 'MISSION GESCHEITERT'}</h2>` +
     `<p class="muted tiny">Mission ${f.level}: ${esc(f.title || '')} · ${f.difficulty} · ${Math.floor(f.time / 60)}:${String(f.time % 60).padStart(2, '0')} min · ` +
     `Team-Score <b style="color:var(--accent)">${f.score}</b>${f.score >= best && f.score > 0 ? ' · NEUER REKORD!' : ''}</p>` +
     (win ? `<p class="${f.stealth ? 'win' : 'muted'} tiny">${f.stealth ? '★ UNENTDECKT – doppelter Missionsbonus' : 'Alarm ausgelöst'} · Bonus +${f.bonus}</p>` : '') +
     `<table><tr><th>Spieler</th><th>Punkte</th><th>Kills</th><th>Kopf</th><th>Treffer</th><th>Rettungen</th></tr>${rows}</table>` +
     (!win && game.lastDown ? `<p class="muted tiny">Zuletzt erwischt von: <b>${esc(game.lastDown)}</b></p>` : '') +
-    `<p class="muted tiny">${win ? (f.campaign ? 'Alle 10 Missionen geschafft! Die Kampagne beginnt von vorn.' : `Nächste Mission: <b>${esc(f.next || '')}</b>`) : 'Versucht es noch einmal – vielleicht leiser?'}</p>` +
+    `<p class="muted tiny">${win ? (f.campaign ? 'Alle 10 Missionen geschafft! Die Kampagne beginnt von vorn.' : `Nächste Mission: <b>${esc(f.next || '')}</b>`) : (f.reason === 'time' ? 'Ihr wart zu langsam – nehmt einen Jeep oder ein Boot, dann geht es schneller.' : 'Versucht es noch einmal – vielleicht leiser?')}</p>` +
     (win && f.campaign ? `<p class="credit">developed by Hüseyin</p>` : '');
   r.classList.remove('hidden');
 }
@@ -385,7 +385,7 @@ briefing.className = 'overlay hidden';
 document.body.appendChild(briefing);
 function showBriefing(info) {
   briefing.innerHTML = `<div class="panel brief"><div class="brief-top"><div class="brief-text"><p class="muted tiny">MISSION ${info.level} / ${info.total}</p><h2>${esc(info.title)}</h2>` +
-    `<p>${esc(info.text)}</p><ol>${info.steps.map((s) => `<li>${esc(s)}</li>`).join('')}</ol></div>` +
+    `<p>${esc(info.text)}</p>${info.limit ? `<p class="tiny"><b>⏱ Zeitlimit: ${Math.floor(info.limit / 60)}:${String(info.limit % 60).padStart(2, '0')} Minuten</b></p>` : ''}<ol>${info.steps.map((s) => `<li>${esc(s)}</li>`).join('')}</ol></div>` +
     `<canvas class="map" id="brief-map" width="256" height="256"></canvas></div>` +
     `<p class="muted tiny">Tipp: Geduckt und liegend seid ihr leise und schwer zu sehen. Wer entdeckt wird, löst Alarm aus – dann kommt Verstärkung.</p>` +
     `<button class="primary" id="brief-go">LOS GEHT'S</button></div>`;
@@ -549,7 +549,16 @@ function missionUse() {
 }
 function updateMissionHud() {
   const info = missionUI.info, m = missionUI.m;
-  if (!info || !m) { $('wave-label').textContent = 'MISSION'; $('enemies-label').textContent = ''; return; }
+  const tm = $('mtimer');
+  if (!info || !m) { $('wave-label').textContent = 'MISSION'; $('enemies-label').textContent = ''; tm.classList.add('hidden'); return; }
+  // Zeitlimit: Restzeit oben, unter 2 min gelb, unter 30 s rot blinkend
+  const left = m[13], kindNow = m[1];
+  tm.classList.toggle('hidden', left === undefined || kindNow === 'done');
+  if (left !== undefined) {
+    const t = `⏱ ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+    if (tm.textContent !== t) tm.textContent = t;
+    tm.classList.toggle('low', left <= 120 && left > 30); tm.classList.toggle('crit', left <= 30);
+  }
   const [step, kind, x, , z, , carrier, alarm, item, , charge] = m;
   $('wave-label').textContent = `MISSION ${info.level}/${info.total} · ${info.title}`;
   const d = Math.round(Math.hypot(x - player.pos.x, z - player.pos.z));
@@ -592,6 +601,10 @@ net.on('mission', (info) => {
   hud.banner(`MISSION ${info.level}: ${info.title}`, '#ffd23c', 2.6);
   audio.play('wave_start', 0.7, 0);
   audio.setMusic('music_battle');
+});
+net.on('mtime', ({ left }) => {
+  hud.banner(left >= 60 ? `NOCH ${left / 60} MINUTE${left >= 120 ? 'N' : ''}!` : `NOCH ${left} SEKUNDEN!`, left <= 30 ? '#ff4b3e' : '#ffb22e', 2);
+  audio.play('countdown', 0.7, 0);
 });
 net.on('mstep', ({ done, next }) => {
   hud.banner(next ? `✓ ${done}` : 'MISSION ERFÜLLT!', '#7ed957', 2.2);
@@ -1929,5 +1942,31 @@ function frame() {
   // Test-Kamera (nur ?debug): frei gesetzte Beobachtung fuer automatisierte Tests
   if (game.debugCam) { camera.position.copy(game.debugCam.pos); camera.lookAt(game.debugCam.look); weapons.holder.visible = false; if (fpArms.rig) fpArms.rig.visible = false; }
   renderer.render(scene, camera);
+  renderViewModel();
+}
+
+// ---------------------------------------------------------------- Viewmodel (Waffe + Arme)
+// Wie in CS/PUBG/Battlefield: Waffe und Arme in einem zweiten Durchgang mit eigenem, engerem Bildwinkel.
+// Weniger Weitwinkel-Verzerrung (keine riesigen Aermel am Bildrand) und die Waffe steckt nie in Waenden.
+const VM_LAYER = 1, VM_FOV = 60;
+const vmCam = new THREE.PerspectiveCamera(VM_FOV, 1, 0.02, 20);
+vmCam.layers.set(VM_LAYER);
+let vmLightT = 0;
+const markVM = (o) => o?.traverse((c) => { if (c.layers.mask !== 1 << VM_LAYER) c.layers.set(VM_LAYER); });
+function renderViewModel() {
+  if (game.state !== 'PLAYING' || game.debugCam) return;
+  markVM(weapons.holder); markVM(fpArms.rig); markVM(fpArms.syr);
+  // Lichter muessen auch auf dem Viewmodel-Layer leuchten (neue Lichter: einmal pro Sekunde nachziehen)
+  if ((vmLightT -= 1) <= 0) { vmLightT = 60; scene.traverse((o) => { if (o.isLight) o.layers.enable(VM_LAYER); }); }
+  camera.updateMatrixWorld();
+  camera.matrixWorld.decompose(vmCam.position, vmCam.quaternion, vmCam.scale);
+  vmCam.aspect = camera.aspect;
+  vmCam.fov = VM_FOV + (Math.max(camera.fov, C.FOV_AIM) - VM_FOV) * weapons.aim;   // beim Zielen wie die Hauptkamera
+  vmCam.updateProjectionMatrix();
+  const bg = scene.background, ac = renderer.autoClear, su = renderer.shadowMap.autoUpdate;
+  scene.background = null; renderer.autoClear = false; renderer.shadowMap.autoUpdate = false;
+  renderer.clearDepth();
+  renderer.render(scene, vmCam);
+  scene.background = bg; renderer.autoClear = ac; renderer.shadowMap.autoUpdate = su;
 }
 frame();

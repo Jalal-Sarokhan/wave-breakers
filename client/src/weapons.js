@@ -51,12 +51,14 @@ function rayEnemy(o, d, e) {
 
 // Lage der Waffe in der Ego-Ansicht (Hueftanschlag): weiter vorne/hoeher als "echt", damit beide
 // Haende im Bild sind (vorher lag die rechte Hand unter dem Bildrand)
+// Hueftanschlag wie in CS/PUBG: Gewehre unten rechts mit dem Kolben an der Schulter, Lauf fast parallel
+// zur Blickrichtung; Pistolen mit vorgestreckten Armen beidhaendig etwas rechts unter der Bildmitte.
 const VIEW_HIP = {
-  default: [0.14, -0.17, -0.24],
-  PISTOLE: [0.13, -0.16, -0.06],
-  SCHROTFLINTE: [0.14, -0.17, -0.2],
+  default: [0.125, -0.175, -0.26],
+  PISTOLE: [0.09, -0.085, -0.25],
+  SCHROTFLINTE: [0.125, -0.175, -0.24],
   RAKETE: [0.17, -0.175, -0.36],
-  MESSER: [0.16, -0.2, -0.26],
+  MESSER: [0.14, -0.16, -0.3],
 };
 
 export class Weapons {
@@ -505,7 +507,7 @@ export class Weapons {
     const p = this.game.player;
     const h = this.holder;
     const sightY = this.gun ? this.gun.sightY + this.gun.view.y : 0.04 + (this.spec.scope ? 0.05 : 0);
-    const hip = new THREE.Vector3(...(VIEW_HIP[this.spec.name] || VIEW_HIP.default)), ads = new THREE.Vector3(0, -0.025 - sightY, -0.13);
+    const hip = new THREE.Vector3(...(VIEW_HIP[this.spec.name] || (this.spec.secondary ? VIEW_HIP.PISTOLE : VIEW_HIP.default))), ads = new THREE.Vector3(0, -0.025 - sightY, -0.19);
     const pos = hip.lerp(ads, this.aim);
     const t = performance.now() / 1000;
     const bob = p.moving && p.onGround ? 1 : 0;
@@ -533,6 +535,9 @@ export class Weapons {
     h.position.copy(pos);
     // im Hueftanschlag Muendung leicht zur Bildmitte gedreht und etwas gekantet (wirkt natuerlicher)
     const hipK = 1 - this.aim;
+    // Pistole: etwas zur Bildmitte gedreht und gekantet -> man sieht Schlitten und beide Haende von der Seite
+    const pist = this.spec.secondary && !this.mounted ? hipK : 0;
+    sy += 0.13 * pist; sz -= 0.12 * pist;
     h.rotation.set(this.kick * 0.12 - sk * (0.22 + Math.abs(run) * 0.05) - p.swayY * 0.6 + 0.025 * hipK + sx,
       sk * (0.3 + run * 0.07) - p.swayX * 0.8 + 0.04 * hipK + sy,
       -p.swayX * 0.6 + Math.sin(p.bob * 0.5) * 0.035 * wk + sk * (0.2 + run * 0.08) - 0.05 * hipK + sz);
