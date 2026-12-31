@@ -96,7 +96,7 @@ export function installMission(Room) {
     let x = M.insert.x + Math.cos(a) * 2.5, z = M.insert.z + Math.sin(a) * 2.5;
     [x, z] = resolveCircle(this.layout, x, z, 0.5, heightAt(x, z) + 0.1);
     Object.assign(p, { x, z, y: heightAt(x, z), hp: C.PLAYER_MAX_HEALTH, downed: false, dead: false, revive: 0, air: C.AIR_TIME,
-      uw: false, inv: [C.START_WEAPON], armor: 0, deadT: 0 });
+      uw: false, inv: [C.START_WEAPON], armor: 0, deadT: 0, meds: Math.max(C.MED.start, p.dead ? 0 : p.meds || 0) });
     this.emitTo(p.id, 'respawn', { x, y: p.y, z });
   };
 

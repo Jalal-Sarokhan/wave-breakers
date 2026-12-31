@@ -61,6 +61,7 @@ export class Room {
       case 'smoke': return this.onSmoke(id, data || {});
       case 'drop': return this.onDrop(id, data || {});
       case 'fall': return this.onFall(id, data || {});
+      case 'med': return this.onMed(id, data || {});
       case 'pause': { const p = this.players.get(id); if (p) p.paused = !!data; return undefined; }
       default: return undefined;
     }
@@ -355,7 +356,7 @@ export class Room {
       x: 0, y: heightAt(0, 0), z: 0, yaw: 0, pitch: 0, stance: 'stand', sprint: false, weapon: 0,
       use: false, hp: C.PLAYER_MAX_HEALTH, downed: false, downedT: 0, dead: false, revive: 0,
       kills: 0, headshots: 0, score: 0, combo: 0, lastKill: -99, bestCombo: 0, shots: 0, hits: 0,
-      revives: 0, downs: 0, vehicle: null, seat: -1, uw: false, air: C.AIR_TIME,
+      revives: 0, downs: 0, vehicle: null, seat: -1, uw: false, air: C.AIR_TIME, meds: C.MED.start,
     };
     this.players.set(id, p);
     if (this.broken?.size || this.glass?.size) this.emitTo(id, 'brokenAll', { list: [...this.broken], glass: [...this.glass] });
@@ -395,7 +396,7 @@ export class Room {
     const base = midGame && mate ? [mate.x, mate.z] : [0, 0];
     const a = Math.random() * Math.PI * 2;
     const x = base[0] + Math.cos(a) * 2.5, z = base[1] + Math.sin(a) * 2.5;
-    Object.assign(p, { x, z, y: heightAt(x, z), hp: C.PLAYER_MAX_HEALTH, downed: false, dead: false, revive: 0, air: C.AIR_TIME, uw: false, inv: [C.START_WEAPON], armor: 0 });
+    Object.assign(p, { x, z, y: heightAt(x, z), hp: C.PLAYER_MAX_HEALTH, downed: false, dead: false, revive: 0, air: C.AIR_TIME, uw: false, inv: [C.START_WEAPON], armor: 0, meds: C.MED.start });
     this.emitTo(p.id, 'respawn', { x, y: p.y, z });
   }
 
@@ -913,6 +914,23 @@ export class Room {
     }
   }
 
+  /** Medi-Spritze benutzt (Animation lief beim Spieler): sich selbst / Mitspieler heilen, Mitspieler am Boden wiederbeleben */
+  onMed(id, d) {
+    const p = this.players.get(id);
+    if (!p || p.downed || p.dead || !(p.meds > 0) || this.state !== 'PLAYING') return;
+    const t = d.t && d.t !== id ? this.players.get(d.t) : p;
+    if (!t || t.dead) return;
+    if (t !== p && Math.hypot(t.x - p.x, t.z - p.z) > C.MED.range + 1) return;
+    if (!t.downed && t.hp >= C.PLAYER_MAX_HEALTH) return;
+    p.meds--;
+    if (t.downed) {
+      t.downed = false; t.revive = 0; t.hp = C.MED.heal; t.air = C.AIR_TIME;
+      p.revives++;
+      this.emit('revived', { id: t.id, name: t.name, by: p.name });
+    } else t.hp = Math.min(C.PLAYER_MAX_HEALTH, t.hp + C.MED.heal);
+    this.emit('medused', { by: p.id, to: t.id, byName: p.name, toName: t.name });
+  }
+
   updatePickups(dt) {
     for (const pk of this.pickups.values()) {
       pk.age += dt;
@@ -933,9 +951,10 @@ export class Room {
         if (pk.kind === 'smoke' && (p.gr?.[1] ?? 0) >= C.SMOKE.max) continue;
         if (pk.kind === 'nvg' && p.nvg) continue;
         if (pk.kind === 'armor' && (p.armor || 0) >= C.ARMOR.max * 0.95) continue;
+        // Medi-Spritze wird eingesteckt (nicht sofort verbraucht)
         if (pk.kind === 'health') {
-          if (p.hp >= C.PLAYER_MAX_HEALTH) continue;
-          p.hp = Math.min(C.PLAYER_MAX_HEALTH, p.hp + C.HEALTH_PACK_AMOUNT);
+          if ((p.meds || 0) >= C.MED.max) continue;
+          p.meds = (p.meds || 0) + 1;
         }
         this.pickups.delete(pk.id);
         if (pk.kind === 'weapon') p.inv = [...new Set([...(p.inv || [C.START_WEAPON]), pk.w])];
@@ -1585,7 +1604,7 @@ export class Room {
     const players = [...this.players.values()].map((p) => [
       p.id, r2(p.x), r2(p.y), r2(p.z), r2(p.yaw), r2(p.pitch), p.stance, p.weapon,
       Math.ceil(p.hp), p.downed ? 1 : 0, p.dead ? 1 : 0, r2(p.revive / C.REVIVE_TIME), p.sprint ? 1 : 0,
-      p.score, p.kills, p.combo, r2(Math.max(0, p.downedT)), Math.ceil(p.armor || 0),
+      p.score, p.kills, p.combo, r2(Math.max(0, p.downedT)), Math.ceil(p.armor || 0), p.meds || 0,
     ]);
     const enemies = [];
     for (const e of this.enemies.values()) {

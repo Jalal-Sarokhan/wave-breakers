@@ -44,7 +44,9 @@ export class TouchControls {
       <button class="tb wide hidden" id="t-seat">ZUM MG</button>
       <button class="tb hidden" id="t-torch" aria-label="Taschenlampe">LICHT</button>
       <button class="tb hidden" id="t-nvg" aria-label="Nachtsicht">NV</button>
-      <button class="tb" id="t-chat" aria-label="Chat">💬</button>`;
+      <button class="tb" id="t-chat" aria-label="Chat">💬</button>
+      <button class="tb" id="t-med" aria-label="Medi-Spritze">💉<span class="n">0</span></button>
+      <div id="t-radar" aria-label="Karte"></div>`;
     document.body.appendChild(root);
     this.root = root;
     this.stickEl = root.querySelector('#t-stick');
@@ -85,6 +87,10 @@ export class TouchControls {
     tap('#t-torch', () => this.h.torch?.());
     tap('#t-nvg', () => this.h.nvg?.());
     tap('#t-chat', () => this.h.chat?.());
+    tap('#t-med', () => this.h.med?.());
+    tap('#t-radar', () => this.h.map?.());
+    this.medBtn = root.querySelector('#t-med');
+    this.radarZone = root.querySelector('#t-radar');
     this.nvgBtn = root.querySelector('#t-nvg');
     this.torchBtn = root.querySelector('#t-torch');
     this.vehBtn = root.querySelector('#t-veh');
@@ -190,6 +196,12 @@ export class TouchControls {
   /** Taschenlampe: Knopf nur nachts (oder solange sie an ist) */
   showNvg(v, on) { this.nvgBtn.classList.toggle('hidden', !v); this.nvgBtn.classList.toggle('on', !!on); }
   showTorch(v, on) { this.torchBtn.classList.toggle('hidden', !v); this.torchBtn.classList.toggle('on', !!on); }
+  setMeds(n, on) {
+    const t = String(n), el = this.medBtn.querySelector('.n');
+    if (el.textContent !== t) el.textContent = t;
+    this.medBtn.classList.toggle('locked', n <= 0); this.medBtn.classList.toggle('on', !!on);
+  }
+  setRadarBig(big) { this.radarZone.classList.toggle('big', big); }
   showUse(v) { this.useBtn.classList.toggle('hidden', !v); if (!v) this.use = false; }
 
   stickStart(e) {

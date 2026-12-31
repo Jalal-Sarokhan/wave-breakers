@@ -40,6 +40,9 @@ export const GRAVITY = 18;
 export const REVIVE_RADIUS = 2.6;
 export const REVIVE_TIME = 3.0;          // Sekunden "E" halten
 export const REVIVE_HEALTH = 35;
+// Medi-Spritze: wird mitgenommen (Fundstueck/Drop), heilt sich selbst oder einen Mitspieler;
+// an einem Mitspieler am Boden belebt sie ihn sofort wieder
+export const MED = { max: 3, start: 1, heal: 50, time: 2.8, mateTime: 2.2, range: 2.6 };
 export const AIR_TIME = 20;              // Sekunden Luft unter Wasser
 export const DROWN_DPS = 12;             // Schaden pro Sekunde beim Ertrinken
 export const BREAK_SPEED = 5;

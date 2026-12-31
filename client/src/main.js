@@ -1,12 +1,13 @@
 // Wave Breakers - Client: Menues, Netzwerk, Spielschleife.
 import * as THREE from 'three';
 import * as C from '../../shared/config.js';
+import { goalIcon } from './icons.js';
 import { buildLayout, heightAt, groundAt, resolveCircle, rayWorld, zoneOf } from '../../shared/world.js';
 import { createRenderer, buildWorld } from './scene.js';
 import { makeSoldier, makeHpBar, makeNameTag } from './models.js';
 import { loadAssets, assets } from './assets.js';
 import { makeRealSoldier } from './soldier.js';
-import { FirstPersonArms } from './fparms.js';
+import { FirstPersonArms, makeSyringe } from './fparms.js';
 import { makeGun } from './guns.js';
 import { VehicleView, driveStep, boatStep, Engine, updateVehicleFx } from './vehicles.js';
 import { Breakables } from './breakables.js';
@@ -142,12 +143,14 @@ const touch = new TouchControls({
   grenadeDown(kind) { startNade(kind); },
   grenadeUp() { releaseNade(); },
   drop() { dropWeapon(); },
-  weapon() { game.nadeMode = null; weapons.cycle(1); },
+  weapon() { cancelMed(); game.nadeMode = null; weapons.cycle(1); },
   vehicle() { toggleVehicle(); },
   seat() { switchSeat(); },
   torch() { toggleTorch(); },
   nvg() { toggleNvg(); },
   chat() { if (!game.chatting) openChat(); },
+  med() { startMed(); },
+  map() { toggleRadar(); },
   menu() {
     game.touchPaused = true;
     game.firing = false;
@@ -397,15 +400,27 @@ let mapBase = null;
 const MAP_E = C.ISLAND_RADIUS + 18;
 function mapBaseImage() {
   if (mapBase) return mapBase;
-  const N = 256, c = document.createElement('canvas'); c.width = c.height = N;
+  // 384 px (~1,5 m pro Pixel) -> auch im Radar (70 m Ausschnitt) noch scharf genug; mit Hoehenschattierung wie eine echte Karte
+  const N = 384, c = document.createElement('canvas'); c.width = c.height = N;
   const g = c.getContext('2d'), img = g.createImageData(N, N);
+  const H = new Float32Array(N * N), cell = (2 * MAP_E) / N;
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) H[j * N + i] = heightAt(-MAP_E + (i + 0.5) * cell, -MAP_E + (j + 0.5) * cell);
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
-    const x = -MAP_E + ((i + 0.5) / N) * 2 * MAP_E, z = -MAP_E + ((j + 0.5) / N) * 2 * MAP_E, h = heightAt(x, z);
+    const h = H[j * N + i];
     let r, gg, b;
-    if (h < C.WATER_LEVEL) { const k = Math.max(0, Math.min(1, -h / 8)); r = 30 - 20 * k; gg = 90 - 40 * k; b = 120 - 30 * k; }
-    else if (h < 0.7) { r = 196; gg = 182; b = 132; }
-    else if (h < 9) { const k = h / 9; r = 88 + 40 * k; gg = 118 - 10 * k; b = 62; }
+    if (h < C.WATER_LEVEL) { const k = Math.max(0, Math.min(1, -h / 8)); r = 40 - 26 * k; gg = 110 - 50 * k; b = 132 - 34 * k; }
+    else if (h < 0.7) { r = 204; gg = 190; b = 140; }
+    else if (h < 9) { const k = h / 9; r = 82 + 40 * k; gg = 116 - 8 * k; b = 58; }
     else { const k = Math.min(1, (h - 9) / 25); r = 128 + 70 * k; gg = 104 + 80 * k; b = 76 + 110 * k; }
+    if (h >= C.WATER_LEVEL) {
+      // Licht von Nordwesten: Hang zur Sonne heller, abgewandt dunkler
+      const hl = H[j * N + Math.max(0, i - 1)], hr = H[j * N + Math.min(N - 1, i + 1)];
+      const hu = H[Math.max(0, j - 1) * N + i], hd = H[Math.min(N - 1, j + 1) * N + i];
+      const sh = Math.max(0.6, Math.min(1.35, 1 + ((hl - hr) + (hu - hd)) * 0.22));
+      r *= sh; gg *= sh; b *= sh;
+      // Hoehenlinien alle 5 m
+      if (h > 1 && Math.floor(h / 5) !== Math.floor(hr / 5)) { r *= 0.82; gg *= 0.82; b *= 0.82; }
+    } else if (h > C.WATER_LEVEL - 0.6) { r += 30; gg += 40; b += 40; }        // Brandung / Flachwasser
     const o = (j * N + i) * 4; img.data[o] = r; img.data[o + 1] = gg; img.data[o + 2] = b; img.data[o + 3] = 255;
   }
   g.putImageData(img, 0, 0);
@@ -413,7 +428,7 @@ function mapBaseImage() {
   for (const bd of layout.buildings) {
     if (bd.type === 'wall' || bd.type === 'sandbags') continue;
     g.save(); g.translate((bd.x + MAP_E) * s, (bd.z + MAP_E) * s); g.rotate(bd.rot);
-    g.fillStyle = bd.type === 'tower' ? '#2a2a2a' : bd.type === 'bunker' ? '#4a4a44' : '#5a3a2e';
+    g.fillStyle = bd.type === 'tower' ? '#2a2a2a' : bd.type === 'bunker' ? '#4a4a44' : bd.type === 'shed' ? '#6a5a48' : '#7a4a3a';
     g.fillRect(-bd.hw * s, -bd.hd * s, bd.hw * 2 * s, bd.hd * 2 * s);
     g.restore();
   }
@@ -457,7 +472,23 @@ function makeMissionThing(kind) {
     const m = new THREE.Mesh(pickupGeo.box, mat || new THREE.MeshStandardMaterial({ color: c, roughness: 0.6 }));
     m.scale.set(sx, sy, sz); m.position.set(x, y, z); m.castShadow = true; g.add(m); return m;
   };
-  if (kind === 'gold') { for (let i = 0; i < 6; i++) box(0, 0.26, 0.08, 0.12, (i % 3 - 1) * 0.14, 0.04 + Math.floor(i / 3) * 0.085, (i % 2) * 0.02, goldMat); }
+  if (kind === 'gold') {
+    // offene Holzkiste mit Metallecken, randvoll mit Goldbarren (Deckel lehnt hinten dran)
+    const wood = new THREE.MeshStandardMaterial({ color: 0x7a5230, roughness: 0.85 });
+    const iron = new THREE.MeshStandardMaterial({ color: 0x3a3a3c, metalness: 0.7, roughness: 0.45 });
+    const W2 = 0.72, D2 = 0.46, H2 = 0.36, t = 0.035;
+    box(0, W2, t, D2, 0, t / 2, 0, wood);                                         // Boden
+    box(0, W2, H2, t, 0, H2 / 2, D2 / 2 - t / 2, wood); box(0, W2, H2, t, 0, H2 / 2, -D2 / 2 + t / 2, wood);
+    box(0, t, H2, D2, W2 / 2 - t / 2, H2 / 2, 0, wood); box(0, t, H2, D2, -W2 / 2 + t / 2, H2 / 2, 0, wood);
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) box(0, 0.05, H2 + 0.01, 0.05, sx * (W2 / 2 - 0.02), H2 / 2, sz * (D2 / 2 - 0.02), iron);
+    box(0, W2 + 0.01, 0.04, D2 + 0.01, 0, H2 * 0.55, 0, iron);                    // Eisenband rundherum
+    const lid = box(0, W2, t, D2, 0, H2 + D2 / 2 - 0.02, -D2 / 2 - 0.05, wood);
+    lid.rotation.x = -1.35;
+    for (let r = 0; r < 2; r++) for (let i = 0; i < 4; i++) for (let j = 0; j < 3; j++) {
+      const b = box(0, 0.15, 0.06, 0.08, -0.24 + i * 0.16, H2 - 0.1 + r * 0.065, -0.12 + j * 0.12, goldMat);
+      b.rotation.y = (i + j + r) % 2 ? 0.04 : -0.04;
+    }
+  }
   else if (kind === 'atom') {
     box(0xd8b020, 0.55, 0.36, 0.26, 0, 0.18); box(0x111111, 0.56, 0.06, 0.27, 0, 0.2);
     const t = new THREE.Mesh(new THREE.CircleGeometry(0.09, 3), new THREE.MeshBasicMaterial({ color: 0x111111 })); t.position.set(0, 0.25, 0.135); g.add(t);
@@ -474,38 +505,25 @@ function makeMissionThing(kind) {
 }
 function clearMissionScene() {
   for (const k of ['marker', 'beam', 'zone', 'item', 'obj']) if (missionUI[k]) { scene.remove(missionUI[k]); missionUI[k] = null; }
-  missionUI.itemKind = missionUI.objKind = null; missionUI.m = null; missionUI.goal = null;
+  missionUI.itemKind = missionUI.objKind = null; missionUI.m = null; missionUI.goal = null; missionUI.extract = null;
 }
 function updateMissionScene(m) {
   missionUI.m = m;
   if (!m) return;
   const [step, kind, x, y, z, , carrier, , item, obj, , ex, ez] = m;
-  if (!missionUI.beam) {
-    missionUI.beam = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 70, 8, 1, true),
-      new THREE.MeshBasicMaterial({ color: 0xffd23c, transparent: true, opacity: 0.5, depthWrite: false, blending: THREE.AdditiveBlending, fog: false, toneMapped: false }));
-    missionUI.marker = makeNameTag('◆ ZIEL', 0xffd23c, true);
-    missionUI.marker.scale.set(1.6, 0.4, 1);
-    if (missionUI.marker.material) missionUI.marker.material.fog = false;      // auch nachts / bei Nebel sichtbar
+  // Keine Lichtsaeulen mehr: Das Ziel wird als Symbol der Sache auf dem Bildschirm und im Radar markiert
+  // (Goldkiste, Koffer, Sprengladung ...). Am Boden nur ein dezenter Ring an der Abholzone.
+  if (!missionUI.zone) {
     const zone = new THREE.Group();
-    zone.add(new THREE.Mesh(new THREE.RingGeometry(C.MISSION_TIMES.extractR - 0.4, C.MISSION_TIMES.extractR, 48).rotateX(-Math.PI / 2),
-      new THREE.MeshBasicMaterial({ color: 0x5aff7a, transparent: true, opacity: 0.45, depthWrite: false, side: THREE.DoubleSide })));
-    const zb = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.25, 70, 8, 1, true),
-      new THREE.MeshBasicMaterial({ color: 0x5aff7a, transparent: true, opacity: 0.45, depthWrite: false, blending: THREE.AdditiveBlending, fog: false, toneMapped: false }));
-    zb.position.y = 35; zone.add(zb);
+    zone.add(new THREE.Mesh(new THREE.RingGeometry(C.MISSION_TIMES.extractR - 0.25, C.MISSION_TIMES.extractR, 48).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: 0x5aff7a, transparent: true, opacity: 0.3, depthWrite: false, side: THREE.DoubleSide })));
     missionUI.zone = zone;
-    scene.add(missionUI.beam, missionUI.marker, zone);
+    scene.add(zone);
   }
-  missionUI.beam.position.set(x, y + 35, z);
-  // Lichtsaeulen werden mit der Entfernung breiter (sonst weit weg duenner als ein Pixel)
-  const wid = (px, pz) => Math.max(1, Math.hypot(px - camera.position.x, pz - camera.position.z) / 22);
-  missionUI.beam.scale.set(wid(x, z), 1, wid(x, z));
-  missionUI.zone.children[1].scale.set(wid(ex, ez), 1, wid(ex, ez));
-  missionUI.marker.position.set(x, y + 3.2, z);
   const extracting = kind === 'extract' && !item;
-  missionUI.beam.material.color.setHex(extracting ? 0x5aff7a : 0xffd23c);
-  missionUI.beam.visible = missionUI.marker.visible = kind !== 'done' && !(extracting && carrier === game.myId && false);
   missionUI.zone.position.set(ex, heightAt(ex, ez) + 0.08, ez);
-  missionUI.goal = kind === 'done' ? null : { x, z, extract: extracting };
+  missionUI.extract = { x: ex, z: ez };
+  missionUI.goal = kind === 'done' ? null : { x, y, z, extract: extracting, icon: goalIcon(kind, item?.[0], obj?.[0]) };
   // Gegenstand / Ziel-Objekt am Boden
   const place = (key, kk, data) => {
     if (!data) { if (missionUI[key]) { scene.remove(missionUI[key]); missionUI[key] = null; missionUI[kk] = null; } return; }
@@ -544,6 +562,27 @@ function updateMissionHud() {
   if (alarm) txt = `<span style="color:#ff4b3e">ALARM</span> · ${txt}`;
   const el = $('enemies-label');
   if (el.innerHTML !== txt) el.innerHTML = txt;
+}
+// Ziel-Symbol auf dem Bildschirm (wie in Battlefield/PUBG): ueber der Sache selbst, ausserhalb des Bildes am Rand
+const _om = new THREE.Vector3();
+function updateObjMarker() {
+  const g = missionUI.goal;
+  if (!g || !missionUI.info || game.state !== 'PLAYING' || game.me.dead) { hud.objMarker(null); return; }
+  const lift = g.icon === 'heli' ? 1.6 : g.icon === 'target' ? 2.3 : g.icon === 'flag' ? 2.5 : 1.0;
+  _om.set(g.x, (g.y ?? heightAt(g.x, g.z)) + lift, g.z).project(camera);
+  const W = innerWidth, H = innerHeight, m = 36;
+  const behind = _om.z > 1;
+  let px = (_om.x * 0.5 + 0.5) * W, py = (-_om.y * 0.5 + 0.5) * H;
+  if (behind) {                       // hinter mir: an den unteren/seitlichen Rand in Gegenrichtung
+    px = W - px; py = H - py;
+    const dx = px - W / 2, dy = Math.max(py - H / 2, 1);
+    const k = Math.max(Math.abs(dx) / (W / 2 - m), Math.abs(dy) / (H / 2 - m)) || 1;
+    px = W / 2 + dx / k; py = H / 2 + dy / k;
+  }
+  const edge = behind || px < m || px > W - m || py < m + 30 || py > H - m;
+  px = Math.max(m, Math.min(W - m, px)); py = Math.max(m + 30, Math.min(H - m, py));
+  const dist = Math.round(Math.hypot(g.x - player.pos.x, g.z - player.pos.z));
+  hud.objMarker({ x: px, y: py, edge, icon: g.icon, dist, near: dist < 4 || weapons.scoped });
 }
 net.on('mission', (info) => {
   missionUI.info = info;
@@ -628,13 +667,13 @@ net.on('snap', (s) => {
   game.playersInfo = [];
   const info = new Map((game.room?.players || []).map((p) => [p.id, p]));
   for (const a of s.players) {
-    const [id, x, y, z, yaw, pitch, stance, w, hp, downed, dead, revive, sprint, score, kills, combo, downedT, armor] = a;
+    const [id, x, y, z, yaw, pitch, stance, w, hp, downed, dead, revive, sprint, score, kills, combo, downedT, armor, meds] = a;
     const meta = info.get(id) || { name: '?', color: 0xffffff };
     game.playersInfo.push({ id, x, y, z, hp, downed: !!downed, dead: !!dead, score, kills, name: meta.name, color: meta.color, revive });
     if (id === game.myId) {
       const m = game.me;
       if (hp > m.hp + 0.5 && !m.downed && !downed) hud.heal();
-      m.hp = hp; m.armor = armor || 0; m.revive = revive; m.score = score; m.kills = kills; m.combo = combo; m.downedT = downedT;
+      m.hp = hp; m.armor = armor || 0; m.meds = meds || 0; m.revive = revive; m.score = score; m.kills = kills; m.combo = combo; m.downedT = downedT;
       if (!m.downed && downed) { game.firing = false; }
       m.downed = !!downed; m.dead = !!dead;
       continue;
@@ -826,7 +865,7 @@ net.on('pickupgone', ({ id, by, kind, w, mag, res: ammoRes }) => {
     else if (kind === 'smoke') { grenades.smoke = Math.min(C.SMOKE.max, grenades.smoke + 1); hud.notify('+ RAUCHGRANATE'); audio.play('pickup_ammo', 0.7); }
     else if (kind === 'armor') { hud.notify('SCHUTZWESTE + HELM', 1.6); audio.play('pickup_ammo', 0.8); }
     else if (kind === 'nvg') { nvg.owned = true; hud.notify(`NACHTSICHTGERÄT – ${touchMode ? 'Knopf NV' : 'Taste J'} ein/aus`, 2.5); audio.play('switch', 0.8); }
-    else { hud.notify('+ LEBEN'); hud.heal(); audio.play('pickup_health', 0.7); }
+    else { hud.notify(`MEDI-SPRITZE EINGESTECKT – ${touchMode ? 'Knopf 💉' : 'Taste 6'} zum Heilen`, 2); audio.play('pickup_health', 0.7); }
   } else if (pk) audio.playAt(kind === 'ammo' ? 'pickup_ammo' : 'pickup_health', pk.x, pk.y, pk.z, { volume: 0.4, maxDist: 25 });
 });
 
@@ -1136,7 +1175,11 @@ function addPickup(pk) {
     const tag = makeNameTag('NACHTSICHT', 0x7dff9a, false);
     tag.scale.set(1.2, 0.3, 1); tag.position.y = 1.05; g.add(tag);
   } else {
-    box(0xf0f0f0, 0.7, 0.45, 0.45); box(0xdc1e1e, 0.46, 0.13, 0.47); box(0xdc1e1e, 0.13, 0.46, 0.47);
+    // Sanitaetstasche mit Medi-Spritze obendrauf (wird eingesteckt, nicht sofort verbraucht)
+    box(0xe8e8e8, 0.5, 0.3, 0.32); box(0xc8102e, 0.3, 0.09, 0.33); box(0xc8102e, 0.09, 0.3, 0.33);
+    const syr = makeSyringe(); syr.scale.setScalar(1.6); syr.rotation.z = Math.PI / 2; syr.position.set(0, 0.18, 0); inner.add(syr);
+    const tag = makeNameTag('MEDI-SPRITZE', 0xff8a8a, false);
+    tag.scale.set(1.2, 0.3, 1); tag.position.y = 1.05; g.add(tag);
   }
   const RING = { weapon: 0x5ab4ff, ammo: 0xffdc50, nade: 0xb4d27a, smoke: 0xd8dde2, nvg: 0x3cff6e, armor: 0x8fa8c8 };
   const ring = new THREE.Mesh(pickupGeo.ring, new THREE.MeshBasicMaterial({
@@ -1308,10 +1351,12 @@ document.addEventListener('keydown', (e) => {
   if (e.repeat) return;
   const act = canAct();
   switch (e.code) {
-    case 'Digit1': case 'Digit2': case 'Digit3': game.nadeMode = null; grenades.cancelAim(); weapons.selectSlot(Number(e.code.slice(5))); break;
-    case 'Digit4': selectNade('frag'); break;
-    case 'Digit5': selectNade('smoke'); break;
-    case 'KeyQ': game.nadeMode = null; weapons.cycle(1); break;
+    case 'Digit1': case 'Digit2': case 'Digit3': cancelMed(); game.nadeMode = null; grenades.cancelAim(); weapons.selectSlot(Number(e.code.slice(5))); break;
+    case 'Digit4': cancelMed(); selectNade('frag'); break;
+    case 'Digit5': cancelMed(); selectNade('smoke'); break;
+    case 'Digit6': startMed(); break;
+    case 'KeyO': toggleRadar(); break;
+    case 'KeyQ': cancelMed(); game.nadeMode = null; weapons.cycle(1); break;
     case 'KeyR': if (act) weapons.reload(); break;
     case 'KeyC': case 'ControlLeft': if (act) player.toggleStance('crouch'); break;
     case 'KeyX': case 'KeyZ': if (act) player.toggleStance('prone'); break;
@@ -1367,7 +1412,76 @@ function toggleTorch() {
   audio.play('switch', 0.4);
 }
 
-const canAct = () => game.state === 'PLAYING' && !game.me.downed && !game.me.dead;
+const canAct = () => game.state === 'PLAYING' && !game.me.downed && !game.me.dead && !game.healing;
+
+// ---------------------------------------------------------------- Radar gross/klein (antippen, Klick oder O)
+function toggleRadar() {
+  hud.setRadarBig(!hud.radarBig);
+  touch.setRadarBig(hud.radarBig);
+}
+hud.mapImage = () => mapBaseImage();
+$('radar').addEventListener('click', (e) => { e.stopPropagation(); toggleRadar(); });
+$('radar').addEventListener('mousedown', (e) => e.stopPropagation());
+
+// ---------------------------------------------------------------- Medi-Spritze
+// Wird mitgenommen (Taste 6 / Knopf 💉). Ein Mitspieler direkt vor mir (verletzt oder am Boden) bekommt
+// sie, sonst ich selbst: Waffe weg, Aermel hoch, Spritze in den Unterarm. Erst am Ende wird geheilt.
+function medTarget() {
+  const fx = -Math.sin(player.yaw), fz = -Math.cos(player.yaw);
+  let best = null, bd = Infinity;
+  for (const r of game.remotes.values()) {
+    if (r.dead) continue;
+    if (!r.downed && r.hp >= C.PLAYER_MAX_HEALTH) continue;
+    const dx = r.pos.x - player.pos.x, dz = r.pos.z - player.pos.z, d = Math.hypot(dx, dz);
+    if (d > C.MED.range || d < 0.01) continue;
+    if ((dx * fx + dz * fz) / d < 0.2 && d > 1.2) continue;          // muss ungefaehr vor mir sein
+    if (d < bd) { bd = d; best = r; }
+  }
+  return best;
+}
+function startMed() {
+  if (game.healing) { cancelMed('ABGEBROCHEN'); return; }
+  if (!canAct()) return;
+  const inVeh = game.myVeh && game.vehicles.get(game.myVeh.id);
+  if ((inVeh && game.myVeh.seat === 0) || player.swimming || player.ladder) { hud.notify('Jetzt nicht – erst anhalten / aus dem Wasser', 1.4); return; }
+  if ((game.me.meds || 0) <= 0) { hud.notify('Keine Medi-Spritze – in Häusern suchen (rotes Kreuz)', 1.8); return; }
+  const mate = medTarget();
+  if (!mate && game.me.hp >= C.PLAYER_MAX_HEALTH) { hud.notify('Du bist nicht verletzt', 1.2); return; }
+  grenades.cancelAim(); game.nadeMode = null; game.firing = false; game.aiming = false; touch.setAim?.(false);
+  const name = mate ? game.room?.players.find((p) => p.id === mate.id)?.name || 'Mitspieler' : null;
+  game.healing = { t: 0, dur: mate ? C.MED.mateTime : C.MED.time, target: mate?.id || null, name, downed: !!mate?.downed };
+  audio.play('reload', 0.5);
+}
+function cancelMed(why) {
+  if (!game.healing) return;
+  game.healing = null;
+  if (why) hud.notify(`Spritze: ${why}`, 1.2);
+}
+function updateMed(dt, inVeh) {
+  const h = game.healing;
+  if (!h) return;
+  if (game.me.downed || game.me.dead || (inVeh && game.myVeh.seat === 0) || player.swimming) { cancelMed('ABGEBROCHEN'); return; }
+  if (h.target) {
+    const r = game.remotes.get(h.target);
+    if (!r || r.dead || Math.hypot(r.pos.x - player.pos.x, r.pos.z - player.pos.z) > C.MED.range + 0.8) { cancelMed('zu weit weg'); return; }
+  }
+  const before = h.t;
+  h.t += dt;
+  if (before < h.dur * 0.3 && h.t >= h.dur * 0.3) audio.play('empty', 0.5);           // Kappe abgeschnippt
+  if (before < h.dur * 0.44 && h.t >= h.dur * 0.44) {                                    // Stich
+    audio.play('hit', 0.35);
+    if (!h.target) hud.heal();
+  }
+  if (h.t >= h.dur) {
+    net.emit('med', { t: h.target });
+    game.healing = null;
+  }
+}
+net.on('medused', ({ by, to, byName, toName }) => {
+  if (to === game.myId && by === game.myId) { hud.notify('+ GEHEILT', 1.2); hud.heal(); audio.play('pickup_health', 0.7); }
+  else if (to === game.myId) { hud.banner(`${byName} hat dich verarztet`, '#7ed957', 1.6); hud.heal(); audio.play('pickup_health', 0.7); }
+  else if (by === game.myId) { hud.notify(`${toName} verarztet`, 1.4); audio.play('pickup_health', 0.5); }
+});
 
 // ================================================================ Spielschleife
 let lastNow = performance.now(), elapsed = 0;
@@ -1632,8 +1746,10 @@ function frame() {
   }
   const swim = (player.swimming || !!player.ladder) && !inVeh;      // schwimmt oder klettert: keine Waffe
   const climbing = !!player.ladder && !inVeh;
-  weapons.update(dt, game.firing && controls && !driver && !swim, game.aiming && controls && !driver && !swim, alive && !driver && !swim);
-  const fpVisible = alive && player.view === 'first' && !weapons.scoped && !driver && !swim && !weapons.mounted;
+  updateMed(dt, inVeh);
+  const healing = game.healing;
+  weapons.update(dt, game.firing && controls && !driver && !swim && !healing, game.aiming && controls && !driver && !swim && !healing, alive && !driver && !swim);
+  const fpVisible = alive && player.view === 'first' && !weapons.scoped && !driver && !swim && (!weapons.mounted || !!healing);
   // eigenes MG folgt der Blickrichtung
   if (inVeh?.mg && game.myVeh.seat === C.MG_SEAT[inVeh.type]) inVeh.aimMG(player.yaw, player.pitch + player.recoil, dt);
   breakables.update(dt);
@@ -1668,13 +1784,13 @@ function frame() {
       focus = target;
     }
   }
-  if (driver || swim || weapons.mounted) weapons.holder.visible = false;
+  if (driver || swim || weapons.mounted || healing) weapons.holder.visible = false;
   // Sichtfeld beim Zielen
   const spec = weapons.spec;
   const fov = THREE.MathUtils.lerp(C.FOV_NORMAL, spec.scope ? C.FOV_SCOPE : C.FOV_AIM, weapons.aim) + (player.sprinting ? 6 : 0);
   if (Math.abs(camera.fov - fov) > 0.05) { camera.fov += (fov - camera.fov) * Math.min(1, dt * 14); camera.updateProjectionMatrix(); }
 
-  fpArms.update(dt, camera, player.yaw, weapons, fpVisible);
+  fpArms.update(dt, camera, player.yaw, weapons, fpVisible, healing);
 
   // eigene Figur (nur in 3rd-Person sichtbar)
   if (localModel) {
@@ -1736,7 +1852,10 @@ function frame() {
   const mUse = alive && !near ? missionUse() : null;
   const using = (!!near || !!mUse) && (player.keys.has('KeyE') || touch.use);
   if (touchMode) { touch.showUse(!!near || !!mUse); touch.setWeaponName(weapons.spec.name); if (touch.useBtn) touch.useBtn.textContent = mUse ? 'E HALTEN' : 'E HELFEN'; }
-  if (mUse) {
+  if (game.healing) {
+    const h = game.healing;
+    hud.prompt(`${h.target ? (h.downed ? `Spritze: ${esc(h.name)} wiederbeleben` : `Verarzte ${esc(h.name)}`) : 'Spritze setzen'} …<div class="bar"><div style="width:${Math.round((h.t / h.dur) * 100)}%"></div></div>`);
+  } else if (mUse) {
     hud.prompt(using ? `${mUse.text[0].toUpperCase() + mUse.text.slice(1)} …<div class="bar"><div style="width:${Math.round(mUse.prog * 100)}%"></div></div>`
       : `<b>E</b> halten: ${mUse.text}`);
   } else if (near) {
@@ -1776,7 +1895,7 @@ function frame() {
     });
   }
 
-  player.weaponSpeed = weapons.mounted ? 1 : weapons.spec.speed || 1;
+  player.weaponSpeed = (weapons.mounted ? 1 : weapons.spec.speed || 1) * (game.healing ? 0.45 : 1);
   // HUD
   hud.setWeapon(weapons);
   hudAcc += dt;
@@ -1802,9 +1921,10 @@ function frame() {
     hud.downed(me.downed, me.revive > 0 ? 'Du wirst wiederbelebt …'
       : `${game.lastDown ? `Erwischt von: ${game.lastDown} · ` : ''}Ein Mitspieler kann dich mit E wiederbeleben (${Math.ceil(me.downedT)} s)`, me.revive);
     game.enemyNades = (game.enemyNades || []).filter((n) => (n.t -= dt) > 0);
-    const seenE = [...game.enemies.values()].filter((e) => e.engaged || Math.hypot(e.x - player.pos.x, e.z - player.pos.z) < 20);
-    hud.drawRadar(player.pos, player.yaw, game.playersInfo.filter((p) => p.id !== game.myId), seenE, [...game.pickups.values()], game.enemyNades, missionUI.goal);
+      hud.drawRadar(player.pos, player.yaw, game.playersInfo.filter((p) => p.id !== game.myId), missionUI.goal, missionUI.extract);
+    if (touchMode) touch.setMeds(me.meds || 0, !!game.healing);
   }
+  updateObjMarker();
 
   // Test-Kamera (nur ?debug): frei gesetzte Beobachtung fuer automatisierte Tests
   if (game.debugCam) { camera.position.copy(game.debugCam.pos); camera.lookAt(game.debugCam.look); weapons.holder.visible = false; if (fpArms.rig) fpArms.rig.visible = false; }

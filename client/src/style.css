@@ -329,3 +329,27 @@ body.touch #chat-input { display: none !important; }
 #chat-box input { flex: 1; min-width: 0; font-size: 16px; }
 #chat-box .row button { padding: 7px 10px; font-size: 12px; }
 #t-chat { left: 220px; top: 10px; width: 46px; height: 46px; font-size: 18px; }
+
+/* ---------- Radar mit Inselkarte (antippen / O = gross) ---------- */
+#radar { pointer-events: auto; cursor: pointer; background: #16323f; border: 2px solid rgba(255,255,255,0.35);
+  box-shadow: 0 2px 10px rgba(0,0,0,0.5); z-index: 3; }
+#radar.big { width: min(70vh, 560px); height: min(70vh, 560px); border-radius: 10px; border-color: rgba(255,255,255,0.55); }
+body.touch #radar.big { width: min(86vh, 48vw); height: min(86vh, 48vw); }
+#t-radar { position: absolute; left: 10px; top: 10px; width: 96px; height: 96px; border-radius: 50%; }
+#t-radar.big { width: min(86vh, 48vw); height: min(86vh, 48vw); border-radius: 10px; }
+#touch.editing #t-radar { pointer-events: none; }
+
+/* ---------- Zielmarkierung auf dem Bildschirm ---------- */
+#objmark { position: absolute; left: 0; top: 0; display: flex; flex-direction: column; align-items: center; pointer-events: none;
+  will-change: transform; transition: opacity .25s; }
+#objmark img { width: 34px; height: 34px; filter: drop-shadow(0 0 3px rgba(0,0,0,0.9)); }
+#objmark .t { font-size: 11px; font-weight: 700; letter-spacing: .06em; color: #ffd23c; }
+#objmark .d { font-size: 13px; font-weight: 700; color: #fff; }
+#objmark.edge img { width: 26px; height: 26px; }
+#objmark.edge .t { display: none; }
+body.touch #objmark img { width: 28px; height: 28px; }
+
+/* ---------- Medi-Spritze ---------- */
+#t-med { right: 30px; bottom: 252px; width: 46px; height: 46px; font-size: 18px; background: rgba(200,16,46,0.35); border-color: #ff8a8a; }
+#t-med.locked { opacity: .35; }
+#t-med .n { position: absolute; right: -4px; bottom: -4px; font-size: 11px; background: #000; border-radius: 8px; padding: 0 4px; }
