@@ -476,7 +476,8 @@ export class Room {
       const H = (sw?.silenced ? C.SILENCED_HEAR : C.ENEMY_INTEL.hear * (sw?.name === 'SCHARFSCHÜTZE' ? 1.6 : 1)) * (this.weather === 'rain' ? C.RAIN.hear : 1);
       for (const e of this.enemies.values()) {
         if (e.los || Math.hypot(e.x - p.x, e.z - p.z) > H) continue;
-        if (!e.known || e.known.t < this.time - 0.8 || e.known.vague) e.known = this.guessPos(p, 4);
+        if (!e.known || e.known.t < this.time - 0.8 || e.known.vague) { if (!e.known || this.time - e.known.t > 6) this.bark(e, 'shots'); e.known = this.guessPos(p, 4); }
+        e.fought = true;
       }
     }
   }
@@ -715,12 +716,45 @@ export class Room {
   }
 
   /** how = womit (Waffen-Index, 'mg', 'nade', 'boom', 'veh') -> Symbol im Killfeed */
+  /**
+   * Soldaten sagen etwas (statt "Bemerkt/Entdeckt"-Anzeige): kurze Rufe bei Zustandswechseln.
+   * k: sus (wird stutzig), spotted (entdeckt), seen (wieder im Blick), calm (beruhigt sich), lost (verloren),
+   *    shots (hoert Schuesse), corpse (Leiche), hit (getroffen), reload, nade (wirft Granate).
+   * Jeder Soldat hoechstens alle ~4 s, insgesamt hoechstens alle 0,5 s (wichtige Rufe duerfen eher).
+   */
+  bark(e, k, urgent = false) {
+    if (!e || e.dying) return;
+    const t = this.time;
+    if (t < (e.barkT || 0) - (urgent ? 2.8 : 0) || t < (this.barkT || 0) - (urgent ? 0.5 : 0)) return;
+    e.barkT = t + 4; this.barkT = t + 0.5;
+    e.voice ??= Math.floor(Math.random() * 4);
+    this.emit('bark', { e: e.id, k, v: e.voice });
+  }
+
+  /** nach jedem Gegner-Tick: Zustandswechsel erkennen und passend rufen */
+  barkCheck(e) {
+    const los = !!e.los, spot = e.spot || 0, t = this.time;
+    const pl = !!e._bl, ps = e._bs || 0;
+    if (los && !pl) {
+      this.bark(e, t - (e.seenT ?? -99) > 10 ? 'spotted' : 'seen', true);
+      e.susPend = false; e.fought = true;
+    } else if (!los && ps < 0.3 && spot >= 0.3) { this.bark(e, 'sus'); e.susPend = true; }
+    else if (!los && e.susPend && spot < 0.02) { e.susPend = false; if (!this.mission?.alarmOn) this.bark(e, 'calm'); }
+    if (los) { e.seenT = t; e.lostSaid = false; }
+    else if (e.fought && !e.lostSaid && t - (e.seenT ?? t) > 7) { e.lostSaid = true; this.bark(e, 'lost'); }
+    if (e.reloadT > 0 && !e._br && e.fought && Math.random() < 0.6) this.bark(e, 'reload');
+    e._br = e.reloadT > 0;
+    e._bl = los; e._bs = spot;
+  }
+
   damageEnemy(e, dmg, p, head, how = 'boom') {
     e.hp -= dmg;
     if (e.hp > 0) {
       // getroffen: weiss jetzt genau, woher, und wechselt oft die Stellung
       if (p && Number.isFinite(p.x)) e.known = { x: p.x, y: p.y, z: p.z, t: this.time, id: p.id };
       if (e.post && Math.random() < 0.5) e.postT = Math.min(e.postT, rnd(0.3, 1.2));
+      e.fought = true;
+      this.bark(e, 'hit', true);
       return;
     }
     e.dying = true;
@@ -879,7 +913,7 @@ export class Room {
     this.updateVehicles(dt);
     this.updateEnemyVehicles(dt);
     this.suspicion.clear();
-    for (const e of [...this.enemies.values()]) this.updateEnemy(e, dt);
+    for (const e of [...this.enemies.values()]) { this.updateEnemy(e, dt); this.barkCheck(e); }
     this.updatePlayers(dt);
     this.updatePickups(dt);
     this.updateMission(dt);
@@ -1532,6 +1566,7 @@ export class Room {
         if (d > C.CORPSE.see || d < 0.5 || (dx * fy + dz * fz2) / d < 0.5) continue;
         if (!this.lineOfSightE(e.x, e.y + 1.5, e.z, c.x, c.y + 0.3, c.z)) continue;
         c.found = true;
+        this.bark(e, 'corpse', true);
         e.known = this.guessPosAt(c, 15);
         this.raiseAlarm?.(c);
         this.emit('corpse', { x: c.x, z: c.z });
@@ -1570,7 +1605,7 @@ export class Room {
       if (e.nadeCheck <= 0) {
         e.nadeCheck = 1;
         if (Math.random() < N.chance * this.difficulty.nade && zoneOf(this.layout, K.x, K.y, K.z) === 'out') {
-          e.nades--; this.enemyNade(e, K);   // dorthin, wo er ihn zuletzt gesehen/gehoert hat e.shootTimer = Math.max(e.shootTimer, 1);
+          e.nades--; this.enemyNade(e, K); this.bark(e, 'nade', true);   // dorthin, wo er ihn zuletzt gesehen/gehoert hat e.shootTimer = Math.max(e.shootTimer, 1);
         }
       }
     }

@@ -1476,6 +1476,75 @@ async function micPermission() {
 }
 $('vvol-input').oninput = (e) => { voice.setVolume(+e.target.value); $('vvol-val').textContent = `${Math.round(voice.volume * 100)} %`; };
 
+// ---------------------------------------------------------------- Soldaten sprechen (statt "Bemerkt/Entdeckt")
+// Der Host meldet Zustandswechsel ('bark'); hier: Sprechblase ueber dem Kopf + Stimme (Sprachausgabe des
+// Browsers, deutsch). Jeder Soldat hat eine eigene Stimmlage. Leiser mit der Entfernung, ab 45 m gar nicht.
+const BARKS = {
+  sus: ['Hey! Wer ist da?', 'Hm? Was war das?', 'Ist da jemand?', 'Hallo? Zeig dich!', 'Hab ich da was gesehen?'],
+  spotted: ['Hey, wer bist du?! Stehen bleiben!', 'Eindringling! Da drüben!', 'Feind gesichtet!', 'Alarm! Da ist einer!', 'Halt! Keine Bewegung!'],
+  seen: ['Da ist er wieder!', 'Dort! Feuer!', 'Ich sehe ihn!'],
+  calm: ['Nichts. Wohl nur ein Tier.', 'Hab mich wohl geirrt.', 'Alles ruhig. Weiter.'],
+  lost: ['Wo ist er hin?', 'Ich hab ihn verloren!', 'Sucht ihn! Er muss hier sein!'],
+  shots: ['Schüsse! Von dort!', 'Wir werden beschossen!', 'Wer schießt da?!'],
+  corpse: ['Mann am Boden! Alarm!', 'Hier liegt einer! Wir werden angegriffen!', 'Sie haben ihn erwischt! Alarm!'],
+  hit: ['Aah! Ich bin getroffen!', 'Sanitäter!', 'Argh! Verdammt!'],
+  reload: ['Nachladen!', 'Deckung, ich lade nach!'],
+  nade: ['Granate!', 'Granate raus!', 'Achtung, Granate!'],
+};
+const BARK_ALERT = new Set(['spotted', 'seen', 'corpse', 'nade', 'shots']);
+const BARK_RANGE = 45;
+game.barks = new Map();                 // Gegner-ID -> { text, until, alert }
+const tts = 'speechSynthesis' in window ? window.speechSynthesis : null;
+let deVoices = [];
+// Maennerstimmen bevorzugen (Soldaten), sonst irgendeine deutsche Stimme mit tiefer Stimmlage
+const MALE = /stefan|markus|yannick|conrad|martin|hans|klaus|viktor|male|mann|reed|eddy|grandpa|rocko/i;
+const loadVoices = () => {
+  const de = (tts?.getVoices() || []).filter((v) => /^de/i.test(v.lang));
+  const male = de.filter((v) => MALE.test(v.name));
+  deVoices = male.length ? male : de;
+};
+if (tts) { loadVoices(); tts.onvoiceschanged = loadVoices; }
+function sayBark(text, v, dist, urgent) {
+  if (!tts || !audio.enabled) return;
+  if (tts.speaking) { if (!urgent) return; tts.cancel(); }
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = 'de-DE';
+  if (deVoices.length) u.voice = deVoices[v % deVoices.length];
+  u.pitch = [0.55, 0.75, 0.95, 0.65][v % 4];
+  u.rate = urgent ? 1.2 : 1.02;
+  u.volume = Math.max(0.15, Math.min(1, 1.1 - dist / BARK_RANGE));
+  tts.speak(u);
+}
+// iOS/Chrome: Sprachausgabe einmal bei einer Bedienung freischalten (stumme Ansage)
+let ttsUnlocked = false;
+for (const ev of ['pointerdown', 'touchend', 'keydown']) document.addEventListener(ev, () => {
+  if (ttsUnlocked || !tts) return;
+  ttsUnlocked = true;
+  const u = new SpeechSynthesisUtterance(' '); u.volume = 0; tts.speak(u);
+}, { passive: true });
+net.on('bark', ({ e: id, k, v }) => {
+  const e = game.enemies.get(id), lines = BARKS[k];
+  if (!e || !lines || game.state !== 'PLAYING') return;
+  const dist = Math.hypot(e.x - camera.position.x, e.z - camera.position.z);
+  if (dist > BARK_RANGE) return;
+  const text = lines[Math.floor(Math.random() * lines.length)];
+  const urgent = BARK_ALERT.has(k);
+  game.barks.set(id, { text, until: performance.now() + 1800 + text.length * 45, alert: urgent });
+  sayBark(text, v | 0, dist, urgent);
+});
+function updateBarks() {
+  const now = performance.now(), list = [];
+  for (const [id, b] of game.barks) {
+    const e = game.enemies.get(id);
+    if (!e || now > b.until) { game.barks.delete(id); continue; }
+    _pj.set(e.x, e.y + 2.05 * (e.scale || 1), e.z).project(camera);
+    if (_pj.z > 1 || Math.abs(_pj.x) > 1.05 || Math.abs(_pj.y) > 1.05) continue;   // nur wenn er im Bild ist
+    list.push({ key: id, x: (_pj.x * 0.5 + 0.5) * innerWidth, y: (-_pj.y * 0.5 + 0.5) * innerHeight, text: b.text, alert: b.alert,
+      fade: Math.min(1, (b.until - now) / 300) });
+  }
+  hud.barks(game.state === 'PLAYING' ? list : []);
+}
+
 // ---------------------------------------------------------------- Markieren (mittlere Maustaste / P / Knopf 📍)
 // Wie in PUBG/Apex: Blickpunkt markieren. Gegner oder Fahrzeug unter dem Fadenkreuz -> eigene Art.
 game.pings = new Map();               // Spieler-ID -> { at, k, color, name, until }
@@ -2048,6 +2117,7 @@ function frame() {
   }
   updateObjMarker();
   updatePings();
+  updateBarks();
   voice.update();
   // Sperr-Meldung nur kurz nach dem Druecken (nicht dauerhaft mitten im Bild); Details im Pause-Menue
   { const mi = $('mic-ind'), show = voice.sending || (voice.ptt && voice.micState === 'asking') ||

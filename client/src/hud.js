@@ -65,6 +65,22 @@ export class HUD {
     for (const [k, el] of this.pingEls) if (!seen.has(k)) { el.remove(); this.pingEls.delete(k); }
   }
 
+  /** Sprechblasen der Soldaten. list = [{ key, x, y, text, alert, fade }] */
+  barks(list) {
+    this.barkEls ||= new Map();
+    const seen = new Set();
+    for (const b of list) {
+      seen.add(b.key);
+      let el = this.barkEls.get(b.key);
+      if (!el) { el = document.createElement('div'); el.className = 'bark'; this.el.appendChild(el); this.barkEls.set(b.key, el); }
+      if (el.textContent !== b.text) el.textContent = b.text;
+      el.classList.toggle('alert', !!b.alert);
+      el.style.transform = `translate(${b.x.toFixed(1)}px, ${(b.y - 8).toFixed(1)}px) translate(-50%, -100%)`;
+      el.style.opacity = b.fade.toFixed(2);
+    }
+    for (const [k, el] of this.barkEls) if (!seen.has(k)) { el.remove(); this.barkEls.delete(k); }
+  }
+
   /** Bildschirm-Markierung des Missionsziels. o = null (aus) oder { x, y, edge, icon, dist, near } */
   objMarker(o) {
     const om = this.om;
