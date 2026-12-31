@@ -2042,10 +2042,12 @@ function frame() {
   updateObjMarker();
   updatePings();
   voice.update();
-  { const mi = $('mic-ind'), show = voice.sending || (voice.ptt && voice.micState !== 'on');
+  // Sperr-Meldung nur kurz nach dem Druecken (nicht dauerhaft mitten im Bild); Details im Pause-Menue
+  { const mi = $('mic-ind'), show = voice.sending || (voice.ptt && voice.micState === 'asking') ||
+      (voice.micState === 'denied' && (voice.ptt || performance.now() - (voice.deniedAt || 0) < 3500));
     mi.classList.toggle('hidden', !show);
     mi.classList.toggle('denied', voice.micState === 'denied');
-    const t = voice.micState === 'denied' ? `🎙 MIKROFON BLOCKIERT${voice.micError ? ` (${voice.micError})` : ''} – Hilfe im Pause-Menü` : voice.micState === 'asking' ? '🎙 MIKROFON ERLAUBEN …' : '🎙 FUNK';
+    const t = voice.micState === 'denied' ? '🎙 Mikrofon gesperrt · Hilfe im Pause-Menü' : voice.micState === 'asking' ? '🎙 MIKROFON ERLAUBEN …' : '🎙 FUNK';
     if (mi.textContent !== t) mi.textContent = t; }
 
   // Test-Kamera (nur ?debug): frei gesetzte Beobachtung fuer automatisierte Tests

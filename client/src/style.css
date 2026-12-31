@@ -373,7 +373,7 @@ body.touch #mtimer { font-size: 16px; }
 .tm .tk { font-style: normal; margin-right: 4px; }
 #mic-ind { position: absolute; left: 50%; bottom: 120px; transform: translateX(-50%); padding: 4px 12px; border-radius: 14px;
   background: rgba(126,217,87,0.85); color: #0b1a08; font-weight: 800; font-size: 14px; letter-spacing: .06em; pointer-events: none; }
-#mic-ind.denied { background: rgba(255,75,62,0.9); color: #fff; }
+#mic-ind.denied { background: rgba(255,75,62,0.85); color: #fff; font-size: 12px; font-weight: 700; letter-spacing: 0; bottom: 96px; }
 .voice-box { margin: 8px 0; padding: 8px; border: 1px solid var(--line); border-radius: 8px; }
 #voice-players { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 #voice-players button { padding: 5px 9px; font-size: 12px; }
