@@ -1445,6 +1445,15 @@ setInterval(() => {
 }, 1000);
 // Ton entsperren beim ersten Tipp/Klick (iOS spielt Stimmen sonst nicht ab)
 for (const ev of ['pointerdown', 'touchstart', 'keydown']) document.addEventListener(ev, () => voice.unlock(), { passive: true });
+/** Hilfe, wenn das Mikrofon gesperrt ist (je nach Geraet/Browser), mit genauem Fehlergrund */
+function micHelp() {
+  const ua = navigator.userAgent, ios = /iPhone|iPad|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const err = voice.micError ? ` (${voice.micError})` : '';
+  if (voice.micError === 'NoMediaDevices') return `Dieser Browser kann kein Mikrofon benutzen${err}.`;
+  if (ios && /CriOS|FxiOS|EdgiOS/.test(ua)) return `Mikrofon gesperrt${err}. iPhone-Einstellungen › Apps › ${/CriOS/.test(ua) ? 'Chrome' : 'dieser Browser'} › Mikrofon einschalten, dann „MIKRO TESTEN“.`;
+  if (ios) return `Mikrofon gesperrt${err}. In Safari: links in der Adressleiste auf das Seiten-Symbol (aA) › Website-Einstellungen › Mikrofon › Erlauben. Oder iPhone-Einstellungen › Apps › Safari › Mikrofon › Fragen. Dann „MIKRO TESTEN“.`;
+  return `Mikrofon gesperrt${err}. Im Browser links neben der Adresse auf das Schloss/Symbol › Mikrofon erlauben, dann „MIKRO TESTEN“.`;
+}
 function updateVoiceMenu() {
   $('btn-voice-mode').textContent = voice.mode === 'open' ? 'FUNK: OFFENES MIKRO' : `FUNK: ${touchMode ? 'KNOPF 🎙' : 'TASTE Y'} HALTEN`;
   $('vvol-input').value = voice.volume; $('vvol-val').textContent = `${Math.round(voice.volume * 100)} %`;
@@ -1452,12 +1461,12 @@ function updateVoiceMenu() {
   $('voice-players').innerHTML = others.map((p) =>
     `<button data-n="${esc(p.name)}" class="${voice.muted.has(p.name) ? 'muted' : ''}">${voice.muted.has(p.name) ? '🔇' : '🔊'} ${esc(p.name)}</button>`).join('');
   for (const b of $('voice-players').querySelectorAll('button')) b.onclick = () => { voice.toggleMute(b.dataset.n); updateVoiceMenu(); };
-  $('voice-note').textContent = voice.micState === 'denied' ? 'Mikrofon ist blockiert – in den Browser-Einstellungen für diese Seite erlauben.'
+  $('voice-note').textContent = voice.micState === 'denied' ? micHelp()
     : voice.micState === 'on' ? (voice.calls.size ? `Funk verbunden mit ${voice.calls.size} Mitspieler${voice.calls.size > 1 ? 'n' : ''}.` : 'Mikrofon an. Noch keine Mitspieler im Raum.')
       : 'Beim ersten Sprechen fragt der Browser nach dem Mikrofon.';
 }
 $('btn-voice-mode').onclick = () => { voice.setMode(voice.mode === 'open' ? 'ptt' : 'open'); setTimeout(updateVoiceMenu, 300); };
-$('btn-voice-test').onclick = async () => { voice.unlock(); await voice.askMic(); updateVoiceMenu(); };
+$('btn-voice-test').onclick = async () => { voice.unlock(); await voice.askMic(true); updateVoiceMenu(); };
 $('vvol-input').oninput = (e) => { voice.setVolume(+e.target.value); $('vvol-val').textContent = `${Math.round(voice.volume * 100)} %`; };
 
 // ---------------------------------------------------------------- Markieren (mittlere Maustaste / P / Knopf 📍)
@@ -2036,7 +2045,7 @@ function frame() {
   { const mi = $('mic-ind'), show = voice.sending || (voice.ptt && voice.micState !== 'on');
     mi.classList.toggle('hidden', !show);
     mi.classList.toggle('denied', voice.micState === 'denied');
-    const t = voice.micState === 'denied' ? '🎙 MIKROFON BLOCKIERT' : voice.micState === 'asking' ? '🎙 MIKROFON ERLAUBEN …' : '🎙 FUNK';
+    const t = voice.micState === 'denied' ? `🎙 MIKROFON BLOCKIERT${voice.micError ? ` (${voice.micError})` : ''} – Hilfe im Pause-Menü` : voice.micState === 'asking' ? '🎙 MIKROFON ERLAUBEN …' : '🎙 FUNK';
     if (mi.textContent !== t) mi.textContent = t; }
 
   // Test-Kamera (nur ?debug): frei gesetzte Beobachtung fuer automatisierte Tests

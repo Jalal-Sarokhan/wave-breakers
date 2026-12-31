@@ -209,7 +209,7 @@ label.sens input { grid-column: 1 / -1; width: 100%; accent-color: var(--accent)
 .tb.wide { width: auto; height: 38px; border-radius: 19px; padding: 0 14px; }
 #t-aim { right: 118px; bottom: 34px; }
 #t-reload { right: 28px; bottom: 128px; }
-#t-jump { right: 92px; bottom: 108px; font-size: 22px; }
+#t-jump { right: 92px; bottom: 118px; font-size: 22px; }
 #t-crouch { right: 178px; bottom: 30px; }
 #t-prone { right: 178px; bottom: 96px; }
 #t-weapon { right: 22px; bottom: 196px; }
@@ -218,9 +218,10 @@ label.sens input { grid-column: 1 / -1; width: 100%; accent-color: var(--accent)
 #t-drop { right: 244px; bottom: 100px; width: 46px; height: 46px; font-size: 11px; background: rgba(120,60,50,0.4); }
 #t-use { left: 50%; bottom: 34%; transform: translateX(-50%); background: rgba(126,217,87,0.4); border-color: var(--ok); }
 /* links neben dem Wellen-Titel (vorher lag der Knopf auf der Uhrzeit-Zeile) */
-#t-menu { left: calc(50% - 135px); top: 8px; width: 40px; height: 40px; margin-left: -20px; font-size: 14px; }
-#t-torch { left: 116px; top: 10px; width: 46px; height: 46px; font-size: 10px; }
-#t-nvg { left: 168px; top: 10px; width: 46px; height: 46px; font-size: 11px; background: rgba(60,255,110,0.25); border-color: #3cff6e; }
+/* neben dem Radar (vorher lagen Pause/Chat auf dem Missionsnamen) */
+#t-menu { left: 116px; top: 10px; width: 44px; height: 44px; font-size: 14px; }
+#t-torch { left: 116px; top: 60px; width: 46px; height: 46px; font-size: 10px; }
+#t-nvg { left: 168px; top: 60px; width: 46px; height: 46px; font-size: 11px; background: rgba(60,255,110,0.25); border-color: #3cff6e; }
 
 body.touch #slots, body.touch #chat, body.touch #reload-hint, body.touch #stance { display: none; }
 body.touch #bottom-right { bottom: auto; top: 64px; right: 12px; }
@@ -328,7 +329,7 @@ body.touch #chat-input { display: none !important; }
 #chat-box .row { display: flex; gap: 6px; }
 #chat-box input { flex: 1; min-width: 0; font-size: 16px; }
 #chat-box .row button { padding: 7px 10px; font-size: 12px; }
-#t-chat { left: 220px; top: 10px; width: 46px; height: 46px; font-size: 18px; }
+#t-chat { left: 166px; top: 10px; width: 44px; height: 44px; font-size: 18px; }
 
 /* ---------- Radar mit Inselkarte (antippen / O = gross) ---------- */
 #radar { pointer-events: auto; cursor: pointer; background: #16323f; border: 2px solid rgba(255,255,255,0.35);
@@ -356,7 +357,7 @@ body.touch #radar.big, #t-radar.big { left: 50%; top: 50%; transform: translate(
 body.touch #objmark img { width: 28px; height: 28px; }
 
 /* ---------- Medi-Spritze ---------- */
-#t-med { right: 30px; bottom: 252px; width: 46px; height: 46px; font-size: 18px; background: rgba(200,16,46,0.35); border-color: #ff8a8a; }
+#t-med { right: 236px; bottom: 232px; width: 46px; height: 46px; font-size: 18px; background: rgba(200,16,46,0.35); border-color: #ff8a8a; }
 #t-med.locked { opacity: .35; }
 #t-med .n { position: absolute; right: -4px; bottom: -4px; font-size: 11px; background: #000; border-radius: 8px; padding: 0 4px; }
 
@@ -377,7 +378,7 @@ body.touch #mtimer { font-size: 16px; }
 #voice-players { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 #voice-players button { padding: 5px 9px; font-size: 12px; }
 #voice-players button.muted { opacity: .55; text-decoration: line-through; }
-#t-talk { left: 14px; top: 44%; width: 50px; height: 50px; font-size: 18px; background: rgba(126,217,87,0.3); border-color: #7ed957; }
+#t-talk { left: 170px; top: 112px; width: 50px; height: 50px; font-size: 18px; background: rgba(126,217,87,0.3); border-color: #7ed957; }
 #t-ping { right: 296px; bottom: 150px; width: 42px; height: 42px; font-size: 17px; }
 
 /* ---------- Team-Markierungen (Ping) ---------- */

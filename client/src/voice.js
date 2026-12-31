@@ -53,13 +53,27 @@ export class Voice {
   }
 
   /** Mikrofon einmalig erlauben lassen (nur nach Bedienung moeglich) */
-  async askMic() {
-    if (this.mic || this.micState === 'asking' || this.micState === 'denied') return this.micState;
-    if (!navigator.mediaDevices?.getUserMedia) { this.micState = 'denied'; return this.micState; }
+  /**
+   * Mikrofon anfragen. Nach einer Ablehnung wird es bei jedem neuen Druecken (fruehestens nach 2 s)
+   * bzw. sofort bei force (Knopf "Mikro testen") erneut versucht -> Safari fragt dann noch einmal.
+   * micError: genauer Grund (z. B. NotAllowedError = abgelehnt / in den Einstellungen gesperrt).
+   */
+  async askMic(force = false) {
+    if (this.mic || this.micState === 'asking') return this.micState;
+    if (this.micState === 'denied' && !force && performance.now() - (this.deniedAt || 0) < 2000) return this.micState;
+    if (!navigator.mediaDevices?.getUserMedia) { this.micState = 'denied'; this.micError = 'NoMediaDevices'; this.deniedAt = performance.now(); return this.micState; }
     this.micState = 'asking';
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    } catch (e) {
+      this.micState = 'denied'; this.micError = e?.name || 'Fehler'; this.deniedAt = performance.now();
+      return this.micState;
+    }
     try {
       const ctx = this.ensureCtx();
-      this.mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+      if (ctx.state === 'suspended') await ctx.resume().catch(() => {});
+      this.mic = stream;
       const src = ctx.createMediaStreamSource(this.mic);
       // leichte Funk-Klangfarbe + Pegel-Messung fuer "offenes Mikro"
       const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 120;
@@ -67,8 +81,12 @@ export class Voice {
       src.connect(hp); hp.connect(this.gate); hp.connect(this.analyser);
       this.level = new Uint8Array(this.analyser.fftSize);
       this.micState = 'on';
-    } catch {
-      this.micState = 'denied';
+      this.micError = null;
+    } catch (e) {
+      // Mikrofon war erlaubt, aber das Anschliessen ging schief (kein "blockiert")
+      this.micState = 'denied'; this.micError = `Audio: ${e?.name || 'Fehler'}`; this.deniedAt = performance.now();
+      stream.getTracks().forEach((t) => t.stop());
+      this.mic = null;
     }
     return this.micState;
   }
