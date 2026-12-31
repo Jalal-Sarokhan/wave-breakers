@@ -391,3 +391,6 @@ body.touch #mtimer { font-size: 16px; }
 .pingmark.enemy .pl { color: #ff8a7a; }
 .pingmark .pn { font-size: 10px; color: var(--pc); text-shadow: 0 1px 2px #000; }
 .pingmark.edge .pn { display: none; }
+
+/* aufgeraeumt: keine Uhrzeit/Wetter-Zeile und kein Lebensbalken der Zielperson mehr (auf Wunsch) */
+#clock, #boss-box { display: none !important; }
