@@ -1,0 +1,4 @@
+Soldaten-Rufe: erzeugt mit Piper TTS (https://github.com/OHF-Voice/piper1-gpl)
+Stimme: "Thorsten" (de_DE-thorsten_emotional-medium), Datensatz Thorsten-Voice von Thorsten Mueller
+(https://github.com/thorstenMueller/Thorsten-Voice) - Lizenz CC0 (frei nutzbar).
+Neu erzeugen: tools/gen_voices.py (Saetze stehen in client/src/barks.json).

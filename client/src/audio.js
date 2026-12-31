@@ -1,5 +1,8 @@
 // Ton: Effekte ueber Web Audio (leiser je weiter weg), Musik als Endlosschleife.
+import BARKS from './barks.json';
 const BASE = import.meta.env.BASE_URL;
+// Soldaten-Rufe (tools/gen_voices.py, Stimme "Thorsten" CC0): sounds/voice/<art>_<n>.mp3
+const VOICE_FILES = Object.entries(BARKS).flatMap(([k, d]) => d.lines.map((_, i) => `${k}_${i}`));
 const NAMES = ['boss', 'countdown', 'crawl', 'empty', 'enemy_shot', 'explosion', 'gameover', 'headshot', 'hit',
   'hurt', 'kill', 'land', 'pickup_ammo', 'pickup_health', 'reload', 'shot_rifle', 'shot_rocket', 'shot_shotgun',
   'shot_smg', 'shot_sniper', 'step1', 'step2', 'step3', 'step4', 'switch', 'ui_click', 'wave_clear', 'wave_start', 'win'];
@@ -30,6 +33,31 @@ export const audio = {
       } catch { /* Ton fehlt -> still */ }
     }));
     this.startAmbient();
+    // Rufe im Hintergrund nachladen (nicht noetig fuer den Spielstart)
+    for (const n of VOICE_FILES) {
+      fetch(`${BASE}sounds/voice/${n}.mp3`).then((r) => r.arrayBuffer()).then((b) => ctx.decodeAudioData(b))
+        .then((buf) => { buffers[`v:${n}`] = buf; }).catch(() => {});
+    }
+  },
+
+  hasVoice(name) { return !!buffers[`v:${name}`]; },
+  /**
+   * Ruf eines Soldaten: kommt aus seiner Richtung (pan -1 links .. 1 rechts), leiser mit der Entfernung,
+   * rate = Stimmlage je Soldat. Weit weg etwas dumpfer (Hoehen gehen in der Luft verloren).
+   */
+  playVoice(name, { volume = 1, pan = 0, rate = 1, far = 0 } = {}) {
+    const buf = buffers[`v:${name}`];
+    if (!this.enabled || !ctx || !buf) return false;
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.value = rate;
+    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 9000 - 6500 * Math.min(1, far);
+    const g = ctx.createGain(); g.gain.value = volume;
+    let node = src.connect(lp).connect(g);
+    if (ctx.createStereoPanner) { const p = ctx.createStereoPanner(); p.pan.value = Math.max(-1, Math.min(1, pan)); node = node.connect(p); }
+    node.connect(master);
+    src.start();
+    return true;
   },
 
   setMuffle(on) {

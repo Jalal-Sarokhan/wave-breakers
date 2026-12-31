@@ -1,0 +1,12 @@
+{
+  "sus":     { "emotion": "surprised", "speed": 1.0,  "drive": 0,   "lines": ["Hey! Wer ist da?", "Hm? Was war das?", "Ist da jemand?", "Hallo? Zeig dich!", "Hab ich da was gesehen?"] },
+  "spotted": { "emotion": "angry",     "speed": 0.88, "drive": 1.8, "lines": ["Hey, wer bist du?! Stehen bleiben!", "Eindringling! Da drüben!", "Feind gesichtet!", "Alarm! Da ist einer!", "Halt! Keine Bewegung!"] },
+  "seen":    { "emotion": "angry",     "speed": 0.85, "drive": 1.8, "lines": ["Da ist er wieder!", "Dort! Feuer!", "Ich sehe ihn!"] },
+  "calm":    { "emotion": "neutral",   "speed": 1.05, "drive": 0,   "lines": ["Nichts. Wohl nur ein Tier.", "Hab mich wohl geirrt.", "Alles ruhig. Weiter."] },
+  "lost":    { "emotion": "angry",     "speed": 0.95, "drive": 1.2, "lines": ["Wo ist er hin?", "Ich hab ihn verloren!", "Sucht ihn! Er muss hier sein!"] },
+  "shots":   { "emotion": "surprised", "speed": 0.88, "drive": 1.4, "lines": ["Schüsse! Von dort!", "Wir werden beschossen!", "Wer schießt da?!"] },
+  "corpse":  { "emotion": "surprised", "speed": 0.9,  "drive": 1.4, "lines": ["Mann am Boden! Alarm!", "Hier liegt einer! Wir werden angegriffen!", "Sie haben ihn erwischt! Alarm!"] },
+  "hit":     { "emotion": "angry",     "speed": 0.9,  "drive": 2.2, "lines": ["Aah! Ich bin getroffen!", "Sanitäter!", "Argh! Verdammt!"] },
+  "reload":  { "emotion": "neutral",   "speed": 0.85, "drive": 0.6, "lines": ["Nachladen!", "Deckung, ich lade nach!"] },
+  "nade":    { "emotion": "angry",     "speed": 0.82, "drive": 2.0, "lines": ["Granate!", "Granate raus!", "Achtung, Granate!"] }
+}

@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import * as C from '../../shared/config.js';
 import { goalIcon } from './icons.js';
 import { Voice } from './voice.js';
+import BARKS_DEF from './barks.json';
 import { buildLayout, heightAt, groundAt, resolveCircle, rayWorld, zoneOf } from '../../shared/world.js';
 import { createRenderer, buildWorld } from './scene.js';
 import { makeSoldier, makeHpBar, makeNameTag } from './models.js';
@@ -164,7 +165,7 @@ const touch = new TouchControls({
   },
 });
 player.stick = touch.stick;
-if (new URLSearchParams(location.search).has('debug')) { window.wb = game; game.net = net; game.startMed = () => startMed(); game.touchCtl = () => touch; game.THREE = THREE; game.heightAt = heightAt; }
+if (new URLSearchParams(location.search).has('debug')) { window.wb = game; game.net = net; game.audio = audio; game.startMed = () => startMed(); game.touchCtl = () => touch; game.THREE = THREE; game.heightAt = heightAt; }
 
 // Groesse an das Fenster anpassen. Auf Handys (v. a. iOS Safari) kommt das
 // resize-Event beim Drehen ins Querformat oft mit veralteten Massen an ->
@@ -1479,58 +1480,30 @@ $('vvol-input').oninput = (e) => { voice.setVolume(+e.target.value); $('vvol-val
 // ---------------------------------------------------------------- Soldaten sprechen (statt "Bemerkt/Entdeckt")
 // Der Host meldet Zustandswechsel ('bark'); hier: Sprechblase ueber dem Kopf + Stimme (Sprachausgabe des
 // Browsers, deutsch). Jeder Soldat hat eine eigene Stimmlage. Leiser mit der Entfernung, ab 45 m gar nicht.
-const BARKS = {
-  sus: ['Hey! Wer ist da?', 'Hm? Was war das?', 'Ist da jemand?', 'Hallo? Zeig dich!', 'Hab ich da was gesehen?'],
-  spotted: ['Hey, wer bist du?! Stehen bleiben!', 'Eindringling! Da drüben!', 'Feind gesichtet!', 'Alarm! Da ist einer!', 'Halt! Keine Bewegung!'],
-  seen: ['Da ist er wieder!', 'Dort! Feuer!', 'Ich sehe ihn!'],
-  calm: ['Nichts. Wohl nur ein Tier.', 'Hab mich wohl geirrt.', 'Alles ruhig. Weiter.'],
-  lost: ['Wo ist er hin?', 'Ich hab ihn verloren!', 'Sucht ihn! Er muss hier sein!'],
-  shots: ['Schüsse! Von dort!', 'Wir werden beschossen!', 'Wer schießt da?!'],
-  corpse: ['Mann am Boden! Alarm!', 'Hier liegt einer! Wir werden angegriffen!', 'Sie haben ihn erwischt! Alarm!'],
-  hit: ['Aah! Ich bin getroffen!', 'Sanitäter!', 'Argh! Verdammt!'],
-  reload: ['Nachladen!', 'Deckung, ich lade nach!'],
-  nade: ['Granate!', 'Granate raus!', 'Achtung, Granate!'],
-};
+// Saetze + Gefuehlslage: client/src/barks.json (dieselbe Datei erzeugt mit tools/gen_voices.py die Sounddateien)
+const BARKS = Object.fromEntries(Object.entries(BARKS_DEF).map(([k, d]) => [k, d.lines]));
 const BARK_ALERT = new Set(['spotted', 'seen', 'corpse', 'nade', 'shots']);
 const BARK_RANGE = 45;
 game.barks = new Map();                 // Gegner-ID -> { text, until, alert }
-const tts = 'speechSynthesis' in window ? window.speechSynthesis : null;
-let deVoices = [];
-// Maennerstimmen bevorzugen (Soldaten), sonst irgendeine deutsche Stimme mit tiefer Stimmlage
-const MALE = /stefan|markus|yannick|conrad|martin|hans|klaus|viktor|male|mann|reed|eddy|grandpa|rocko/i;
-const loadVoices = () => {
-  const de = (tts?.getVoices() || []).filter((v) => /^de/i.test(v.lang));
-  const male = de.filter((v) => MALE.test(v.name));
-  deVoices = male.length ? male : de;
-};
-if (tts) { loadVoices(); tts.onvoiceschanged = loadVoices; }
-function sayBark(text, v, dist, urgent) {
-  if (!tts || !audio.enabled) return;
-  if (tts.speaking) { if (!urgent) return; tts.cancel(); }
-  const u = new SpeechSynthesisUtterance(text);
-  u.lang = 'de-DE';
-  if (deVoices.length) u.voice = deVoices[v % deVoices.length];
-  u.pitch = [0.55, 0.75, 0.95, 0.65][v % 4];
-  u.rate = urgent ? 1.2 : 1.02;
-  u.volume = Math.max(0.15, Math.min(1, 1.1 - dist / BARK_RANGE));
-  tts.speak(u);
+// Stimmlage je Soldat (Abspielgeschwindigkeit: tiefer/hoeher), damit nicht alle gleich klingen
+const VOICE_RATE = [0.9, 0.97, 1.05, 0.93];
+function sayBark(kind, idx, v, e, dist) {
+  // aus seiner Richtung: Anteil nach rechts relativ zur Blickrichtung
+  const dx = e.x - camera.position.x, dz = e.z - camera.position.z, L = Math.hypot(dx, dz) || 1;
+  const rx = Math.cos(player.yaw), rz = -Math.sin(player.yaw);          // rechts = (cos yaw, 0, -sin yaw)
+  const pan = ((dx * rx + dz * rz) / L) * 0.85;
+  const k = Math.max(0, 1 - dist / BARK_RANGE);
+  audio.playVoice(`${kind}_${idx}`, { volume: 0.25 + 1.1 * k * k, pan, rate: VOICE_RATE[v % VOICE_RATE.length], far: dist / BARK_RANGE });
 }
-// iOS/Chrome: Sprachausgabe einmal bei einer Bedienung freischalten (stumme Ansage)
-let ttsUnlocked = false;
-for (const ev of ['pointerdown', 'touchend', 'keydown']) document.addEventListener(ev, () => {
-  if (ttsUnlocked || !tts) return;
-  ttsUnlocked = true;
-  const u = new SpeechSynthesisUtterance(' '); u.volume = 0; tts.speak(u);
-}, { passive: true });
 net.on('bark', ({ e: id, k, v }) => {
   const e = game.enemies.get(id), lines = BARKS[k];
   if (!e || !lines || game.state !== 'PLAYING') return;
   const dist = Math.hypot(e.x - camera.position.x, e.z - camera.position.z);
   if (dist > BARK_RANGE) return;
-  const text = lines[Math.floor(Math.random() * lines.length)];
+  const idx = Math.floor(Math.random() * lines.length), text = lines[idx];
   const urgent = BARK_ALERT.has(k);
   game.barks.set(id, { text, until: performance.now() + 1800 + text.length * 45, alert: urgent });
-  sayBark(text, v | 0, dist, urgent);
+  sayBark(k, idx, v | 0, e, dist);
 });
 function updateBarks() {
   const now = performance.now(), list = [];
