@@ -95,7 +95,8 @@ export class TouchControls {
     // Sprechfunk: halten = senden
     const talk = root.querySelector('#t-talk');
     talk.addEventListener('touchstart', (e) => { e.preventDefault(); e.stopPropagation(); talk.classList.add('on'); this.h.talk?.(true); }, opts);
-    const talkUp = (e) => { e.preventDefault(); talk.classList.remove('on'); this.h.talk?.(false); };
+    // Loslassen zaehlt auf iOS sicher als Bedienung -> dort (falls noetig) das Mikrofon anfragen
+    const talkUp = (e) => { e.preventDefault(); talk.classList.remove('on'); this.h.talk?.(false); this.h.talkUp?.(); };
     talk.addEventListener('touchend', talkUp, opts);
     talk.addEventListener('touchcancel', talkUp, opts);
     tap('#t-radar', () => this.h.map?.());

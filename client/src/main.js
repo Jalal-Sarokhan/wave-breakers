@@ -153,6 +153,7 @@ const touch = new TouchControls({
   chat() { if (!game.chatting) openChat(); },
   med() { startMed(); },
   talk(on) { voice.setPtt(on); },
+  talkUp() { if (voice.micState !== 'on') voice.askMic(true); },
   ping() { placePing(); },
   map() { toggleRadar(); },
   menu() {
@@ -1450,11 +1451,13 @@ function micHelp() {
   const ua = navigator.userAgent, ios = /iPhone|iPad|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   const err = voice.micError ? ` (${voice.micError})` : '';
   if (voice.micError === 'NoMediaDevices') return `Dieser Browser kann kein Mikrofon benutzen${err}.`;
-  if (ios && /CriOS|FxiOS|EdgiOS/.test(ua)) return `Mikrofon gesperrt${err}. iPhone-Einstellungen › Apps › ${/CriOS/.test(ua) ? 'Chrome' : 'dieser Browser'} › Mikrofon einschalten, dann „MIKRO TESTEN“.`;
-  if (ios) return `Mikrofon gesperrt${err}. In Safari: links in der Adressleiste auf das Seiten-Symbol (aA) › Website-Einstellungen › Mikrofon › Erlauben. Oder iPhone-Einstellungen › Apps › Safari › Mikrofon › Fragen. Dann „MIKRO TESTEN“.`;
-  return `Mikrofon gesperrt${err}. Im Browser links neben der Adresse auf das Schloss/Symbol › Mikrofon erlauben, dann „MIKRO TESTEN“.`;
+  if (ios && /CriOS|FxiOS|EdgiOS/.test(ua)) return `Mikrofon gesperrt${err}. Kam keine Frage, darf ${/CriOS/.test(ua) ? 'Chrome' : 'der Browser'} das Mikrofon auf dem iPhone nicht benutzen: iPhone-Einstellungen › Apps › ${/CriOS/.test(ua) ? 'Chrome' : 'dieser Browser'} › Mikrofon einschalten. Dann diese Seite neu laden und „MIKROFON ERLAUBEN“ tippen.`;
+  if (ios) return `Mikrofon gesperrt${err}. In Safari: links in der Adressleiste auf das Seiten-Symbol (aA) › Website-Einstellungen › Mikrofon › Erlauben. Oder iPhone-Einstellungen › Apps › Safari › Mikrofon › Fragen. Dann Seite neu laden und „MIKROFON ERLAUBEN“ tippen.`;
+  return `Mikrofon gesperrt${err}. Im Browser links neben der Adresse auf das Schloss/Symbol › Mikrofon erlauben, dann „MIKROFON ERLAUBEN“ tippen.`;
 }
 function updateVoiceMenu() {
+  $('btn-voice-test').textContent = voice.micState === 'on' ? 'MIKRO OK ✓' : 'MIKROFON ERLAUBEN';
+  micPermission().then((st) => { const el = $('voice-perm'); if (el) el.textContent = `Berechtigung laut Browser: ${{ granted: 'erlaubt', denied: 'gesperrt', prompt: 'wird gefragt' }[st] || st}${voice.micError ? ` · Fehler: ${voice.micError}` : ''}`; });
   $('btn-voice-mode').textContent = voice.mode === 'open' ? 'FUNK: OFFENES MIKRO' : `FUNK: ${touchMode ? 'KNOPF 🎙' : 'TASTE Y'} HALTEN`;
   $('vvol-input').value = voice.volume; $('vvol-val').textContent = `${Math.round(voice.volume * 100)} %`;
   const others = (game.room?.players || []).filter((p) => p.id !== game.myId);
@@ -1467,6 +1470,10 @@ function updateVoiceMenu() {
 }
 $('btn-voice-mode').onclick = () => { voice.setMode(voice.mode === 'open' ? 'ptt' : 'open'); setTimeout(updateVoiceMenu, 300); };
 $('btn-voice-test').onclick = async () => { voice.unlock(); await voice.askMic(true); updateVoiceMenu(); };
+// Was meldet der Browser selbst zur Mikrofon-Berechtigung? (granted / prompt / denied) -> Anzeige im Pause-Menue
+async function micPermission() {
+  try { const st = await navigator.permissions?.query({ name: 'microphone' }); return st?.state || 'unbekannt'; } catch { return 'unbekannt'; }
+}
 $('vvol-input').oninput = (e) => { voice.setVolume(+e.target.value); $('vvol-val').textContent = `${Math.round(voice.volume * 100)} %`; };
 
 // ---------------------------------------------------------------- Markieren (mittlere Maustaste / P / Knopf 📍)
