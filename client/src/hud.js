@@ -36,6 +36,35 @@ export class HUD {
     if (this.radarEl.width !== px) { this.radarEl.width = px; this.radarEl.height = px; }
   }
 
+  /**
+   * Team-Markierungen (Ping) auf dem Bildschirm. list = [{ key, x, y, edge, color, label, name, dist, enemy }]
+   * Ein DOM-Element je Spieler, wird wiederverwendet.
+   */
+  pings(list) {
+    this.pingEls ||= new Map();
+    const seen = new Set();
+    for (const p of list) {
+      seen.add(p.key);
+      let el = this.pingEls.get(p.key);
+      if (!el) {
+        el = document.createElement('div');
+        el.className = 'pingmark';
+        el.innerHTML = '<b class="pd"></b><span class="pl"></span><span class="pn"></span>';
+        this.el.appendChild(el);
+        this.pingEls.set(p.key, el);
+      }
+      el.style.setProperty('--pc', p.color);
+      el.classList.toggle('enemy', !!p.enemy);
+      el.classList.toggle('edge', !!p.edge);
+      const txt = `${p.label} · ${p.dist} m`;
+      const pl = el.querySelector('.pl'); if (pl.textContent !== txt) pl.textContent = txt;
+      const pn = el.querySelector('.pn'); if (pn.textContent !== p.name) pn.textContent = p.name;
+      el.style.transform = `translate(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px) translate(-50%, -100%)`;
+      el.style.opacity = p.fade.toFixed(2);
+    }
+    for (const [k, el] of this.pingEls) if (!seen.has(k)) { el.remove(); this.pingEls.delete(k); }
+  }
+
   /** Bildschirm-Markierung des Missionsziels. o = null (aus) oder { x, y, edge, icon, dist, near } */
   objMarker(o) {
     const om = this.om;
@@ -217,11 +246,12 @@ export class HUD {
     $('revive-fill').style.width = `${Math.round(frac * 100)}%`;
   }
 
-  team(players, myId) {
+  team(players, myId, talking = new Set()) {
     const html = players.map((p) => {
       const cls = p.dead ? 'tm dead' : p.downed ? 'tm down' : 'tm';
       const st = p.dead ? 'GEFALLEN' : p.downed ? 'AM BODEN' : Math.ceil(p.hp);
-      return `<div class="${cls}" style="border-color:${hex(p.color)}"><div class="n"><span>${esc(p.name)}${p.id === myId ? ' (du)' : ''}</span><span>${st}</span></div>` +
+      const tk = talking.has(p.id) ? '<i class="tk">🔊</i>' : '';
+      return `<div class="${cls}${tk ? ' talk' : ''}" style="border-color:${hex(p.color)}"><div class="n"><span>${tk}${esc(p.name)}${p.id === myId ? ' (du)' : ''}</span><span>${st}</span></div>` +
         `<div class="bar"><div style="width:${p.dead || p.downed ? 0 : p.hp}%"></div></div></div>`;
     }).join('');
     const tp = $('team-panel');
@@ -242,7 +272,7 @@ export class HUD {
    * (keine Gegner, keine Fundstuecke). Klein: dreht mit der Blickrichtung. Gross: ganze Insel, Norden oben.
    * goal = { x, z, icon } | null, extract = { x, z } | null
    */
-  drawRadar(me, yaw, players, goal = null, extract = null) {
+  drawRadar(me, yaw, players, goal = null, extract = null, pings = []) {
     const g = this.radar, W = this.radarEl.width, R = W / 2, big = this.radarBig, E = this.mapE;
     const map = this.mapImage?.();
     g.clearRect(0, 0, W, W);
@@ -320,6 +350,14 @@ export class HUD {
       g.beginPath(); g.arc(x, y, big ? 7 : 5, 0, Math.PI * 2); g.fill(); g.stroke();
       if (p.downed) { g.strokeStyle = '#ff3b30'; g.lineWidth = 2; g.beginPath(); g.arc(x, y, big ? 12 : 9, 0, Math.PI * 2); g.stroke(); }
       if (big) { g.font = 'bold 14px sans-serif'; g.fillStyle = '#fff'; g.fillText(p.name || '', x + 10, y + 4); }
+    }
+    // ---- Team-Markierungen: Raute in der Farbe des Spielers (Gegner-Markierung mit rotem Rand)
+    for (const pg of pings) {
+      const [px, py] = toR(pg.at[0], pg.at[2]);
+      const [x, y] = edge(px, py, 8);
+      const s2 = big ? 9 : 7;
+      g.fillStyle = pg.color; g.strokeStyle = pg.k === 'enemy' ? '#ff3b30' : '#000'; g.lineWidth = pg.k === 'enemy' ? 3 : 1.5;
+      g.beginPath(); g.moveTo(x, y - s2); g.lineTo(x + s2, y); g.lineTo(x, y + s2); g.lineTo(x - s2, y); g.closePath(); g.fill(); g.stroke();
     }
     // ---- Missionsziel (Symbol der Sache, z. B. Goldkiste)
     if (goal && goal.icon !== 'heli') {

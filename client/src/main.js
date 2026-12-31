@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import * as C from '../../shared/config.js';
 import { goalIcon } from './icons.js';
+import { Voice } from './voice.js';
 import { buildLayout, heightAt, groundAt, resolveCircle, rayWorld, zoneOf } from '../../shared/world.js';
 import { createRenderer, buildWorld } from './scene.js';
 import { makeSoldier, makeHpBar, makeNameTag } from './models.js';
@@ -151,6 +152,8 @@ const touch = new TouchControls({
   nvg() { toggleNvg(); },
   chat() { if (!game.chatting) openChat(); },
   med() { startMed(); },
+  talk(on) { voice.setPtt(on); },
+  ping() { placePing(); },
   map() { toggleRadar(); },
   menu() {
     game.touchPaused = true;
@@ -202,6 +205,7 @@ function showScreen(id) {
       ? 'Spiel angehalten – du bist allein im Raum.' : 'Das Spiel läuft weiter, deine Mitspieler kämpfen!';
     $('pause-map').classList.toggle('hidden', !missionUI.info);
     if (paused && missionUI.info) drawMissionMap($('pause-map'), missionUI.info, true);
+    if (paused) updateVoiceMenu();
   }
 }
 
@@ -1306,6 +1310,7 @@ document.addEventListener('mousedown', (e) => {
   if (!locked() || game.state !== 'PLAYING') return;
   if (e.button === 0) { if (game.nadeMode) { nadeFire(true); return; } game.firing = true; if (canAct()) weapons.tryShoot(); }
   if (e.button === 2) game.aiming = true;
+  if (e.button === 1) { e.preventDefault(); placePing(); }
 });
 document.addEventListener('mouseup', (e) => {
   if (e.button === 0) { game.firing = false; if (game.nadeMode) nadeFire(false); }
@@ -1361,6 +1366,8 @@ document.addEventListener('keydown', (e) => {
   if (e.code === 'Tab') { e.preventDefault(); game.showScores = true; return; }
   if (!locked()) return;
   if (e.code === 'KeyT' || e.code === 'Enter') { e.preventDefault(); openChat(); return; }
+  // Sprechfunk: Taste Y halten (nach Beschriftung -> deutsche und englische Tastatur)
+  if ((e.key || '').toLowerCase() === 'y') { if (!e.repeat) voice.setPtt(true); return; }
   player.keys.add(e.code);
   if (e.repeat) return;
   const act = canAct();
@@ -1370,6 +1377,7 @@ document.addEventListener('keydown', (e) => {
     case 'Digit5': cancelMed(); selectNade('smoke'); break;
     case 'Digit6': startMed(); break;
     case 'KeyO': toggleRadar(); break;
+    case 'KeyP': placePing(); break;
     case 'KeyQ': cancelMed(); game.nadeMode = null; weapons.cycle(1); break;
     case 'KeyR': if (act) weapons.reload(); break;
     case 'KeyC': case 'ControlLeft': if (act) player.toggleStance('crouch'); break;
@@ -1390,9 +1398,10 @@ document.addEventListener('keydown', (e) => {
 });
 document.addEventListener('keyup', (e) => {
   player.keys.delete(e.code);
+  if ((e.key || '').toLowerCase() === 'y' || e.code === 'KeyY') voice.setPtt(false);
   if (e.code === 'Tab') game.showScores = false;
 });
-window.addEventListener('blur', () => { player.keys.clear(); game.firing = false; grenades.cancelAim(); });
+window.addEventListener('blur', () => { player.keys.clear(); game.firing = false; grenades.cancelAim(); voice.setPtt(false); });
 
 // ---------------------------------------------------------------- Nachtsichtgeraet
 // Fundstueck (Bunker / grosses Haus). An: Bild viel heller (Belichtung) und gruen, mit Rand-Abdunklung.
@@ -1423,6 +1432,90 @@ function toggleTorch() {
 }
 
 const canAct = () => game.state === 'PLAYING' && !game.me.downed && !game.me.dead && !game.healing;
+
+// ---------------------------------------------------------------- Sprechfunk (Taste Y / Knopf 🎙)
+game.talking = new Set();
+const voice = game.voice = new Voice({ onTalkChange: (on) => { net.emit('talk', on); } });
+net.on('talk', ({ id, on }) => { if (on) game.talking.add(id); else game.talking.delete(id); });
+// Leitungen jede Sekunde mit dem Raum abgleichen (neue Mitspieler anrufen, Gegangene auflegen)
+setInterval(() => {
+  const players = game.room?.players || [];
+  voice.sync(net.peer && net.id && players.length > 1 ? net.peer : null, net.id, players);
+  for (const id of [...game.talking]) if (!players.some((p) => p.id === id)) game.talking.delete(id);
+}, 1000);
+// Ton entsperren beim ersten Tipp/Klick (iOS spielt Stimmen sonst nicht ab)
+for (const ev of ['pointerdown', 'touchstart', 'keydown']) document.addEventListener(ev, () => voice.unlock(), { passive: true });
+function updateVoiceMenu() {
+  $('btn-voice-mode').textContent = voice.mode === 'open' ? 'FUNK: OFFENES MIKRO' : `FUNK: ${touchMode ? 'KNOPF 🎙' : 'TASTE Y'} HALTEN`;
+  $('vvol-input').value = voice.volume; $('vvol-val').textContent = `${Math.round(voice.volume * 100)} %`;
+  const others = (game.room?.players || []).filter((p) => p.id !== game.myId);
+  $('voice-players').innerHTML = others.map((p) =>
+    `<button data-n="${esc(p.name)}" class="${voice.muted.has(p.name) ? 'muted' : ''}">${voice.muted.has(p.name) ? '🔇' : '🔊'} ${esc(p.name)}</button>`).join('');
+  for (const b of $('voice-players').querySelectorAll('button')) b.onclick = () => { voice.toggleMute(b.dataset.n); updateVoiceMenu(); };
+  $('voice-note').textContent = voice.micState === 'denied' ? 'Mikrofon ist blockiert – in den Browser-Einstellungen für diese Seite erlauben.'
+    : voice.micState === 'on' ? (voice.calls.size ? `Funk verbunden mit ${voice.calls.size} Mitspieler${voice.calls.size > 1 ? 'n' : ''}.` : 'Mikrofon an. Noch keine Mitspieler im Raum.')
+      : 'Beim ersten Sprechen fragt der Browser nach dem Mikrofon.';
+}
+$('btn-voice-mode').onclick = () => { voice.setMode(voice.mode === 'open' ? 'ptt' : 'open'); setTimeout(updateVoiceMenu, 300); };
+$('btn-voice-test').onclick = async () => { voice.unlock(); await voice.askMic(); updateVoiceMenu(); };
+$('vvol-input').oninput = (e) => { voice.setVolume(+e.target.value); $('vvol-val').textContent = `${Math.round(voice.volume * 100)} %`; };
+
+// ---------------------------------------------------------------- Markieren (mittlere Maustaste / P / Knopf 📍)
+// Wie in PUBG/Apex: Blickpunkt markieren. Gegner oder Fahrzeug unter dem Fadenkreuz -> eigene Art.
+game.pings = new Map();               // Spieler-ID -> { at, k, color, name, until }
+const PING_LABEL = { enemy: 'GEGNER', go: 'HIERHIN', veh: 'FAHRZEUG', item: 'AUSRÜSTUNG' };
+const PING_LIFE = { enemy: 8000, go: 15000, veh: 15000, item: 15000 };
+function placePing() {
+  if (game.state !== 'PLAYING' || game.me.dead) return;
+  const o = camera.getWorldPosition(new THREE.Vector3()), d = camera.getWorldDirection(new THREE.Vector3());
+  const wall = rayWorld(layout, o.x, o.y, o.z, d.x, d.y, d.z, 400);
+  // naechstes Ding nahe am Blickstrahl (vor der Wand): erst Gegner, dann Fahrzeuge, dann Fundstuecke
+  const near = (x, y, z, rad) => {
+    const v = new THREE.Vector3(x - o.x, y - o.y, z - o.z), t = v.dot(d);
+    if (t < 1 || t > wall + 1.5) return Infinity;
+    return v.addScaledVector(d, -t).length() < rad + t * 0.025 ? t : Infinity;
+  };
+  let best = null, bt = Infinity;
+  for (const e of game.enemies.values()) { if (e.dying) continue; const t = near(e.x, e.y + 1, e.z, 0.9); if (t < bt) { bt = t; best = { k: 'enemy', at: [e.x, e.y + 1.9, e.z] }; } }
+  if (!best) for (const v of game.vehicles.values()) { if (v.dead) continue; const t = near(v.s.x, v.s.y + 0.8, v.s.z, 1.8); if (t < bt) { bt = t; best = { k: 'veh', at: [v.s.x, v.s.y + 2, v.s.z] }; } }
+  if (!best) for (const k of game.pickups.values()) { const t = near(k.x, (k.y ?? 0) + 0.6, k.z, 0.6); if (t < bt) { bt = t; best = { k: 'item', at: [k.x, (k.y ?? 0) + 1.2, k.z] }; } }
+  if (!best) {
+    if (wall >= 400) { hud.notify('Zu weit weg zum Markieren', 1); return; }
+    const p = o.addScaledVector(d, wall);
+    best = { k: 'go', at: [p.x, p.y + 0.3, p.z] };
+  }
+  net.emit('ping', { at: best.at.map((n) => +n.toFixed(2)), k: best.k });
+}
+net.on('ping', ({ id, name, color, at, k }) => {
+  game.pings.set(id, { at, k, color: hex(color), name, until: performance.now() + (PING_LIFE[k] || 12000) });
+  audio.play(k === 'enemy' ? 'hit' : 'ui_click', k === 'enemy' ? 0.5 : 0.8, 0);
+  if (id !== game.myId) hud.feed(`<b style="color:${hex(color)}">${esc(name)}</b>: ${k === 'enemy' ? '<b style="color:#ff4b3e">Gegner markiert!</b>' : `${PING_LABEL[k] === 'HIERHIN' ? 'Hierhin!' : `${PING_LABEL[k].toLowerCase()} markiert`}`}`);
+});
+/** Punkt auf den Bildschirm (ausserhalb des Bildes / hinter mir: an den Rand) */
+const _pj = new THREE.Vector3();
+function toScreen(x, y, z, m = 36) {
+  _pj.set(x, y, z).project(camera);
+  const W = innerWidth, H = innerHeight, behind = _pj.z > 1;
+  let px = (_pj.x * 0.5 + 0.5) * W, py = (-_pj.y * 0.5 + 0.5) * H;
+  if (behind) {
+    px = W - px; py = H - py;
+    const dx = px - W / 2, dy = Math.max(py - H / 2, 1);
+    const k = Math.max(Math.abs(dx) / (W / 2 - m), Math.abs(dy) / (H / 2 - m)) || 1;
+    px = W / 2 + dx / k; py = H / 2 + dy / k;
+  }
+  const edge = behind || px < m || px > W - m || py < m + 30 || py > H - m;
+  return { x: Math.max(m, Math.min(W - m, px)), y: Math.max(m + 30, Math.min(H - m, py)), edge };
+}
+function updatePings() {
+  const now = performance.now(), list = [];
+  for (const [id, p] of game.pings) {
+    if (now > p.until) { game.pings.delete(id); continue; }
+    const s = toScreen(p.at[0], p.at[1], p.at[2]);
+    list.push({ key: id, ...s, color: p.color, enemy: p.k === 'enemy', label: PING_LABEL[p.k] || 'HIER', name: p.name,
+      dist: Math.round(Math.hypot(p.at[0] - player.pos.x, p.at[2] - player.pos.z)), fade: Math.min(1, (p.until - now) / 1500) });
+  }
+  hud.pings(game.state === 'PLAYING' ? list : []);
+}
 
 // ---------------------------------------------------------------- Radar gross/klein (antippen, Klick oder O)
 function toggleRadar() {
@@ -1928,16 +2021,23 @@ function frame() {
     if (touchMode) { touch.showTorch(env.night > 0.4 || weather.torchOn, weather.torchOn); touch.showNvg(nvg.owned, nvg.on); }
     hud.setScores(game.teamScore, me.score, me.combo);
     hud.setBoss(game.boss);
-    hud.team(game.playersInfo, game.myId);
+    hud.team(game.playersInfo, game.myId, voice.sending ? new Set([...game.talking, game.myId]) : game.talking);
     hud.scoreboard(game.showScores, game.playersInfo);
     hud.downed(me.downed, me.revive > 0 ? 'Du wirst wiederbelebt …'
       : `${game.lastDown ? `Erwischt von: ${game.lastDown} · ` : ''}Ein Mitspieler kann dich mit E wiederbeleben (${Math.ceil(me.downedT)} s)`, me.revive);
     game.enemyNades = (game.enemyNades || []).filter((n) => (n.t -= dt) > 0);
-      hud.drawRadar(player.pos, player.yaw, game.playersInfo.filter((p) => p.id !== game.myId), missionUI.goal, missionUI.extract);
+      hud.drawRadar(player.pos, player.yaw, game.playersInfo.filter((p) => p.id !== game.myId), missionUI.goal, missionUI.extract, [...game.pings.values()]);
     if (touchMode) touch.setMeds(me.meds || 0, !!game.healing);
     if (touchMode) { touch.root.querySelector('#t-nade').classList.toggle('on', game.nadeMode === 'frag'); touch.root.querySelector('#t-smoke').classList.toggle('on', game.nadeMode === 'smoke'); }
   }
   updateObjMarker();
+  updatePings();
+  voice.update();
+  { const mi = $('mic-ind'), show = voice.sending || (voice.ptt && voice.micState !== 'on');
+    mi.classList.toggle('hidden', !show);
+    mi.classList.toggle('denied', voice.micState === 'denied');
+    const t = voice.micState === 'denied' ? '🎙 MIKROFON BLOCKIERT' : voice.micState === 'asking' ? '🎙 MIKROFON ERLAUBEN …' : '🎙 FUNK';
+    if (mi.textContent !== t) mi.textContent = t; }
 
   // Test-Kamera (nur ?debug): frei gesetzte Beobachtung fuer automatisierte Tests
   if (game.debugCam) { camera.position.copy(game.debugCam.pos); camera.lookAt(game.debugCam.look); weapons.holder.visible = false; if (fpArms.rig) fpArms.rig.visible = false; }

@@ -47,6 +47,8 @@ export class TouchControls {
       <button class="tb hidden" id="t-nvg" aria-label="Nachtsicht">NV</button>
       <button class="tb" id="t-chat" aria-label="Chat">💬</button>
       <button class="tb" id="t-med" aria-label="Medi-Spritze">💉<span class="n">0</span></button>
+      <button class="tb" id="t-talk" aria-label="Sprechfunk (halten)">🎙</button>
+      <button class="tb" id="t-ping" aria-label="Markieren">📍</button>
       <div id="t-radar" aria-label="Karte"></div>`;
     document.body.appendChild(root);
     this.root = root;
@@ -89,6 +91,13 @@ export class TouchControls {
     tap('#t-nvg', () => this.h.nvg?.());
     tap('#t-chat', () => this.h.chat?.());
     tap('#t-med', () => this.h.med?.());
+    tap('#t-ping', () => this.h.ping?.());
+    // Sprechfunk: halten = senden
+    const talk = root.querySelector('#t-talk');
+    talk.addEventListener('touchstart', (e) => { e.preventDefault(); e.stopPropagation(); talk.classList.add('on'); this.h.talk?.(true); }, opts);
+    const talkUp = (e) => { e.preventDefault(); talk.classList.remove('on'); this.h.talk?.(false); };
+    talk.addEventListener('touchend', talkUp, opts);
+    talk.addEventListener('touchcancel', talkUp, opts);
     tap('#t-radar', () => this.h.map?.());
     this.medBtn = root.querySelector('#t-med');
     this.radarZone = root.querySelector('#t-radar');

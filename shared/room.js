@@ -62,6 +62,8 @@ export class Room {
       case 'drop': return this.onDrop(id, data || {});
       case 'fall': return this.onFall(id, data || {});
       case 'med': return this.onMed(id, data || {});
+      case 'talk': return this.onTalk(id, data);
+      case 'ping': return this.onPing(id, data || {});
       case 'pause': { const p = this.players.get(id); if (p) p.paused = !!data; return undefined; }
       default: return undefined;
     }
@@ -590,6 +592,24 @@ export class Room {
       const dd = Math.hypot(v.x - b.x, v.y + 0.8 - b.y, v.z - b.z);
       if (!v.dead && dd < spec.splash) this.damageVehicle(v, (nade ? C.GRENADE.vehicle : C.ROCKET_VEHICLE) * Math.max(0.25, 1 - dd / spec.splash), p);
     }
+  }
+
+  /** Sprechfunk: wer gerade spricht (Ton laeuft direkt zwischen den Browsern, hier nur die Anzeige) */
+  onTalk(id, on) {
+    const p = this.players.get(id);
+    if (!p) return;
+    p.talk = !!on;
+    this.emitExcept(id, 'talk', { id, on: !!on });
+  }
+
+  /** Markierung (Ping) an alle im Team: Ort oder Gegner, mit Farbe des Spielers */
+  onPing(id, d) {
+    const p = this.players.get(id);
+    if (!p || p.dead || !Array.isArray(d.at) || d.at.length !== 3 || !d.at.every(Number.isFinite)) return;
+    if (this.time < (p.pingT || 0)) return;                       // nicht spammen
+    p.pingT = this.time + 0.4;
+    const kind = ['enemy', 'go', 'item', 'veh'].includes(d.k) ? d.k : 'go';
+    this.emit('ping', { id, name: p.name, color: p.color, at: d.at.map((n) => Math.round(n * 100) / 100), k: kind });
   }
 
   onChat(id, text) {

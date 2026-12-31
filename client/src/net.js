@@ -154,7 +154,8 @@ export class Net {
     });
     peer.on('error', (err) => {
       if (!done) finish({ ok: false, error: errorText(err) });
-      else if (err.type === 'peer-unavailable' || err.type === 'webrtc') {
+      // nur wenn der HOST weg ist (ein fehlgeschlagener Sprechfunk-Anruf zu einem Mitspieler ist kein Grund zu gehen)
+      else if ((err.type === 'peer-unavailable' && String(err.message || '').includes(PREFIX)) || (err.type === 'webrtc' && !this.hostConn?.open)) {
         this.leave();
         this.dispatch('disconnect', { reason: 'host' });
       }

@@ -366,3 +366,27 @@ body.touch #objmark img { width: 28px; height: 28px; }
 #mtimer.crit { color: #ff4b3e; animation: mtblink .6s steps(2) infinite; }
 @keyframes mtblink { 50% { opacity: .35; } }
 body.touch #mtimer { font-size: 16px; }
+
+/* ---------- Sprechfunk ---------- */
+.tm.talk { box-shadow: 0 0 0 2px #7ed957; }
+.tm .tk { font-style: normal; margin-right: 4px; }
+#mic-ind { position: absolute; left: 50%; bottom: 120px; transform: translateX(-50%); padding: 4px 12px; border-radius: 14px;
+  background: rgba(126,217,87,0.85); color: #0b1a08; font-weight: 800; font-size: 14px; letter-spacing: .06em; pointer-events: none; }
+#mic-ind.denied { background: rgba(255,75,62,0.9); color: #fff; }
+.voice-box { margin: 8px 0; padding: 8px; border: 1px solid var(--line); border-radius: 8px; }
+#voice-players { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+#voice-players button { padding: 5px 9px; font-size: 12px; }
+#voice-players button.muted { opacity: .55; text-decoration: line-through; }
+#t-talk { left: 14px; top: 44%; width: 50px; height: 50px; font-size: 18px; background: rgba(126,217,87,0.3); border-color: #7ed957; }
+#t-ping { right: 296px; bottom: 150px; width: 42px; height: 42px; font-size: 17px; }
+
+/* ---------- Team-Markierungen (Ping) ---------- */
+.pingmark { position: absolute; left: 0; top: 0; display: flex; flex-direction: column; align-items: center; pointer-events: none;
+  transition: opacity .3s; --pc: #ffd23c; }
+.pingmark .pd { order: 3; width: 16px; height: 16px; background: var(--pc); transform: rotate(45deg); border: 2px solid #000;
+  box-shadow: 0 0 6px rgba(0,0,0,0.6); margin-top: 3px; }
+.pingmark.enemy .pd { border-color: #ff3b30; box-shadow: 0 0 10px #ff3b30; }
+.pingmark .pl { font-size: 12px; font-weight: 800; color: #fff; text-shadow: 0 1px 3px #000; white-space: nowrap; }
+.pingmark.enemy .pl { color: #ff8a7a; }
+.pingmark .pn { font-size: 10px; color: var(--pc); text-shadow: 0 1px 2px #000; }
+.pingmark.edge .pn { display: none; }
