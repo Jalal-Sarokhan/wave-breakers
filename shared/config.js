@@ -50,7 +50,7 @@ export const BREAK_SPEED = 5;
 export const BREAK_HP = { crate: 4, barrel: 3, tree: 10 };
 // Fahrzeuge: Schaden je Kugel = Waffenschaden * VEHICLE_HIT; Explosion beim Zerstoeren
 // Handgranaten
-export const GRENADE = { start: 2, max: 2, perWave: 2, fuse: 3.0, speed: 15, radius: 5.5, damage: 5, playerDamage: 55, vehicle: 70 };
+export const GRENADE = { throwAnim: 0.5, start: 2, max: 2, perWave: 2, fuse: 3.0, speed: 15, radius: 5.5, damage: 5, playerDamage: 55, vehicle: 70 };
 export const VEHICLE_HIT = 6;
 export const VEHICLE_BLAST = { radius: 7, playerDamage: 60, enemyDamage: 8, chain: 70, killChance: 0.45 };
 export const ROCKET_VEHICLE = 140;

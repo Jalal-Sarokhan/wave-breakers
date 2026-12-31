@@ -137,7 +137,7 @@ export class TouchControls {
   /** Das Radar-Bild (im HUD) liegt genau unter der Tipp-Flaeche; gross = Inselkarte in der Bildmitte */
   syncRadar() {
     const r = document.getElementById('radar'), z = this.radarZone;
-    if (!r || !z) return;
+    if (!r || !z || !document.body.classList.contains('touch')) return;      // nur in der Handy-Steuerung
     const keys = ['left', 'top', 'right', 'bottom', 'transform', 'width', 'height'];
     if (this.radarBig) { for (const k of keys) { z.style[k] = ''; r.style[k] = ''; } return; }
     const p = this.loadLayout()['t-radar'];

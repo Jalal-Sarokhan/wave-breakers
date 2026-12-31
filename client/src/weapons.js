@@ -7,6 +7,7 @@ import { audio } from './audio.js';
 import { tracer, particles, explosion, rocket, bulletHole } from './effects.js';
 import { assets } from './assets.js';
 import { makeGun } from './guns.js';
+import { makeGrenadeMesh } from './grenades.js';
 
 /** Strahl gegen einen stehenden Zylinder (Gegner-Trefferzone). Gibt Abstand oder Infinity. */
 /** Ab dieser Hoehe (lokal) ist es ein Kopftreffer - geduckt sitzt der Kopf tiefer */
@@ -415,6 +416,7 @@ export class Weapons {
   }
 
   buildGun() {
+    if (this.nadeView) { const k = this.nadeView; this.nadeView = null; this.setNade(k); return; }   // Granate bleibt in der Hand
     const h = this.holder;
     while (h.children.length) h.remove(h.children[0]);
     const spec = this.spec;
@@ -497,6 +499,29 @@ export class Weapons {
     this.gripL = new THREE.Object3D(); this.gripL.position.set(...grips[1]); h.add(this.gripL);
   }
 
+  /**
+   * Granate in der Hand (Platz 4/5) statt der Waffe. kind = 'frag' | 'smoke' | null (zurueck zur Waffe).
+   * Die rechte Faust umschliesst die Granate (fparms: Griff GRANATE), die linke Hand ist aus dem Bild.
+   */
+  setNade(kind) {
+    if (this.nadeView === kind) return;
+    this.nadeView = kind;
+    if (!kind) { this.buildGun(); return; }
+    const h = this.holder;
+    while (h.children.length) h.remove(h.children[0]);
+    this.gun = null;
+    const g = makeGrenadeMesh(kind);
+    g.traverse((o) => { if (o.isMesh) { o.castShadow = false; o.renderOrder = 10; } });
+    g.position.set(0, 0.01, 0);
+    h.add(g);
+    this.nadeMesh = g;
+    this.gripR = new THREE.Object3D(); this.gripR.position.set(0.0, -0.01, -0.005); h.add(this.gripR);
+    this.gripL = this.gripR;
+    this.muzzleLocal = new THREE.Vector3(0, 0, -0.25);
+    const flash = new THREE.Mesh(new THREE.SphereGeometry(0.01), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0 }));
+    flash.visible = false; h.add(flash); this.flash = flash;
+  }
+
   muzzleWorld() {
     if (this.mounted) return this.mounted.muzzle.getWorldPosition(new THREE.Vector3());
     if (this.gun) { this.holder.updateMatrixWorld(true); return this.gun.muzzle.getWorldPosition(new THREE.Vector3()); }
@@ -506,6 +531,7 @@ export class Weapons {
   animateView(dt) {
     const p = this.game.player;
     const h = this.holder;
+    if (this.nadeView) { this.animateNade(dt, p, h); return; }
     const sightY = this.gun ? this.gun.sightY + this.gun.view.y : 0.04 + (this.spec.scope ? 0.05 : 0);
     const hip = new THREE.Vector3(...(VIEW_HIP[this.spec.name] || (this.spec.secondary ? VIEW_HIP.PISTOLE : VIEW_HIP.default))), ads = new THREE.Vector3(0, -0.025 - sightY, -0.19);
     const pos = hip.lerp(ads, this.aim);
@@ -555,5 +581,41 @@ export class Weapons {
     }
     this.flash.material.opacity = this.kick > 0.6 ? 1 : 0;
     this.flash.scale.setScalar(0.7 + Math.random() * 0.8);
+  }
+
+  /**
+   * Granate: in der Faust vor dem Koerper -> (Feuer halten) Ring ab, Arm holt hinter den Kopf aus
+   * -> (loslassen) Arm schwingt nach vorne, Granate verlaesst die Hand, Hand geht runter, naechste kommt hoch.
+   */
+  animateNade(dt, p, h) {
+    const gr = this.game.grenades;
+    const cock = gr.aiming ? 1 : 0;
+    this.cockK = (this.cockK || 0) + (cock - (this.cockK || 0)) * Math.min(1, dt * 9);
+    this.throwT = Math.max(0, (this.throwT || 0) - dt);
+    const T = C.GRENADE.throwAnim, tt = this.throwT > 0 ? 1 - this.throwT / T : 0;   // 0..1 Wurf
+    const lerp3 = (a, b, k) => a.map((v, i) => v + (b[i] - v) * k);
+    const ease = (k) => k * k * (3 - 2 * k);
+    const HOLD = [0.16, -0.2, -0.45], HROT = [0.25, 0.25, -0.15];          // in der Faust vor dem Koerper
+    const COCK = [0.26, -0.01, -0.33], CROT = [-0.6, 0.15, -0.4];           // ausgeholt, Hand hinter/neben dem Kopf
+    const FWD = [0.04, -0.14, -0.55], FROT = [0.7, 0.15, 0.2];              // Arm vorne, Granate losgelassen
+    const DOWN = [0.12, -0.5, -0.35];
+    let pos, rot;
+    if (this.throwT > 0) {
+      // Wurf: schnell nach vorne (erste 35 %), dann Hand runter und neue Granate wieder hoch
+      if (tt < 0.35) { const k = ease(tt / 0.35); pos = lerp3(COCK, FWD, k); rot = lerp3(CROT, FROT, k); }
+      else if (tt < 0.7) { const k = ease((tt - 0.35) / 0.35); pos = lerp3(FWD, DOWN, k); rot = FROT; }
+      else { const k = ease((tt - 0.7) / 0.3); pos = lerp3(DOWN, HOLD, k); rot = lerp3(FROT, HROT, k); }
+    } else { pos = lerp3(HOLD, COCK, ease(this.cockK)); rot = lerp3(HROT, CROT, ease(this.cockK)); }
+    // Laufen: leichtes Wippen wie bei den Waffen
+    const wk = Math.min(1, p.speedNow / 5) * (p.onGround ? 1 : 0);
+    pos[0] += Math.sin(p.bob * 0.5) * 0.02 * wk - p.swayX * 0.3;
+    pos[1] += -Math.abs(Math.sin(p.bob)) * 0.02 * wk + p.swayY * 0.25 + p.dip * 0.4 - this.switchAnim * 0.3;
+    h.position.set(...pos);
+    h.rotation.set(...rot);
+    // Granate weg, sobald sie geworfen ist; neue erst, wenn die Hand wieder unten war (und noch welche da sind)
+    const left = gr.left(this.nadeView);
+    this.nadeMesh.visible = this.throwT > 0 ? tt > 0.7 && left > 0 : true;
+    if (this.nadeMesh.userData.pin) this.nadeMesh.userData.pin.visible = !gr.aiming && !(this.throwT > 0 && tt < 0.7);
+    h.visible = !this.scoped && p.view === 'first';
   }
 }

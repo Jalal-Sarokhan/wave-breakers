@@ -1,5 +1,6 @@
-// Handgranaten: G gedrueckt halten = zielen (Flugbahn + Aufprallstelle werden angezeigt), loslassen = werfen.
-// Rauchgranate (H): nach kurzer Zeit dichte Rauchwolke, durch die Gegner nicht hindurchsehen.
+// Handgranaten (wie in PUBG/CS): Platz 4 (Splitter) / 5 (Rauch) nimmt die Granate in die Hand,
+// Feuer halten = Ring ziehen + ausholen (Flugbahn + Aufprallstelle werden angezeigt), loslassen = werfen.
+// Rauchgranate: nach kurzer Zeit dichte Rauchwolke, durch die Gegner nicht hindurchsehen.
 // Eigene Granaten melden die Explosion an den Host ('boom', kind 'nade') bzw. den Rauch ('smoke');
 // fremde werden nur zur Anzeige mitgeflogen (der Host schickt Explosion / Rauch).
 import * as THREE from 'three';
@@ -8,7 +9,7 @@ import { heightAt, groundAt, rayWorld } from '../../shared/world.js';
 import { explosion, particles } from './effects.js';
 import { audio } from './audio.js';
 
-function makeGrenadeMesh(kind) {
+export function makeGrenadeMesh(kind) {
   const g = new THREE.Group();
   const smoke = kind === 'smoke';
   const body = new THREE.Mesh(
@@ -19,6 +20,10 @@ function makeGrenadeMesh(kind) {
   const metal = new THREE.MeshStandardMaterial({ color: 0x8a8d90, metalness: 0.9, roughness: 0.35 });
   const top = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.02, 0.03, 8), metal); top.position.y = smoke ? 0.075 : 0.063; g.add(top);
   const spoon = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.075, 0.02), metal); spoon.position.set(0.035, 0.035, 0); spoon.rotation.z = -0.25; g.add(spoon);
+  // Sicherungsring mit Splint (wird vor dem Wurf gezogen)
+  const pin = new THREE.Mesh(new THREE.TorusGeometry(0.016, 0.0025, 6, 16), metal);
+  pin.position.set(-0.024, smoke ? 0.075 : 0.063, 0); pin.rotation.y = Math.PI / 2; g.add(pin);
+  g.userData.pin = pin;
   g.traverse((o) => { if (o.isMesh) o.castShadow = true; });
   return g;
 }
@@ -117,7 +122,9 @@ export class Grenades {
   /** Taste gedrueckt: Zielen beginnen (zeigt die Bahn). false, wenn keine Granate dieser Art da ist. */
   startAim(kind) {
     if (this.left(kind) <= 0) { audio.play('empty', 0.5); return false; }
+    if (this.cooldown > 0 || (this.game.weapons?.throwT || 0) > 0) return false;      // Wurf laeuft noch
     this.aiming = kind;
+    audio.play('empty', 0.6);                                     // Ring gezogen (Klick)
     return true;
   }
 
@@ -144,6 +151,7 @@ export class Grenades {
     const r2 = (n) => Math.round(n * 100) / 100;
     g.net.emit('nade', { o: [o.x, o.y, o.z].map(r2), v: [v.x, v.y, v.z].map(r2), k: kind === 'smoke' ? 's' : undefined });
     this.spawn(o, v, true, kind);
+    if (g.weapons) g.weapons.throwT = C.GRENADE.throwAnim;        // Wurfbewegung der Hand
     audio.play('switch', 0.6, 0.2);
     return true;
   }

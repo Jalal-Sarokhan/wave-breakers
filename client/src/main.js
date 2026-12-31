@@ -140,8 +140,9 @@ const touch = new TouchControls({
   jump() { if (canAct()) player.jump(); },
   crouch() { if (canAct()) player.toggleStance('crouch'); },
   prone() { if (canAct()) player.toggleStance('prone'); },
-  grenadeDown(kind) { startNade(kind); },
-  grenadeUp() { releaseNade(); },
+  // GRAN / RAUCH antippen = Granate in die Hand nehmen (geworfen wird mit FEUER: halten = zielen, loslassen = werfen)
+  grenadeDown(kind) { cancelMed(); selectNade(kind); },
+  grenadeUp() {},
   drop() { dropWeapon(); },
   weapon() { cancelMed(); game.nadeMode = null; weapons.cycle(1); },
   vehicle() { toggleVehicle(); },
@@ -1376,8 +1377,6 @@ document.addEventListener('keydown', (e) => {
     case 'Space': e.preventDefault(); if (act) player.jump(); break;
     case 'KeyF': toggleVehicle(); break;
     case 'KeyB': switchSeat(); break;
-    case 'KeyG': startNade('frag'); break;
-    case 'KeyH': startNade('smoke'); break;
     case 'KeyK': dropWeapon(); break;
     case 'KeyJ': toggleNvg(); break;
     case 'KeyL': toggleTorch(); break;
@@ -1392,8 +1391,6 @@ document.addEventListener('keydown', (e) => {
 document.addEventListener('keyup', (e) => {
   player.keys.delete(e.code);
   if (e.code === 'Tab') game.showScores = false;
-  if (e.code === 'KeyG') releaseNade('frag');
-  if (e.code === 'KeyH') releaseNade('smoke');
 });
 window.addEventListener('blur', () => { player.keys.clear(); game.firing = false; grenades.cancelAim(); });
 
@@ -1761,7 +1758,9 @@ function frame() {
   const climbing = !!player.ladder && !inVeh;
   updateMed(dt, inVeh);
   const healing = game.healing;
-  weapons.update(dt, game.firing && controls && !driver && !swim && !healing, game.aiming && controls && !driver && !swim && !healing, alive && !driver && !swim);
+  // Granate in der Hand (Platz 4/5), waehrend der Wurfbewegung noch sichtbar
+  weapons.setNade(alive && !healing && !weapons.mounted ? game.nadeMode || ((weapons.throwT || 0) > 0 ? weapons.nadeView : null) : null);
+  weapons.update(dt, game.firing && controls && !driver && !swim && !healing, game.aiming && controls && !driver && !swim && !healing && !weapons.nadeView, alive && !driver && !swim);
   const fpVisible = alive && player.view === 'first' && !weapons.scoped && !driver && !swim && (!weapons.mounted || !!healing);
   // eigenes MG folgt der Blickrichtung
   if (inVeh?.mg && game.myVeh.seat === C.MG_SEAT[inVeh.type]) inVeh.aimMG(player.yaw, player.pitch + player.recoil, dt);
