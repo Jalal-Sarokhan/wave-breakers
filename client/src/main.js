@@ -1935,6 +1935,7 @@ function frame() {
     game.enemyNades = (game.enemyNades || []).filter((n) => (n.t -= dt) > 0);
       hud.drawRadar(player.pos, player.yaw, game.playersInfo.filter((p) => p.id !== game.myId), missionUI.goal, missionUI.extract);
     if (touchMode) touch.setMeds(me.meds || 0, !!game.healing);
+    if (touchMode) { touch.root.querySelector('#t-nade').classList.toggle('on', game.nadeMode === 'frag'); touch.root.querySelector('#t-smoke').classList.toggle('on', game.nadeMode === 'smoke'); }
   }
   updateObjMarker();
 
