@@ -7,6 +7,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { Tree } from 'ez-tree-src';
+import { simplifierReady, simplifyModel, simplifyGeometry } from './perfutil.js';
 
 const BASE = import.meta.env.BASE_URL;
 export const assets = {};
@@ -57,6 +58,17 @@ export async function loadAssets(onProgress = () => {}, { low = false } = {}) {
   assets.ground = { grass, grassN, sand, sandN, rock, rockN, cliff, snow };
   assets.trees = makeTreeVariants(low);
   assets.bush = makeVariant({ preset: 'Bush 1', kind: 'bush', seed: 4, height: 1.6 }, low);
+  assets.low = low;
+  // Handy: feine Modelle vereinfachen (Felsen ~15.000 -> ~1.500 Dreiecke, Aeste, Reifen, Kanister).
+  // Auf dem kleinen Bildschirm kaum sichtbar, spart aber Millionen Dreiecke pro Bild.
+  if (low) {
+    try {
+      await simplifierReady;
+      for (const r of assets.rocks) simplifyModel(r, 0.1, 2000, 0.05);
+      for (const o of [assets.tyre, assets.jerrycan, assets.barrel, assets.ammo]) simplifyModel(o, 0.35, 1500, 0.02);
+      for (const v of [...assets.trees, assets.bush]) simplifyGeometry(v.branches.geometry, 0.4, 0.03);
+    } catch (e) { console.warn('Vereinfachen fehlgeschlagen', e); }
+  }
   onProgress(1);
   return assets;
 }
@@ -104,7 +116,7 @@ function makeVariant(d, low) {
     t.loadPreset(d.preset);
     t.options.seed = d.seed;
     if (low) {
-      t.options.leaves.count = Math.round(t.options.leaves.count * 0.6);
+      t.options.leaves.count = Math.round(t.options.leaves.count * 0.45);
       for (const k of Object.keys(t.options.branch.segments)) t.options.branch.segments[k] = Math.max(3, t.options.branch.segments[k] - 2);
     }
     t.generate();

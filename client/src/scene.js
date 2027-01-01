@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import * as C from '../../shared/config.js';
 import { heightAt, mulberry32 } from '../../shared/world.js';
+import { cullChunks } from './perfutil.js';
 import { makeBuildings, setWindowGlow, makeGlass } from './buildings.js';
 import { makePhysicalSky, makeOcean, makeClouds, makeWindGrass, makeGroundPlants, makeLogs } from './environment.js';
 import { addEnvironment, makeRealTerrain, makeRealTrees, makeRealRocks, makeRealBarrels, makeRealBushes, makeRealMountains } from './realworld.js';
@@ -85,6 +86,7 @@ export function buildWorld(scene, layout, { low = false, assets = null, renderer
       // Schatten folgen dem Spieler, Richtung kommt vom Tag/Nacht-System
       sun.position.set(focus.x + sunDir.x * 120, focus.y + Math.max(8, sunDir.y * 120), focus.z + sunDir.z * 120);
       sun.target.position.set(focus.x, focus.y, focus.z);
+      if (low) cullChunks(focus);
       water.material.uniforms.uTime.value = t;
       trees.userData.update?.(t);
       grass.userData.update?.(t);

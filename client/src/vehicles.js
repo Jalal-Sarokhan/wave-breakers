@@ -7,6 +7,7 @@ import { heightAt, resolveCircle } from '../../shared/world.js';
 import { assets } from './assets.js';
 import { audio } from './audio.js';
 import { makeBike } from './bike.js';
+import { mergeStaticParts } from './perfutil.js';
 import { makeMG } from './turret.js';
 import { addJeepDetails, addBoatDetails, mudMaterial, Particles } from './vehiclefx.js';
 
@@ -292,6 +293,16 @@ export class VehicleView {
       this.mg.root.position.set(...C.MG_MOUNT[type]);
       this.model.body.add(this.mg.root);
     }
+    // Einzelteile pro Material verschmelzen (bewegliche Teile bleiben einzeln) -> ~10x weniger Zeichenaufrufe
+    const keep = [];
+    const collect = (v, d = 0) => {
+      if (!v || d > 4) return;
+      if (v.isObject3D) { keep.push(v); return; }
+      if (Array.isArray(v)) v.forEach((x) => collect(x, d + 1));
+      else if (typeof v === 'object' && !v.isMaterial && !v.isVector3) Object.values(v).forEach((x) => collect(x, d + 1));
+    };
+    collect(this.model); collect(this.mg);
+    mergeStaticParts(this.model.root, keep.filter((o) => o !== this.model.root));
     FX ||= new Particles(scene);
     this.prevSpeed = 0; this.accel = 0; this.bounce = 0; this.bounceV = 0;
     this.fxT = 0; this.input = null;

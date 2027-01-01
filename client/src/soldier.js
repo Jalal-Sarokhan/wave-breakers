@@ -2,6 +2,7 @@
 // Die Arme werden per Inverser Kinematik (IK) an das Gewehr gezogen -> er haelt es
 // beim Laufen wirklich fest und zielt auf sein Ziel. Gleiche Schnittstelle wie makeSoldier().
 import * as THREE from 'three';
+import { mergeStaticParts } from './perfutil.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { assets } from './assets.js';
 import { makeGun } from './guns.js';
@@ -165,6 +166,7 @@ function attachGear(body, bone, build) {
   g.scale.set(bodyS.x / bs.x, bodyS.y / bs.y, bodyS.z / bs.z);
   bone.add(g);
   g.traverse((o) => { if (o.isMesh) { o.castShadow = true; } });
+  mergeStaticParts(g);   // Rucksack/Taschen: ein Mesh je Material
   return g;
 }
 
@@ -271,6 +273,8 @@ export function makeRealSoldier(opts = {}) {
     gunName = name;
     if (gun) rifleHolder.remove(gun.group);
     gun = makeGun(name);
+    // unbewegte Waffenteile verschmelzen (Vorderschaft, Griffpunkte, Muendung bleiben einzeln)
+    mergeStaticParts(gun.group, Object.values(gun).filter((v) => v && v.isObject3D && v !== gun.group));
     gun.group.rotation.y = Math.PI;           // Modelle zeigen nach -Z -> umdrehen
     gun.group.position.set(-gun.view.x, gun.view.y * 0.8, -gun.view.z);   // RPG liegt auf der Schulter
     if (gun.melee) gun.group.position.set(0.02, -0.3, 0.34);               // Messer vor der Brust statt an der Schulter

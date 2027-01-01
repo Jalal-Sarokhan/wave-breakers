@@ -1850,9 +1850,35 @@ function updatePickups(dt, t) {
   }
 }
 
+// Leistungsmessung (?diag oder window.__wbPerf): Bilder/s, Rechenzeit, Zeichenaufrufe, Dreiecke
+const perf = { on: new URLSearchParams(location.search).has('diag'), n: 0, js: 0, t0: performance.now(), calls: 0, tris: 0, el: null, last: '' };
+if (perf.on) { renderer.info.autoReset = false; window.__wbScene = scene; window.__wbCam = camera; window.__wbRenderer = renderer; }
 function frame() {
   requestAnimationFrame(frame);
+  if (!perf.on) { frameInner(); return; }
+  renderer.info.reset();
+  const a = performance.now();
+  frameInner();
+  const b = performance.now();
+  perf.js += b - a; perf.n++; perf.calls += renderer.info.render.calls; perf.tris += renderer.info.render.triangles;
+  if (b - perf.t0 > 1000) {
+    const n = perf.n;
+    perf.last = `${Math.round(n * 1000 / (b - perf.t0))} FPS | Bild ${((b - perf.t0) / n).toFixed(0)} ms | CPU ${(perf.js / n).toFixed(1)} ms | Aufrufe ${Math.round(perf.calls / n)} | Dreiecke ${Math.round(perf.tris / n / 1000)}k | Aufl. ${renderer.getPixelRatio()} (${renderer.domElement.width}x${renderer.domElement.height})`;
+    window.__wbPerf = perf.last;
+    if (!perf.el) {
+      perf.el = document.createElement('div');
+      perf.el.style.cssText = 'position:fixed;left:50%;bottom:4px;transform:translateX(-50%);z-index:99999;padding:2px 8px;background:rgba(0,0,0,.75);color:#ff6;font:11px monospace;pointer-events:none;border-radius:4px;white-space:nowrap';
+      document.body.appendChild(perf.el);
+    }
+    perf.el.textContent = perf.last;
+    perf.n = 0; perf.js = 0; perf.calls = 0; perf.tris = 0; perf.t0 = b;
+  }
+}
+let shadowFrame = 0;
+function frameInner() {
   fitRenderer();
+  // Handy: Schattenkarte nur jedes zweite Bild neu zeichnen (halbiert den Schatten-Durchgang)
+  if (touchMode) { renderer.shadowMap.autoUpdate = false; renderer.shadowMap.needsUpdate = (shadowFrame++ & 1) === 0; }
   const now = performance.now();
   autoQuality(now - lastNow);
   const dt = Math.min(0.05, (now - lastNow) / 1000);
@@ -2146,8 +2172,10 @@ function renderViewModel() {
   vmCam.updateProjectionMatrix();
   const bg = scene.background, ac = renderer.autoClear, su = renderer.shadowMap.autoUpdate;
   scene.background = null; renderer.autoClear = false; renderer.shadowMap.autoUpdate = false;
+  scene.matrixWorldAutoUpdate = false;   // Matrizen sind vom Hauptdurchgang schon aktuell (spart einen ganzen Szenen-Durchlauf)
   renderer.clearDepth();
   renderer.render(scene, vmCam);
+  scene.matrixWorldAutoUpdate = true;
   scene.background = bg; renderer.autoClear = ac; renderer.shadowMap.autoUpdate = su;
 }
 frame();

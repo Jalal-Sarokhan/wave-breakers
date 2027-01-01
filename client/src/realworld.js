@@ -1,6 +1,7 @@
 // "Echte" Welt: Foto-Texturen auf dem Boden, prozedurale realistische Baeume,
 // Felsen und Faesser von Poly Haven. Alles per Instancing -> auch auf dem Handy spielbar.
 import * as THREE from 'three';
+import { chunkInstances } from './perfutil.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import * as C from '../../shared/config.js';
 import { heightAt, mulberry32 } from '../../shared/world.js';
@@ -98,23 +99,17 @@ export function makeRealTrees(layout, assets) {
     const sc = v.scale * (0.75 + (t.s - 0.85) * 0.6);
     lists[variants.indexOf(v)].push(m.clone().compose(p.set(t.x, t.y - 0.25, t.z), q.setFromAxisAngle(up, t.rot), s.set(sc, sc, sc)));
   });
-  const ims = variants.map(() => []);
+  // Gebiets-Kacheln: nur Baeume im Blickfeld/Schattenbereich werden gezeichnet; am Handy ferne ausblenden
+  const chunkRefs = variants.map(() => []);
   variants.forEach((v, k) => {
     const list = lists[k];
     if (!list.length) return;
-    for (const part of [v.branches, v.leaves]) {
-      const im = new THREE.InstancedMesh(part.geometry, part.material, list.length);
-      ims[k].push(im);
-      list.forEach((mm, j) => im.setMatrixAt(j, mm));
-      im.castShadow = true;
-      im.receiveShadow = true;
-      im.instanceMatrix.needsUpdate = true;
-      im.computeBoundingSphere();
-      group.add(im);
-    }
+    const { group: cg, refs } = chunkInstances([v.branches, v.leaves], list, { cell: 65, maxDist: assets.low ? 190 : Infinity, margin: 10 });
+    chunkRefs[k] = refs;
+    group.add(cg);
   });
   group.userData.update = (time) => { for (const v of variants) v.tree.update(time); };
-  group.userData.refs = slot.map(([k, j]) => ims[k].map((im) => ({ im, j })));
+  group.userData.refs = slot.map(([k, j]) => chunkRefs[k][j]);
   return group;
 }
 
@@ -155,13 +150,8 @@ export function makeRealRocks(layout, assets) {
     const sc = (0.25 + rng() * 0.5) / sw;
     smallList.push(m.clone().compose(p.set(x, heightAt(x, z) - 0.03, z), q.setFromAxisAngle(up, rng() * 6), s.set(sc, sc, sc)));
   }
-  for (const [mesh, list] of [[big, bigList], [small, smallList]]) {
-    const im = new THREE.InstancedMesh(mesh.geo, mesh.mat, list.length);
-    list.forEach((mm, i) => im.setMatrixAt(i, mm));
-    im.castShadow = true; im.receiveShadow = true;
-    im.instanceMatrix.needsUpdate = true;
-    im.computeBoundingSphere();
-    g.add(im);
+  for (const [mesh, list, far] of [[big, bigList, 150], [small, smallList, 45]]) {
+    g.add(chunkInstances([{ geometry: mesh.geo, material: mesh.mat }], list, { maxDist: assets.low ? far : Infinity }).group);
   }
   return g;
 }
@@ -192,14 +182,7 @@ export function makeRealBushes(layout, assets) {
     const sc = v.scale * b.s;
     return m.clone().compose(p.set(b.x, b.y - 0.1, b.z), q.setFromAxisAngle(up, i * 2.3), s.set(sc, sc, sc));
   });
-  for (const part of [v.branches, v.leaves]) {
-    const im = new THREE.InstancedMesh(part.geometry, part.material, list.length);
-    list.forEach((mm, j) => im.setMatrixAt(j, mm));
-    im.castShadow = true; im.receiveShadow = true;
-    im.instanceMatrix.needsUpdate = true;
-    im.computeBoundingSphere();
-    g.add(im);
-  }
+  g.add(chunkInstances([v.branches, v.leaves], list, { maxDist: assets.low ? 80 : Infinity }).group);
   return g;
 }
 
