@@ -10,8 +10,9 @@ import { heightAt, mulberry32 } from '../../shared/world.js';
 export const SUN_DIR = new THREE.Vector3(60, 90, 40).normalize();
 
 // ---------------------------------------------------------------- Himmel + Umgebungslicht
-export const isAppleMobile = () => /iP(hone|ad|od)/.test(navigator.userAgent) ||
-  (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+// Handy-Grafikchips (iPhone und Android): dort liefert der Himmels-Shader ungueltige Werte
+export const isMobileGPU = () => /iP(hone|ad|od)|Android/i.test(navigator.userAgent) ||
+  (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) || !!window.matchMedia?.('(pointer: coarse)').matches;
 
 export function makePhysicalSky(renderer, scene) {
   const sky = new Sky();
@@ -43,11 +44,11 @@ export function makePhysicalSky(renderer, scene) {
   skyEnv.material.uniforms.mieCoefficient.value = u.mieCoefficient.value;
   skyEnv.material.uniforms.mieDirectionalG.value = u.mieDirectionalG.value;
   skyEnv.material.uniforms.sunPosition.value.copy(u.sunPosition.value);
-  // iPhone/iPad: der Himmels-Shader liefert unter dem Horizont bzw. an der Sonne ungueltige / riesige
+  // iPhone/iPad/Android: der Himmels-Shader liefert unter dem Horizont bzw. an der Sonne ungueltige / riesige
   // Werte (NaN/Inf). Das Umgebungslicht wird daraus weichgezeichnet -> NaN verteilt sich und alle
   // Flaechen mit diesem Licht (Boden, Berge, Waffen) wurden schwarz. Dort darum: unter dem Horizont
   // feste Bodenfarbe, Werte begrenzen, NaN ersetzen.
-  if (isAppleMobile()) {
+  if (isMobileGPU()) {
     skyEnv.material.fragmentShader = skyEnv.material.fragmentShader.replace(
       'gl_FragColor = vec4( texColor, 1.0 );',
       `float envY = normalize( vWorldPosition - cameraPosition ).y;

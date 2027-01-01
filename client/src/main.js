@@ -1646,6 +1646,25 @@ net.on('medused', ({ by, to, byName, toName }) => {
 
 // ================================================================ Spielschleife
 let lastNow = performance.now(), elapsed = 0;
+
+// Automatische Bildqualitaet am Handy: laeuft es ueber ~2 s unter ~30 FPS, wird die Render-
+// Aufloesung schrittweise gesenkt (schwache Android-Chips). Sichtbar mit ?diag.
+const autoQ = { on: touchMode && !new URLSearchParams(location.search).has('voll'), acc: 0, n: 0, warm: 0, min: 0.6 };
+function autoQuality(rawMs) {
+  if (!autoQ.on || document.hidden || rawMs > 250) return;   // Tab im Hintergrund / Ladehaenger ignorieren
+  if ((autoQ.warm += rawMs) < 3000) return;                   // erst nach dem Einschwingen messen
+  autoQ.acc += rawMs; autoQ.n++;
+  if (autoQ.acc < 2000) return;
+  const avg = autoQ.acc / autoQ.n;
+  autoQ.acc = 0; autoQ.n = 0;
+  const pr = renderer.getPixelRatio();
+  if (avg > 34 && pr > autoQ.min + 0.01) {
+    const next = Math.max(autoQ.min, +(pr - (avg > 60 ? 0.2 : 0.1)).toFixed(2));
+    renderer.setPixelRatio(next);
+    renderer.setSize(fitW, fitH);
+    console.warn(`Grafik: ${Math.round(1000 / avg)} FPS -> Aufloesung ${next}`);
+  }
+}
 let sendAcc = 0, hudAcc = 0, spectate = null;
 
 // ---------------------------------------------------------------- Sitzhaltung im Fahrzeug
@@ -1835,6 +1854,7 @@ function frame() {
   requestAnimationFrame(frame);
   fitRenderer();
   const now = performance.now();
+  autoQuality(now - lastNow);
   const dt = Math.min(0.05, (now - lastNow) / 1000);
   lastNow = now;
   elapsed += dt;

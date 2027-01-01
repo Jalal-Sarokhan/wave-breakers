@@ -9,14 +9,16 @@ import { addEnvironment, makeRealTerrain, makeRealTrees, makeRealRocks, makeReal
 // low = Handy: weniger Pixel, kleinere Schatten, weniger Gras -> fluessiger
 export function createRenderer(container, low = false) {
   const renderer = new THREE.WebGLRenderer({ antialias: !low, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, low ? 1.25 : 1.75));
+  // Android-Handys haben oft 2,75-3,5 dpr bei deutlich schwaecherem Grafikchip -> dort mit 1.0 starten
+  const android = /Android/i.test(navigator.userAgent);
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, low ? (android ? 1.0 : 1.25) : 1.75));
   renderer.setSize(window.innerWidth, window.innerHeight);
-  // iPhone/iPad (Safari, WebGL ueber Metal): die weichen PCF-Schatten (Tiefenvergleich mit linearem
-  // Filter) liefern dort Unsinn -> Boden und alles im Schatten wurde komplett schwarz.
-  // Dort einfache Schatten (BasicShadowMap, ohne Hardware-Vergleich).
+  // Handys (iPhone/iPad ueber Metal, Android mit Mali/Adreno/PowerVR): die weichen PCF-Schatten
+  // (Tiefenvergleich mit linearem Filter) liefern dort Unsinn -> Boden und alles im Schatten wurde
+  // komplett schwarz. Dort einfache Schatten (BasicShadowMap, ohne Hardware-Vergleich) - auch schneller.
   const ios = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = ios ? THREE.BasicShadowMap : THREE.PCFShadowMap;
+  renderer.shadowMap.type = (ios || android || low) ? THREE.BasicShadowMap : THREE.PCFShadowMap;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;   // filmischer Kontrast
   renderer.toneMappingExposure = 0.95;
