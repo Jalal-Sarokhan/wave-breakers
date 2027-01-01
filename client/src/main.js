@@ -24,6 +24,7 @@ import { HUD, esc, hex } from './hud.js';
 import { audio } from './audio.js';
 import { Net } from './net.js';
 import { TouchControls, isTouchDevice } from './touch.js';
+import { getQuality, setQualityChoice, TIERS } from './quality.js';
 
 const $ = (id) => document.getElementById(id);
 const store = {
@@ -35,7 +36,8 @@ const store = {
 const layout = buildLayout(C.WORLD_SEED);
 const touchMode = isTouchDevice();
 if (touchMode) document.body.classList.add('touch');
-const renderer = createRenderer($('game'), touchMode);
+const Q = getQuality(touchMode);   // Grafikstufe (Handy: nach Grafikchip oder Pause-Menue)
+const renderer = createRenderer($('game'), touchMode, Q);
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(C.FOV_NORMAL, window.innerWidth / window.innerHeight, 0.06, 2000);
 scene.add(camera);
@@ -45,7 +47,7 @@ $('menu').classList.add('hidden');
 $('loading').classList.remove('hidden');
 let realAssets = null;
 try {
-  realAssets = await loadAssets((p) => { bootText.textContent = `Lade Insel … ${Math.round(p * 100)} %`; }, { low: touchMode });
+  realAssets = await loadAssets((p) => { bootText.textContent = `Lade Insel … ${Math.round(p * 100)} %`; }, { low: touchMode, q: Q });
 } catch (err) {
   console.warn('Modelle konnten nicht geladen werden, nutze einfache Grafik', err);
 }
@@ -54,7 +56,7 @@ $('loading').classList.add('hidden');
 $('menu').classList.remove('hidden');
 const makeFigure = (o) => (realAssets ? makeRealSoldier(o) : makeSoldier(o));
 const fpArms = new FirstPersonArms(scene);
-const world = buildWorld(scene, layout, { low: touchMode, assets: realAssets, renderer });
+const world = buildWorld(scene, layout, { low: touchMode, assets: realAssets, renderer, q: Q });
 // ---- Fehlersuche auf dem Handy (ohne Entwicklerwerkzeuge): ?diag zeigt Grafikchip, Grenzen und
 // alle Fehlermeldungen direkt im Bild
 {
@@ -69,6 +71,7 @@ const world = buildWorld(scene, layout, { low: touchMode, assets: realAssets, re
     const dbg = gl.getExtension('WEBGL_debug_renderer_info');
     add(`GPU: ${dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)}`);
     add(`WebGL2: ${renderer.capabilities.isWebGL2 !== false} | precision: ${renderer.capabilities.precision} | maxTex: ${renderer.capabilities.maxTextures} | maxSize: ${renderer.capabilities.maxTextureSize}`);
+    add(`Grafikstufe: ${Q.tier.toUpperCase()} (${Q.choice === 'auto' ? 'automatisch' : 'gewaehlt'}, erkannt: ${Q.detected})`);
     add(`Schatten: ${renderer.shadowMap.enabled ? (renderer.shadowMap.type === THREE.BasicShadowMap ? 'basic' : 'pcf') : 'aus'} | env: ${scene.environment ? 'an' : 'aus'} | Modelle: ${realAssets ? 'ja' : 'NEIN'}`);
     add(`Ext: float-linear=${!!gl.getExtension('OES_texture_float_linear')} half-float=${!!gl.getExtension('EXT_color_buffer_half_float')} float-cb=${!!gl.getExtension('EXT_color_buffer_float')}`);
     for (const k of ['error', 'warn']) {
@@ -294,6 +297,19 @@ const setSensitivity = (v) => {
   store.set('wb_sens', String(v));
 };
 $('sens-input').oninput = (e) => setSensitivity(e.target.value);
+// Grafikstufe (nur Handy): AUTO -> HOCH -> MITTEL -> NIEDRIG; gilt nach Neuladen der Seite
+{
+  const btn = $('btn-grafik'), note = $('grafik-note');
+  const NAMES = { auto: 'AUTO', hoch: 'HOCH', mittel: 'MITTEL', niedrig: 'NIEDRIG' };
+  let choice = Q.choice;
+  const show = () => {
+    btn.textContent = `GRAFIK: ${NAMES[choice]}${choice === 'auto' ? ` (${NAMES[Q.detected]})` : ''}`;
+    const next = choice === 'auto' ? Q.detected : choice;
+    note.textContent = next !== Q.tier ? 'Wird nach Neuladen der Seite aktiv.' : 'HOCH = schöner, NIEDRIG = flüssiger.';
+  };
+  btn.onclick = () => { choice = TIERS[(TIERS.indexOf(choice) + 1) % TIERS.length]; setQualityChoice(choice); show(); };
+  show();
+}
 setSensitivity(store.get('wb_sens', '1'));
 
 function renderLobby(r) {
@@ -1649,7 +1665,7 @@ let lastNow = performance.now(), elapsed = 0;
 
 // Automatische Bildqualitaet am Handy: laeuft es ueber ~2 s unter ~30 FPS, wird die Render-
 // Aufloesung schrittweise gesenkt (schwache Android-Chips). Sichtbar mit ?diag.
-const autoQ = { on: touchMode && !new URLSearchParams(location.search).has('voll'), acc: 0, n: 0, warm: 0, min: 0.6 };
+const autoQ = { on: touchMode && !new URLSearchParams(location.search).has('voll'), acc: 0, n: 0, warm: 0, min: Q.prMin };
 function autoQuality(rawMs) {
   if (!autoQ.on || document.hidden || rawMs > 250) return;   // Tab im Hintergrund / Ladehaenger ignorieren
   if ((autoQ.warm += rawMs) < 3000) return;                   // erst nach dem Einschwingen messen
@@ -1878,7 +1894,7 @@ let shadowFrame = 0;
 function frameInner() {
   fitRenderer();
   // Handy: Schattenkarte nur jedes zweite Bild neu zeichnen (halbiert den Schatten-Durchgang)
-  if (touchMode) { renderer.shadowMap.autoUpdate = false; renderer.shadowMap.needsUpdate = (shadowFrame++ & 1) === 0; }
+  if (touchMode && Q.shadows === 'half') { renderer.shadowMap.autoUpdate = false; renderer.shadowMap.needsUpdate = (shadowFrame++ & 1) === 0; }
   const now = performance.now();
   autoQuality(now - lastNow);
   const dt = Math.min(0.05, (now - lastNow) / 1000);

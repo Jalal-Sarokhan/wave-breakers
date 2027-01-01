@@ -8,17 +8,17 @@ import { makePhysicalSky, makeOcean, makeClouds, makeWindGrass, makeGroundPlants
 import { addEnvironment, makeRealTerrain, makeRealTrees, makeRealRocks, makeRealBarrels, makeRealBushes, makeRealMountains } from './realworld.js';
 
 // low = Handy: weniger Pixel, kleinere Schatten, weniger Gras -> fluessiger
-export function createRenderer(container, low = false) {
-  const renderer = new THREE.WebGLRenderer({ antialias: !low, powerPreference: 'high-performance' });
-  // Android-Handys haben oft 2,75-3,5 dpr bei deutlich schwaecherem Grafikchip -> dort mit 1.0 starten
+export function createRenderer(container, low = false, q = null) {
+  const renderer = new THREE.WebGLRenderer({ antialias: low ? !!q?.aa : true, powerPreference: 'high-performance' });
   const android = /Android/i.test(navigator.userAgent);
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, low ? (android ? 1.0 : 1.25) : 1.75));
+  // Aufloesung je Grafikstufe (quality.js); Handys haben oft 3x dpr -> begrenzen
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, low ? (q?.pr ?? 1.2) : 1.75));
   renderer.setSize(window.innerWidth, window.innerHeight);
   // Handys (iPhone/iPad ueber Metal, Android mit Mali/Adreno/PowerVR): die weichen PCF-Schatten
   // (Tiefenvergleich mit linearem Filter) liefern dort Unsinn -> Boden und alles im Schatten wurde
   // komplett schwarz. Dort einfache Schatten (BasicShadowMap, ohne Hardware-Vergleich) - auch schneller.
   const ios = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.enabled = !(low && q?.shadows === 'off');   // NIEDRIG: ohne Schatten (spart den ganzen Schatten-Durchgang)
   renderer.shadowMap.type = (ios || android || low) ? THREE.BasicShadowMap : THREE.PCFShadowMap;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;   // filmischer Kontrast
@@ -30,7 +30,7 @@ export function createRenderer(container, low = false) {
 const SKY_TOP = new THREE.Color(0x3d7fd1);
 const SKY_HORIZON = new THREE.Color(0xcfe3ee);
 
-export function buildWorld(scene, layout, { low = false, assets = null, renderer = null } = {}) {
+export function buildWorld(scene, layout, { low = false, assets = null, renderer = null, q = null } = {}) {
   const real = !!(assets && renderer);
   // Dunst in Horizontfarbe -> Luftperspektive (ferne Berge blasser und blaeulich)
   scene.fog = real ? new THREE.FogExp2(0xa9bfd4, 0.00085) : new THREE.Fog(SKY_HORIZON, 140, 900);
@@ -44,8 +44,9 @@ export function buildWorld(scene, layout, { low = false, assets = null, renderer
   scene.add(hemi);
   const sun = new THREE.DirectionalLight(0xfff0d8, real ? 2.7 : 2.4);
   sun.position.set(60, 90, 40);
-  sun.castShadow = true;
-  sun.shadow.mapSize.set(low ? 1024 : 2048, low ? 1024 : 2048);
+  sun.castShadow = !(low && q?.shadows === 'off');
+  const sms = low ? (q?.shadowSize ?? 1024) : 2048;
+  sun.shadow.mapSize.set(sms, sms);
   const S = 55;
   Object.assign(sun.shadow.camera, { left: -S, right: S, top: S, bottom: -S, near: 1, far: 260 });
   sun.shadow.bias = -0.0004;
@@ -74,9 +75,9 @@ export function buildWorld(scene, layout, { low = false, assets = null, renderer
   };
   scene.add(makeBuildings(layout));
   scene.add(makeGlass());
-  const grass = real ? makeWindGrass(layout, low ? 7000 : 22000) : makeGrass(layout, low ? 5000 : 14000);
+  const grass = real ? makeWindGrass(layout, low ? (q?.grass ?? 7000) : 22000) : makeGrass(layout, low ? 5000 : 14000);
   scene.add(grass);
-  if (real) { scene.add(makeGroundPlants(layout, assets, low)); scene.add(makeLogs(layout, assets)); }
+  if (real) { scene.add(makeGroundPlants(layout, assets, low && !q?.plants)); scene.add(makeLogs(layout, assets)); }
   let lastT = 0;
 
   const sunDir = new THREE.Vector3(60, 90, 40).normalize();

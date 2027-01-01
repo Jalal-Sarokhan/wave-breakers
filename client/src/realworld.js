@@ -104,7 +104,7 @@ export function makeRealTrees(layout, assets) {
   variants.forEach((v, k) => {
     const list = lists[k];
     if (!list.length) return;
-    const { group: cg, refs } = chunkInstances([v.branches, v.leaves], list, { cell: 65, maxDist: assets.low ? 190 : Infinity, margin: 10 });
+    const { group: cg, refs } = chunkInstances([v.branches, v.leaves], list, { cell: 65, maxDist: 190 * assets.cull, margin: 10 });
     chunkRefs[k] = refs;
     group.add(cg);
   });
@@ -151,7 +151,7 @@ export function makeRealRocks(layout, assets) {
     smallList.push(m.clone().compose(p.set(x, heightAt(x, z) - 0.03, z), q.setFromAxisAngle(up, rng() * 6), s.set(sc, sc, sc)));
   }
   for (const [mesh, list, far] of [[big, bigList, 150], [small, smallList, 45]]) {
-    g.add(chunkInstances([{ geometry: mesh.geo, material: mesh.mat }], list, { maxDist: assets.low ? far : Infinity }).group);
+    g.add(chunkInstances([{ geometry: mesh.geo, material: mesh.mat }], list, { maxDist: far * assets.cull }).group);
   }
   return g;
 }
@@ -182,7 +182,7 @@ export function makeRealBushes(layout, assets) {
     const sc = v.scale * b.s;
     return m.clone().compose(p.set(b.x, b.y - 0.1, b.z), q.setFromAxisAngle(up, i * 2.3), s.set(sc, sc, sc));
   });
-  g.add(chunkInstances([v.branches, v.leaves], list, { maxDist: assets.low ? 80 : Infinity }).group);
+  g.add(chunkInstances([v.branches, v.leaves], list, { maxDist: 80 * assets.cull }).group);
   return g;
 }
 
